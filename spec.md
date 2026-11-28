@@ -12,6 +12,7 @@ using MapLibre GL JS.
   full screen, opening on all five boroughs of NYC,
   with the free OpenFreeMap "liberty" base style (no API key).
   Pitch is fixed at 0 (flat).
+  MapLibre's worker is bundled by Vite and set with `setWorkerUrl`.
   Map controls stay clear of the notch and home indicator (safe-area insets).
 - **Location:** MapLibre's `GeolocateControl`, with high accuracy,
   starts tracking you as soon as the map loads.
@@ -25,13 +26,37 @@ using MapLibre GL JS.
   updating every minute and whenever the map moves.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
-  and a service worker that caches the app shell only, not map tiles.
+  and a service worker that precaches the app shell (never `data/`).
+  At runtime it caches building tiles (`CacheFirst`, 300 entries, 90 days),
+  the building manifest (`NetworkFirst`, 3 s timeout),
+  OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
+  and OpenFreeMap's style, sprites, and fonts (`StaleWhileRevalidate`).
   `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
   and reloads into a new version once it's installed.
 
 ## Shadows
 
-Pure TypeScript geometry, not yet wired into the map.
+### On the map
+
+- **Tiles** (`src/tiles.ts`, `src/tileSource.ts`):
+  `decodeTile` decodes `SLB1` tiles into `Building`s.
+  The app loads `data/buildings/manifest.json`,
+  then only the tiles and buildings whose shadows can reach the view (padded 10%),
+  keeping 24 decoded tiles in memory.
+  Tile URLs end in `?v=` plus a hash of the manifest,
+  so a new data release never mixes with cached old tiles.
+- **Shadow layer** (`src/shadowLayer.ts`, `src/shadowWorker.ts`):
+  a Web Worker computes `mergedShadow` (drawn shadows capped at 1,000 m),
+  keeping only the newest request,
+  and the map draws it as a translucent fill under the base style's buildings.
+  It updates when the map stops moving and every minute, and pauses while the app is hidden.
+  Shadows show at zoom 15 and up, for at most 3,000 buildings in view;
+  otherwise the panel says "Zoom in to see shadows".
+  The panel also says when shadow data is unavailable or some tiles failed to load.
+- **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
+  serves locally built tiles (`public/data/` is gitignored).
+
+### Geometry
 
 - **Projection** (`src/projection.ts`): local meters (x east, y north) around a reference point,
   equirectangular, accurate at walk scale.
@@ -72,7 +97,7 @@ the cleaning rules, and the exact format.
 - **Size:** 1,063 tiles, 27.6 MB (21.9 MB gzipped), median tile 24 KB.
 - **Check:** `check_tiles.py` decodes every tile and compares samples against the source.
 
-The tiles aren't served yet, and the app doesn't load them yet.
+The deployed site doesn't have the tiles yet: they'll come from a GitHub release.
 
 ## Development
 
