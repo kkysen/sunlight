@@ -1,0 +1,80 @@
+# Plan
+
+What we intend to build, and in what order.
+Once something is built, it moves to [`spec.md`](spec.md).
+
+## Decisions
+
+- **Platform:** a progressive web app, one codebase for Android and iOS,
+  installed from the browser rather than an app store.
+  A native iOS app would need Apple's paid developer program
+  to reach other people's iPhones.
+- **Hosting:** GitHub Pages.
+- **No server:** shadows and routes are computed in the browser,
+  so the app and its data are static files.
+- **Region:** New York City first,
+  since NYC Open Data has a roof height for every building.
+
+## How it works
+
+1. **Sun position.**
+   For the time you'll be walking,
+   compute the sun's azimuth and altitude at your location (`suncalc`).
+2. **Shadows.**
+   Each building is its footprint extruded to its roof height
+   (NYC Open Data building footprints).
+   Its shadow on the ground is the footprint swept away from the sun
+   by `height / tan(altitude)`.
+   In late November in NYC the sun peaks around 28° up,
+   so shadows are about twice as long as buildings are tall.
+3. **Street network.**
+   Walkable ways (sidewalks, footpaths, crossings, and park paths) from OpenStreetMap,
+   split into short segments.
+4. **Scoring.**
+   For each segment, the fraction of its length in shadow at the time you'd reach it,
+   since the sun moves during a walk.
+5. **Routing.**
+   A* over that graph, with cost `length * (1 + w * shade)` in sun mode
+   or `length * (1 + w * sun)` in shade mode,
+   where `w` sets how much farther you're willing to walk for it
+   (e.g. "up to 15% farther for sun").
+
+Shadows are computed in the browser, only for the area around your route:
+a walk covers a few thousand buildings and street segments,
+which a phone handles in well under a second.
+
+## Components
+
+- **App:** a progressive web app (PWA) in TypeScript with MapLibre GL JS,
+  installable from the browser on Android (Chrome, "Install app")
+  and iOS (Safari, Share, "Add to Home Screen"),
+  hosted on GitHub Pages.
+  If native features are ever needed, wrap it with Capacitor.
+- **Data pipeline:** a script that turns NYC building footprints and an OpenStreetMap extract
+  into small tiles of buildings and walking graph,
+  served next to the app.
+
+## Milestones
+
+1. **Skeleton:** map, your location, and building shadows for the current time,
+   deployed to GitHub Pages and installable on a phone.
+2. **Routing:** sun and shade modes, with the detour slider.
+3. **Planning ahead:** pick a future departure time and date ("leave at"),
+   Shadows depend only on the time and place,
+   so a walk tomorrow afternoon is computed the same way as one now.
+   Also suggest the best time to leave within a window
+   (e.g. "between 1 and 3 pm"), comparing routes across departure times.
+
+## Later
+
+- **Street trees:** summer shade only, since bare branches barely block winter sun.
+  The NYC street tree census has their locations and sizes.
+- **Sidewalk sheds:** NYC's scaffolding is real shade.
+  Building-permit data may list them; the dataset still needs checking.
+- **Cloud cover:** from Open-Meteo (free, no API key).
+  On an overcast day, say that the route choice barely matters.
+- **Shadow map:** a time slider to see shadows across the map.
+
+## Open questions
+
+- Which area to load first (Manhattan, or somewhere else).
