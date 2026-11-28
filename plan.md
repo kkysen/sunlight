@@ -58,8 +58,10 @@ which a phone handles in well under a second.
 
 ## Milestones
 
-1. **Skeleton:** map, your location, and building shadows for the current time,
-   deployed to GitHub Pages and installable on a phone.
+1. **Skeleton:** building shadows for the current time on the map,
+   and the app deployed to GitHub Pages and checked installing on a phone.
+   (The map, your location, the sun panel, and the install setup are built;
+   see [`spec.md`](spec.md).)
 2. **Routing:** sun and shade modes, with the detour slider.
 3. **Planning ahead:** pick a future departure time and date ("leave at"),
    Shadows depend only on the time and place,
