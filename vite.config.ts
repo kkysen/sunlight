@@ -9,6 +9,8 @@ export default defineConfig({
     // MapLibre GL JS alone is about 1 MB minified.
     chunkSizeWarningLimit: 1500,
   },
+  // Workers are started as module workers (`{ type: "module" }`), MapLibre's included.
+  worker: { format: "es" },
   plugins: [
     VitePWA({
       registerType: "autoUpdate",
