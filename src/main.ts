@@ -1,4 +1,5 @@
 import { registerSW } from "virtual:pwa-register";
+import { formatDepartureLabel, getDepartureDate, getDepartureMs, onDepartureChange } from "./departure";
 import { createMap } from "./map";
 import { addRouting } from "./routeLayer";
 import { addShadowLayer } from "./shadowLayer";
@@ -22,11 +23,12 @@ const shadows = addShadowLayer(map, (note) => {
 
 const SUN_UPDATE_INTERVAL_MS = 60_000;
 
-/** The sun at the map center now, in the panel and the shadows. */
+/** The sun at the map center at the departure time (now, by default), in the panel and the shadows. */
 function updateSun(): void {
   const center = map.getCenter();
-  const sun = sunPosition(new Date(), center.lat, center.lng);
-  sunPanel.show(sun);
+  const sun = sunPosition(getDepartureDate(), center.lat, center.lng);
+  const departure = getDepartureMs();
+  sunPanel.show(sun, departure === null ? null : formatDepartureLabel(departure));
   // No shadow work in the background; catch up when the app comes back.
   if (document.visibilityState === "visible") {
     shadows.update(sun);
@@ -35,7 +37,13 @@ function updateSun(): void {
 
 updateSun();
 map.on("moveend", updateSun);
-window.setInterval(updateSun, SUN_UPDATE_INTERVAL_MS);
+onDepartureChange(updateSun);
+window.setInterval(() => {
+  // A fixed time never changes, so only "now" needs the minute tick.
+  if (getDepartureMs() === null) {
+    updateSun();
+  }
+}, SUN_UPDATE_INTERVAL_MS);
 document.addEventListener("visibilitychange", () => {
   if (document.visibilityState === "visible") {
     updateSun();

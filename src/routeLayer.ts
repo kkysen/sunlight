@@ -1,5 +1,13 @@
 import * as maplibregl from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
+import {
+  fromInputValue,
+  getDepartureDate,
+  getDepartureMs,
+  onDepartureChange,
+  setDepartureMs,
+  toInputValue,
+} from "./departure";
 import { WALK_SPEED_MPS, type RouteMode } from "./route";
 import { isRouteResponse, type RouteRequest, type RouteResponse } from "./routeProtocol";
 
@@ -100,10 +108,25 @@ export function addRouting(
   slider.step = "5";
   slider.value = String(DEFAULT_DETOUR_PCT);
   detourLabel.append(detourText, slider);
+  const leaveLabel = document.createElement("label");
+  leaveLabel.className = "route-leave";
+  const leaveText = document.createElement("span");
+  leaveText.textContent = "Leave";
+  const leaveInput = document.createElement("input");
+  leaveInput.type = "datetime-local";
+  leaveInput.step = "300";
+  const nowButton = document.createElement("button");
+  nowButton.type = "button";
+  nowButton.textContent = "Now";
+  nowButton.title = "Leave now";
+  leaveLabel.append(leaveText, leaveInput);
+  const leaveRow = document.createElement("div");
+  leaveRow.className = "route-leave-row";
+  leaveRow.append(leaveLabel, nowButton);
   const status = document.createElement("div");
   status.className = "route-status";
   status.setAttribute("role", "status");
-  panel.append(modes, detourLabel, status);
+  panel.append(modes, detourLabel, leaveRow, status);
   parent.append(panel);
 
   let mode: RouteMode = defaultMode(new Date());
@@ -130,6 +153,13 @@ export function addRouting(
 
   function showDetour(): void {
     detourText.textContent = `Detour up to ${slider.value}%`;
+  }
+
+  /** Show the fixed departure time, or the current time (without leaving "now") when it's null. */
+  function showLeave(): void {
+    const fixed = getDepartureMs();
+    leaveInput.value = toInputValue(fixed ?? Date.now());
+    nowButton.hidden = fixed === null;
   }
 
   function setStatus(text: string): void {
@@ -162,7 +192,7 @@ export function addRouting(
       to: destination,
       mode,
       detour: Number(slider.value) / 100,
-      departureMs: Date.now(),
+      departureMs: getDepartureDate().getTime(),
     };
     worker.postMessage(request);
   }
@@ -206,6 +236,25 @@ export function addRouting(
     console.error("sunlight: route worker error", event.message);
     clearLine();
     setStatus("Couldn't find a route");
+  });
+
+  leaveInput.addEventListener("change", () => {
+    setDepartureMs(fromInputValue(leaveInput.value));
+    showLeave();
+  });
+  nowButton.addEventListener("click", () => {
+    setDepartureMs(null);
+    showLeave();
+  });
+  leaveInput.addEventListener("focus", showLeave);
+  window.setInterval(() => {
+    if (getDepartureMs() === null && document.activeElement !== leaveInput) {
+      showLeave();
+    }
+  }, 60_000);
+  onDepartureChange(() => {
+    showLeave();
+    plan();
   });
 
   slider.addEventListener("input", showDetour);
@@ -262,5 +311,6 @@ export function addRouting(
 
   setMode(mode);
   showDetour();
+  showLeave();
   setStatus("Tap the map to set a destination");
 }

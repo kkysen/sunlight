@@ -24,6 +24,11 @@ using MapLibre GL JS.
   "<1° up" under 1 degree,
   or "Sun is down" once its top edge has set (center below -0.27 degrees),
   updating every minute and whenever the map moves.
+  When a departure time is chosen (see Routing), it describes that time instead,
+  with a label before it, e.g. "Sat 3:05 pm · Sun: 187° S, 28° up"
+  (the month and day are added beyond 6 days away),
+  and the shadows follow it too.
+  `src/departure.ts` holds that app-wide time: now, or a fixed local time.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
   and a service worker that precaches the app shell (never `data/`).
@@ -40,6 +45,7 @@ Tap the map to set a destination; the route starts from your location
 (or the map center without a fix) and is re-planned when you move over 50 m.
 A top-left panel has a Sun/Shade toggle (Sun from October to April by default),
 a detour slider (0% to 30%, default 15%), a clear button,
+a "Leave" time (a `datetime-local` input in 5-minute steps, with a "Now" button shown while a time is chosen),
 and a summary: distance, minutes, and % in sun or shade against the shortest route.
 
 - **Graph** (`src/walkTiles.ts`, `src/walkGraph.ts`):
@@ -48,6 +54,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   Start and end snap to the nearest edge within 250 m.
 - **Cost** (`src/route.ts`): `length * (1 + w * shade)` in Sun mode,
   `length * (1 + w * (1 - shade))` in Shade mode.
+  The walk starts at the chosen "Leave" time (now by default;
+  changing it replans the route, and re-times the sun and shadows too).
   Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
   with one shadow index per 10 minutes of walking (at most 12).
   Covered, tunnel, and indoor edges count as shaded.

@@ -1,8 +1,8 @@
 import { describeSun, type SunPosition } from "./sun";
 
 export interface SunPanel {
-  /** Show the sun's position. */
-  show(sun: SunPosition): void;
+  /** Show the sun's position, labeled with `label` (e.g. "Sat 3:05 pm") unless it's null for now. */
+  show(sun: SunPosition, label: string | null): void;
   /** Show a short second line (e.g. about the shadows), or hide it with null. */
   setNote(note: string | null): void;
 }
@@ -20,8 +20,8 @@ export function addSunPanel(parent: HTMLElement): SunPanel {
   parent.appendChild(panel);
 
   return {
-    show(sun) {
-      sunLine.textContent = describeSun(sun);
+    show(sun, label) {
+      sunLine.textContent = (label === null ? "" : `${label} · `) + describeSun(sun);
     },
     setNote(note) {
       noteLine.textContent = note ?? "";
