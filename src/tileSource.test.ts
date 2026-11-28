@@ -143,7 +143,7 @@ describe("TileCache", () => {
         return Promise.reject(new Error("offline"));
       }
       return Promise.resolve(tileBytes(x, y));
-    }, 2);
+    }, 2, decodeTile);
 
     const [a, b] = await Promise.all([cache.get(1, 0), cache.get(1, 0)]);
     expect(a).toBe(b);

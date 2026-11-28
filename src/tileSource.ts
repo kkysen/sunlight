@@ -183,16 +183,20 @@ export type TileFetcher = (x: number, y: number) => Promise<Uint8Array>;
  * sharing one fetch between concurrent requests for the same tile.
  * Failed fetches are not cached, so they're retried on the next request.
  */
-export class TileCache {
-  private readonly entries = new Map<string, Promise<DecodedTile>>();
+export class TileCache<T> {
+  private readonly entries = new Map<string, Promise<T>>();
 
-  constructor(private readonly fetchTile: TileFetcher, readonly capacity: number) {}
+  constructor(
+    private readonly fetchTile: TileFetcher,
+    readonly capacity: number,
+    private readonly decode: (data: Uint8Array) => T,
+  ) {}
 
   get size(): number {
     return this.entries.size;
   }
 
-  get(x: number, y: number): Promise<DecodedTile> {
+  get(x: number, y: number): Promise<T> {
     const key = `${x}/${y}`;
     const cached = this.entries.get(key);
     if (cached !== undefined) {
@@ -201,7 +205,7 @@ export class TileCache {
       this.entries.set(key, cached);
       return cached;
     }
-    const loading = this.fetchTile(x, y).then(decodeTile);
+    const loading = this.fetchTile(x, y).then(this.decode);
     loading.catch(() => {
       if (this.entries.get(key) === loading) {
         this.entries.delete(key);
@@ -232,7 +236,7 @@ export interface BuildingData {
   manifest: Manifest;
   /** {@link manifestVersion} of the manifest, appended to tile URLs as `?v=`. */
   version: string;
-  tiles: TileCache;
+  tiles: TileCache<DecodedTile>;
 }
 
 /** Minimal `fetch`, so tests can pass a fake. */
@@ -248,21 +252,31 @@ export async function loadBuildingData(
   fetchFn: Fetch = (url) => fetch(url),
   capacity: number = TILE_CACHE_CAPACITY,
 ): Promise<BuildingData> {
+  const { text, version } = await fetchManifest(dataUrl, fetchFn);
+  const manifest = parseManifest(JSON.parse(text));
+  const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decodeTile);
+  return { manifest, version, tiles };
+}
+
+/** Fetch `<dataUrl>manifest.json`'s text and its {@link manifestVersion}; rejects when it's missing. */
+export async function fetchManifest(dataUrl: string, fetchFn: Fetch): Promise<{ text: string; version: string }> {
   const response = await fetchFn(`${dataUrl}manifest.json`);
   if (!response.ok) {
     throw new Error(`manifest: HTTP ${response.status}`);
   }
   const text = await response.text();
-  const manifest = parseManifest(JSON.parse(text));
-  const version = await manifestVersion(text);
-  const tiles = new TileCache(async (x, y) => {
+  return { text, version: await manifestVersion(text) };
+}
+
+/** Fetches tiles as `<dataUrl>15/<x>/<y>.bin?v=<version>`. */
+export function versionedTileFetcher(dataUrl: string, version: string, fetchFn: Fetch): TileFetcher {
+  return async (x, y) => {
     const tileResponse = await fetchFn(`${dataUrl}${TILE_ZOOM}/${x}/${y}.bin?v=${version}`);
     if (!tileResponse.ok) {
       throw new Error(`tile ${x}/${y}: HTTP ${tileResponse.status}`);
     }
     return new Uint8Array(await tileResponse.arrayBuffer());
-  }, capacity);
-  return { manifest, version, tiles };
+  };
 }
 
 /** Buildings that can shade an area, and how many of the tiles needed couldn't be loaded. */
