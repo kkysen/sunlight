@@ -48,7 +48,7 @@ export interface WalkGraph {
   metersPerUnit: number;
 }
 
-function addEdge(graph: WalkGraph, a: number, b: number, flags: number, geometry: number[]): number {
+export function addEdge(graph: WalkGraph, a: number, b: number, flags: number, geometry: number[]): number {
   const id = graph.edgeA.length;
   let units = 0;
   for (let i = 2; i < geometry.length; i += 2) {
@@ -66,7 +66,7 @@ function addEdge(graph: WalkGraph, a: number, b: number, flags: number, geometry
   return id;
 }
 
-function addNode(graph: WalkGraph, X: number, Y: number): number {
+export function addNode(graph: WalkGraph, X: number, Y: number): number {
   graph.nodeX.push(X);
   graph.nodeY.push(Y);
   graph.adjacency.push([]);
