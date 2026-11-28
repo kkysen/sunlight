@@ -86,7 +86,7 @@ Packages and scripts run with `bun`
 
 ## Deployment
 
-`.github/workflows/pages.yml` installs with `bun`, then typechecks, tests, builds, and deploys to GitHub Pages
+`.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.
