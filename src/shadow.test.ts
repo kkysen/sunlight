@@ -74,13 +74,15 @@ describe("shadowOffset", () => {
   });
 
   it("points away from the sun for each compass direction", () => {
-    const [eastX] = shadowOffset(10, sun(90, 45));
-    expect(eastX).toBeCloseTo(-10, 9);
-    const [northX, northY] = shadowOffset(10, sun(0, 45));
-    expect(northX).toBeCloseTo(0, 9);
-    expect(northY).toBeCloseTo(-10, 9);
-    const [westX] = shadowOffset(10, sun(270, 45));
-    expect(westX).toBeCloseTo(10, 9);
+    const expectOffset = (azimuthDeg: number, x: number, y: number): void => {
+      const [offsetX, offsetY] = shadowOffset(10, sun(azimuthDeg, 45));
+      expect(offsetX).toBeCloseTo(x, 9);
+      expect(offsetY).toBeCloseTo(y, 9);
+    };
+    expectOffset(0, 0, -10);
+    expectOffset(90, -10, 0);
+    expectOffset(180, 0, 10);
+    expectOffset(270, 10, 0);
   });
 
   it("shortens as the sun climbs", () => {
@@ -127,6 +129,10 @@ describe("mergedShadow", () => {
     const bounds = boundsM(merged([cube], sun(225, 45)));
     expect(bounds.maxX).toBeCloseTo(5 + 10 * Math.SQRT1_2, 3);
     expect(bounds.maxY).toBeCloseTo(5 + 10 * Math.SQRT1_2, 3);
+    expect(bounds.minX).toBeCloseTo(-5, 3);
+    expect(bounds.minY).toBeCloseTo(-5, 3);
+    // The 10 x 10 footprint swept by (7.07, 7.07): 100 + 10 * 7.07 + 10 * 7.07.
+    expect(totalAreaM2(merged([cube], sun(225, 45)))).toBeCloseTo(100 + 20 * 10 * Math.SQRT1_2, 2);
   });
 
   it("reports everything in shade when the sun is at or below the horizon", () => {
