@@ -5,4 +5,6 @@ dist/
 # Building data, served as `data/buildings/`: CI downloads a data release here before `vite build`.
 # Locally, point it at the pipeline's output (`vite` dev and build both follow the symlink):
 #   mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings
+# and likewise for the walking graph, served as `data/walk/`:
+#   ln -s ../../.scratch/walk/tiles public/data/walk
 public/data/

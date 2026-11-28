@@ -1,5 +1,6 @@
 import { registerSW } from "virtual:pwa-register";
 import { createMap } from "./map";
+import { addRouting } from "./routeLayer";
 import { addShadowLayer } from "./shadowLayer";
 import { sunPosition } from "./sun";
 import { addSunPanel } from "./sunPanel";
@@ -9,11 +10,12 @@ const mapElement = document.getElementById("map");
 if (mapElement === null) {
   throw new Error("missing #map element");
 }
-const map = createMap(mapElement);
+const { map, geolocate } = createMap(mapElement);
 const sunPanel = addSunPanel(document.body);
 const shadows = addShadowLayer(map, (note) => {
   sunPanel.setNote(note);
 });
+addRouting(map, geolocate);
 
 const SUN_UPDATE_INTERVAL_MS = 60_000;
 

@@ -79,6 +79,31 @@ export default defineConfig({
             },
           },
           {
+            // Walking graph tiles, versioned like the building tiles.
+            // 300 tiles is about 3 MB at the median tile, far more than a walk's area.
+            urlPattern: /\/data\/walk\/15\/\d+\/\d+\.bin(\?|$)/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sunlight-walk-tiles",
+              expiration: {
+                maxEntries: 300,
+                maxAgeSeconds: 90 * 24 * 60 * 60,
+                purgeOnQuotaError: true,
+              },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: /\/data\/walk\/manifest\.json$/,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "sunlight-walk-manifest",
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 1 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // OpenFreeMap's map tiles, so places seen before work offline.
             // Their paths include the data version (`/planet/<version>/z/x/y.pbf`),
             // so they never change and need no revalidation.

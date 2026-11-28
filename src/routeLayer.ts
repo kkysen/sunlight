@@ -1,0 +1,261 @@
+import * as maplibregl from "maplibre-gl";
+import type { FeatureCollection } from "geojson";
+import { WALK_SPEED_MPS, type RouteMode } from "./route";
+import { isRouteResponse, type RouteRequest, type RouteResponse } from "./routeProtocol";
+
+/**
+ * Walking routes on the map: tap to set a destination, pick Sun or Shade and how far to detour,
+ * and the route from your location (or the map center) is computed in `src/routeWorker.ts`.
+ */
+
+const SOURCE_ID = "sunlight-route";
+const LAYER_ID = "sunlight-route";
+const COLORS: Record<RouteMode, string> = { sun: "#e8890c", shade: "#2b59c3" };
+
+/** Largest detour on the slider, and its default, in percent. */
+const MAX_DETOUR_PCT = 30;
+const DEFAULT_DETOUR_PCT = 15;
+
+/** A new location this far from the last route's start, in meters, replans the route. */
+const REPLAN_MOVE_M = 50;
+
+const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
+
+/** Sun from October to April, when warmth is welcome; shade from May to September. */
+export function defaultMode(date: Date): RouteMode {
+  const month = date.getMonth() + 1;
+  return month >= 5 && month <= 9 ? "shade" : "sun";
+}
+
+function distanceM(a: [number, number], b: [number, number]): number {
+  const lat = ((a[1] + b[1]) / 2) * (Math.PI / 180);
+  return Math.hypot((b[0] - a[0]) * Math.cos(lat), b[1] - a[1]) * 111_320;
+}
+
+/** One line about a route, e.g. "2.5 km · 32 min · 25% sun (shortest: 5%)". */
+export function describeRoute(response: RouteResponse & { type: "route" }, mode: RouteMode): string {
+  const km = response.lengthM < 1000 ? `${Math.round(response.lengthM / 10) * 10} m`
+    : `${(response.lengthM / 1000).toFixed(1)} km`;
+  const minutes = `${Math.max(1, Math.round(response.lengthM / WALK_SPEED_MPS / 60))} min`;
+  const pct = (target: number, length: number): number => (length === 0 ? 0 : Math.round((100 * target) / length));
+  let shade: string;
+  if (response.lengthOnly === "sunDown") {
+    shade = "sun is down, so the shortest route";
+  } else if (response.lengthOnly === "noShadowData") {
+    shade = "no shadow data, so the shortest route";
+  } else {
+    const word = mode === "sun" ? "sun" : "shade";
+    shade = `${pct(response.targetM, response.lengthM)}% ${word}`
+      + ` (shortest: ${pct(response.shortestTargetM, response.shortestLengthM)}%)`;
+  }
+  return `${km} · ${minutes} · ${shade}`;
+}
+
+/**
+ * Add the route panel, the route layer, and its worker.
+ * `geolocate` is the map's location control, whose fixes are the route's start.
+ */
+export function addRouting(map: maplibregl.Map, geolocate: maplibregl.GeolocateControl): void {
+  const worker = new Worker(new URL("./routeWorker.ts", import.meta.url), { type: "module" });
+
+  // The panel: Sun / Shade, the detour slider, and a status line.
+  const panel = document.createElement("div");
+  panel.className = "route-panel";
+  const modes = document.createElement("div");
+  modes.className = "route-modes";
+  modes.setAttribute("role", "radiogroup");
+  const buttons = new Map<RouteMode, HTMLButtonElement>();
+  for (const [value, label] of [["sun", "Sun"], ["shade", "Shade"]] as const) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = label;
+    button.setAttribute("role", "radio");
+    button.addEventListener("click", () => {
+      setMode(value);
+      plan();
+    });
+    buttons.set(value, button);
+    modes.append(button);
+  }
+  const clearButton = document.createElement("button");
+  clearButton.type = "button";
+  clearButton.className = "route-clear";
+  clearButton.textContent = "×";
+  clearButton.title = "Clear the route";
+  clearButton.setAttribute("aria-label", "Clear the route");
+  clearButton.hidden = true;
+  modes.append(clearButton);
+  const detourLabel = document.createElement("label");
+  detourLabel.className = "route-detour";
+  const detourText = document.createElement("span");
+  const slider = document.createElement("input");
+  slider.type = "range";
+  slider.min = "0";
+  slider.max = String(MAX_DETOUR_PCT);
+  slider.step = "5";
+  slider.value = String(DEFAULT_DETOUR_PCT);
+  detourLabel.append(detourText, slider);
+  const status = document.createElement("div");
+  status.className = "route-status";
+  status.setAttribute("role", "status");
+  panel.append(modes, detourLabel, status);
+  document.body.append(panel);
+
+  let mode: RouteMode = defaultMode(new Date());
+  let destination: [number, number] | null = null;
+  let located: [number, number] | null = null;
+  /** The start of the latest request, to replan when the location moves. */
+  let plannedFrom: [number, number] | null = null;
+  let currentId = 0;
+  let source: maplibregl.GeoJSONSource | null = null;
+
+  const destinationMarker = new maplibregl.Marker({ color: "#c0392b" });
+  /** Shown only when the start is the map center, so it's clear where the route starts. */
+  const originMarker = new maplibregl.Marker({ color: "#555", scale: 0.7 });
+
+  function setMode(value: RouteMode): void {
+    mode = value;
+    for (const [key, button] of buttons) {
+      button.setAttribute("aria-checked", String(key === value));
+    }
+    if (map.getLayer(LAYER_ID) !== undefined) {
+      map.setPaintProperty(LAYER_ID, "line-color", COLORS[mode]);
+    }
+  }
+
+  function showDetour(): void {
+    detourText.textContent = `Detour up to ${slider.value}%`;
+  }
+
+  function setStatus(text: string): void {
+    status.textContent = text;
+  }
+
+  function clearLine(): void {
+    source?.setData(EMPTY);
+  }
+
+  function plan(): void {
+    currentId += 1;
+    if (destination === null) {
+      return;
+    }
+    let from: [number, number];
+    if (located !== null) {
+      from = located;
+      originMarker.remove();
+    } else {
+      // No location (denied or not yet found): start from the map center, at the time of the tap.
+      from = plannedFrom ?? map.getCenter().toArray();
+      originMarker.setLngLat(from).addTo(map);
+    }
+    plannedFrom = from;
+    setStatus("Finding a route…");
+    const request: RouteRequest = {
+      id: currentId,
+      from,
+      to: destination,
+      mode,
+      detour: Number(slider.value) / 100,
+      departureMs: Date.now(),
+    };
+    worker.postMessage(request);
+  }
+
+  function show(response: RouteResponse): void {
+    switch (response.type) {
+      case "route":
+        source?.setData({
+          type: "Feature",
+          geometry: { type: "LineString", coordinates: response.line },
+          properties: {},
+        });
+        setStatus(describeRoute(response, mode)
+          + (located === null ? " · from the map center" : "")
+          + (response.failedTiles > 0 ? " · some map data missing" : ""));
+        console.debug(`route: loaded in ${Math.round(response.loadMs)} ms, routed in ${Math.round(response.routeMs)} ms`);
+        break;
+      case "none":
+        clearLine();
+        setStatus(response.reason);
+        break;
+      case "unavailable":
+        clearLine();
+        setStatus("Walking data unavailable");
+        console.info(`sunlight: no walking data (${response.reason})`);
+        break;
+      case "error":
+        clearLine();
+        setStatus("Couldn't find a route");
+        console.error(`sunlight: route worker failed: ${response.message}`);
+        break;
+    }
+  }
+
+  worker.addEventListener("message", (event: MessageEvent<unknown>) => {
+    if (isRouteResponse(event.data) && event.data.id === currentId) {
+      show(event.data);
+    }
+  });
+  worker.addEventListener("error", (event) => {
+    console.error("sunlight: route worker error", event.message);
+    clearLine();
+    setStatus("Couldn't find a route");
+  });
+
+  slider.addEventListener("input", showDetour);
+  slider.addEventListener("change", plan);
+  clearButton.addEventListener("click", () => {
+    currentId += 1;
+    destination = null;
+    plannedFrom = null;
+    destinationMarker.remove();
+    originMarker.remove();
+    clearLine();
+    clearButton.hidden = true;
+    setStatus("Tap the map to set a destination");
+  });
+
+  map.on("click", (event) => {
+    destination = event.lngLat.toArray();
+    destinationMarker.setLngLat(destination).addTo(map);
+    clearButton.hidden = false;
+    if (located === null) {
+      // A new tap restarts from the current map center.
+      plannedFrom = null;
+    }
+    plan();
+  });
+
+  const onPosition = (position: GeolocationPosition): void => {
+    located = [position.coords.longitude, position.coords.latitude];
+    if (destination !== null && (plannedFrom === null || distanceM(plannedFrom, located) > REPLAN_MOVE_M)) {
+      plan();
+    }
+  };
+  // The control's event doesn't carry the position in Chrome
+  // (MapLibre copies its own properties, and a `GeolocationPosition`'s are getters),
+  // so read the fix the control just got, which needs no new permission.
+  geolocate.on("geolocate", () => {
+    navigator.geolocation.getCurrentPosition(onPosition, () => undefined, { maximumAge: 30_000 });
+  });
+
+  map.once("load", () => {
+    map.addSource(SOURCE_ID, { type: "geojson", data: EMPTY });
+    map.addLayer({
+      id: LAYER_ID,
+      type: "line",
+      source: SOURCE_ID,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": COLORS[mode], "line-width": 5, "line-opacity": 0.9 },
+    });
+    source = map.getSource<maplibregl.GeoJSONSource>(SOURCE_ID) ?? null;
+    if (destination !== null) {
+      plan();
+    }
+  });
+
+  setMode(mode);
+  showDetour();
+  setStatus("Tap the map to set a destination");
+}

@@ -13,7 +13,8 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 /** Bounding box of all five boroughs: [west, south, east, north]. */
 const NYC_BOUNDS: maplibregl.LngLatBoundsLike = [-74.26, 40.49, -73.7, 40.92];
 
-export function createMap(container: HTMLElement): maplibregl.Map {
+/** The map, and its location control (whose fixes start routes). */
+export function createMap(container: HTMLElement): { map: maplibregl.Map; geolocate: maplibregl.GeolocateControl } {
   const map = new maplibregl.Map({
     container,
     style: STYLE_URL,
@@ -34,5 +35,5 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     geolocate.trigger();
   });
 
-  return map;
+  return { map, geolocate };
 }

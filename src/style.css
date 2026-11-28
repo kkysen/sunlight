@@ -30,6 +30,67 @@ body {
   color: #555;
 }
 
+.route-panel {
+  position: fixed;
+  top: max(10px, env(safe-area-inset-top));
+  left: max(10px, env(safe-area-inset-left));
+  z-index: 1;
+  /* Clear of the zoom and location buttons on the right. */
+  width: min(300px, calc(100vw - 80px));
+  box-sizing: border-box;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.92);
+  color: #222;
+  font: 14px/1.3 system-ui, sans-serif;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3);
+}
+
+.route-modes {
+  display: flex;
+  gap: 4px;
+}
+
+.route-modes button {
+  flex: 1;
+  min-height: 32px;
+  border: 1px solid #bbb;
+  border-radius: 4px;
+  background: #f4f4f4;
+  color: #222;
+  font: inherit;
+}
+
+.route-modes button[aria-checked="true"] {
+  border-color: #1d4e89;
+  background: #1d4e89;
+  color: #fff;
+}
+
+.route-modes .route-clear {
+  flex: 0 0 32px;
+}
+
+.route-detour {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.route-detour input {
+  flex: 1;
+  min-width: 60px;
+}
+
+.route-status {
+  margin-top: 2px;
+  font-size: 12px;
+  color: #444;
+}
+
 /* `viewport-fit=cover` puts the map under the notch and home indicator. */
 .maplibregl-ctrl-top-left {
   padding-top: env(safe-area-inset-top);
