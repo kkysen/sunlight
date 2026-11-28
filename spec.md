@@ -34,5 +34,5 @@ using MapLibre GL JS.
 
 `.github/workflows/pages.yml` typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
-It has not run yet:
-the repo's Pages source must first be set to "GitHub Actions".
+The repo's Pages source is set to "GitHub Actions",
+and the app is live at <https://kkysen.github.io/sunlight/>.
