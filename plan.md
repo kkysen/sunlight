@@ -12,6 +12,16 @@ Once something is built, it moves to [`spec.md`](spec.md).
 - **Hosting:** GitHub Pages to start with, for both the app and its data tiles.
   If the data outgrows GitHub Pages' limits,
   move the tiles to other static hosting.
+- **Data releases:** each data build (building and walking tiles) is published
+  as a file on a GitHub release, not committed to the repo.
+  The deploy workflow downloads the current release into the site before building.
+- **Caching:**
+  - Locally, pipelines keep their downloads and skip re-downloading
+    while the source is unchanged, and skip rebuilding while inputs and code are unchanged.
+  - In CI, `bun` packages are cached by `bun.lock`,
+    and the downloaded data release by its tag.
+  - On phones, the service worker caches tiles once fetched,
+    versioned so a new data release never mixes with old tiles.
 - **No server:** shadows and routes are computed in the browser,
   so the app and its data are static files.
 - **Region:** all of New York City (all five boroughs) first,
