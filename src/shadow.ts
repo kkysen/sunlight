@@ -121,6 +121,8 @@ function makePiece(rings: MetricRing[]): ShadowPiece {
  * Exact shadow of one building on flat ground for the given offset (see {@link shadowOffset}).
  * Returns null when the building has no usable outer ring.
  * With a zero offset the shadow is just the footprint.
+ * The footprint is always its first piece: ground inside a building counts as shaded
+ * (arcades, passages), except in a hole such as a courtyard.
  */
 export function buildingShadow(
   building: Building,

@@ -157,6 +157,8 @@ function coveredLength(intervals: Interval[]): number {
  * Fraction (0 to 1) of the segment's length that lies in shadow, computed exactly:
  * the segment is intersected with every nearby building's shadow pieces,
  * the covered stretches are merged where they overlap, and their lengths are summed.
+ * A stretch inside a building footprint counts as shaded (arcades, passages),
+ * since the footprint is part of the building's shadow; a hole such as a courtyard does not.
  * A zero-length segment counts as 1 if its point is in shadow, else 0.
  * With the sun down the whole segment is in shade, so the result is 1.
  */
