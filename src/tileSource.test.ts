@@ -1,0 +1,202 @@
+import { describe, expect, it } from "vitest";
+import { encode } from "./testTiles";
+import {
+  buildingsForArea,
+  buildingsReaching,
+  loadBuildingData,
+  manifestVersion,
+  parseManifest,
+  TileCache,
+  tilesReaching,
+  type Bounds,
+  type ManifestTile,
+} from "./tileSource";
+import { decodeTile, gridToLat, gridToLng, TILE_UNITS } from "./tiles";
+
+const TX = 9650;
+const TY = 12320;
+/** Ground meters per grid unit in this tile. */
+const M_PER_UNIT = (40_075_016.686 * Math.cos((gridToLat(TY * TILE_UNITS) * Math.PI) / 180)) / 2 ** 31;
+const units = (m: number): number => Math.round(m / M_PER_UNIT);
+
+/** A box in tile `TX`, `TY`'s local meters (x east, y south from its northwest corner). */
+function area(west: number, north: number, east: number, south: number): Bounds {
+  return {
+    west: gridToLng(TX * TILE_UNITS + units(west)),
+    south: gridToLat(TY * TILE_UNITS + units(south)),
+    east: gridToLng(TX * TILE_UNITS + units(east)),
+    north: gridToLat(TY * TILE_UNITS + units(north)),
+  };
+}
+
+function fullTile(x: number, y: number): ManifestTile {
+  return { x, y, buildings: 1, bytes: 1, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS };
+}
+
+function manifestJson(tiles: ManifestTile[], maxHeightM = 100): Record<string, unknown> {
+  return {
+    format: "SLB1", tileZoom: 15, coordZoom: 31, simplifyM: 0.1, buildings: tiles.length,
+    maxHeightM, maxOverhangM: 10, tiles,
+  };
+}
+
+/** The sun due south, 45 degrees up: shadows point north, as long as buildings are tall. */
+const SOUTH_45 = { azimuthDeg: 180, altitudeDeg: 45 };
+
+describe("parseManifest", () => {
+  it("reads a valid manifest", () => {
+    const manifest = parseManifest(manifestJson([fullTile(TX, TY)]));
+    expect(manifest.maxHeightM).toBe(100);
+    expect(manifest.tiles).toEqual([fullTile(TX, TY)]);
+  });
+
+  it("rejects other formats and malformed tiles", () => {
+    expect(() => parseManifest(null)).toThrow();
+    expect(() => parseManifest({ ...manifestJson([]), format: "SLB2" })).toThrow(/format/);
+    expect(() => parseManifest({ ...manifestJson([]), tiles: {} })).toThrow(/tiles/);
+    expect(() => parseManifest(manifestJson([{ ...fullTile(TX, TY), minX: "0" } as unknown as ManifestTile])))
+      .toThrow(/minX/);
+  });
+});
+
+describe("manifestVersion", () => {
+  it("is a stable 16-digit hex hash that changes with the text", async () => {
+    const a = await manifestVersion('{"a":1}');
+    expect(a).toMatch(/^[0-9a-f]{16}$/);
+    expect(await manifestVersion('{"a":1}')).toBe(a);
+    expect(await manifestVersion('{"a":2}')).not.toBe(a);
+  });
+});
+
+describe("tilesReaching", () => {
+  const manifest = parseManifest(manifestJson([
+    fullTile(TX, TY - 1),
+    fullTile(TX, TY),
+    fullTile(TX, TY + 1),
+  ]));
+  // 50 m north of the tile's south edge.
+  const nearSouthEdge = area(400, 900 - 60, 410, 900 - 50);
+
+  it("includes tiles on the sun's side within the tallest shadow, not the far side", () => {
+    // A 100 m shadow reaches 50 m into the tile from the tile to the south.
+    const tiles = tilesReaching(manifest, nearSouthEdge, SOUTH_45);
+    expect(tiles.map((t) => t.y)).toEqual([TY, TY + 1]);
+  });
+
+  it("drops the neighbor when the shadows are too short", () => {
+    const tiles = tilesReaching(manifest, nearSouthEdge, { azimuthDeg: 180, altitudeDeg: 80 });
+    expect(tiles.map((t) => t.y)).toEqual([TY]);
+  });
+
+  it("honors the shadow length cap", () => {
+    const tiles = tilesReaching(manifest, nearSouthEdge, SOUTH_45, 20);
+    expect(tiles.map((t) => t.y)).toEqual([TY]);
+  });
+
+  it("is empty with the sun down", () => {
+    expect(tilesReaching(manifest, nearSouthEdge, { azimuthDeg: 180, altitudeDeg: -1 })).toEqual([]);
+  });
+});
+
+/** A 10 m square building whose northwest corner is at local meters (x, y). */
+function square(x: number, y: number, heightDm: number): [number, Array<Array<Array<[number, number]>>>] {
+  const [x0, y0, x1, y1] = [units(x), units(y), units(x + 10), units(y + 10)];
+  return [heightDm, [[[[x0, y0], [x0, y1], [x1, y1], [x1, y0]]]]];
+}
+
+describe("buildingsReaching", () => {
+  // Buildings 40 m south of the area (its south edge at y = 100 m, theirs from 140 m).
+  const tile = decodeTile(encode(TX, TY, [
+    square(100, 140, 1000), // 100 m tall: a 100 m shadow reaches the area.
+    square(130, 140, 100), // 10 m tall: a 10 m shadow doesn't.
+    square(100, 50, 30), // Inside the area: always counts.
+  ]));
+  const target = area(90, 50, 200, 100);
+
+  it("keeps buildings whose footprint or shadow reaches the area", () => {
+    const heights = buildingsReaching([tile], target, SOUTH_45).map((b) => b.heightM);
+    expect(heights).toEqual([100, 3]);
+  });
+
+  it("keeps none with the sun down", () => {
+    expect(buildingsReaching([tile], target, { azimuthDeg: 180, altitudeDeg: -5 })).toEqual([]);
+  });
+
+  it("uses the capped length", () => {
+    const heights = buildingsReaching([tile], target, SOUTH_45, 30).map((b) => b.heightM);
+    expect(heights).toEqual([3]);
+  });
+});
+
+function tileBytes(x: number, y: number): Uint8Array<ArrayBuffer> {
+  return encode(x, y, [square(10, 10, 50)]);
+}
+
+describe("TileCache", () => {
+  it("shares fetches, evicts the least recently used, and retries failures", async () => {
+    const fetched: string[] = [];
+    let failNext = true;
+    const cache = new TileCache((x, y) => {
+      fetched.push(`${x}/${y}`);
+      if (x === 3 && failNext) {
+        failNext = false;
+        return Promise.reject(new Error("offline"));
+      }
+      return Promise.resolve(tileBytes(x, y));
+    }, 2);
+
+    const [a, b] = await Promise.all([cache.get(1, 0), cache.get(1, 0)]);
+    expect(a).toBe(b);
+    await cache.get(2, 0);
+    await cache.get(1, 0); // 1 is now the most recent, so 2 goes first.
+    // Adding 3 evicts 2; then 3's failure drops it too.
+    await expect(cache.get(3, 0)).rejects.toThrow("offline");
+    expect(cache.size).toBe(1);
+    await cache.get(3, 0); // Retried.
+    await cache.get(1, 0);
+    await cache.get(2, 0); // Fetched again, evicting 3.
+    await cache.get(1, 0);
+    await cache.get(3, 0);
+    expect(fetched).toEqual(["1/0", "2/0", "3/0", "3/0", "2/0", "3/0"]);
+    expect(cache.size).toBe(2);
+  });
+});
+
+describe("loadBuildingData and buildingsForArea", () => {
+  const manifestText = JSON.stringify(manifestJson([fullTile(TX, TY), fullTile(TX, TY + 1)]));
+
+  function fakeFetch(requested: string[]): (url: string) => Promise<Response> {
+    return (url) => {
+      requested.push(url);
+      if (url === "/data/manifest.json") {
+        return Promise.resolve(new Response(manifestText));
+      }
+      const match = /^\/data\/15\/(\d+)\/(\d+)\.bin\?v=[0-9a-f]{16}$/.exec(url);
+      if (match !== null && match[2] === String(TY)) {
+        return Promise.resolve(new Response(tileBytes(Number(match[1]), Number(match[2]))));
+      }
+      return Promise.resolve(new Response("not found", { status: 404 }));
+    };
+  }
+
+  it("tags tile URLs with the manifest's version and counts missing tiles", async () => {
+    const requested: string[] = [];
+    const data = await loadBuildingData("/data/", fakeFetch(requested));
+    expect(data.version).toBe(await manifestVersion(manifestText));
+    const result = await buildingsForArea(data, area(0, 0, 100, 900), SOUTH_45);
+    expect(result).toMatchObject({ tiles: 2, failedTiles: 1 });
+    expect(result.buildings).toHaveLength(1);
+    expect(requested).toEqual([
+      "/data/manifest.json",
+      `/data/15/${TX}/${TY}.bin?v=${data.version}`,
+      `/data/15/${TX}/${TY + 1}.bin?v=${data.version}`,
+    ]);
+  });
+
+  it("rejects when there's no manifest", async () => {
+    const missing = (): Promise<Response> => Promise.resolve(new Response("", { status: 404 }));
+    await expect(loadBuildingData("/data/", missing)).rejects.toThrow(/404/);
+    const html = (): Promise<Response> => Promise.resolve(new Response("<!doctype html>"));
+    await expect(loadBuildingData("/data/", html)).rejects.toThrow();
+  });
+});

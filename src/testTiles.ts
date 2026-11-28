@@ -20,7 +20,7 @@ export function svarint(n: number): number[] {
 export type TestBuilding = [heightDm: number, polygons: Array<Array<Array<[number, number]>>>];
 
 /** Encode a tile by hand, following the README's layout. */
-export function encode(x: number, y: number, buildings: TestBuilding[]): Uint8Array {
+export function encode(x: number, y: number, buildings: TestBuilding[]): Uint8Array<ArrayBuffer> {
   const bytes = [0x53, 0x4c, 0x42, 0x31, ...varint(15), ...varint(x), ...varint(y)];
   bytes.push(...varint(buildings.length));
   let cx = 0;
