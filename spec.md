@@ -29,6 +29,32 @@ using MapLibre GL JS.
   `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
   and reloads into a new version once it's installed.
 
+## Shadows
+
+Pure TypeScript geometry, not yet wired into the map.
+
+- **Projection** (`src/projection.ts`): local meters (x east, y north) around a reference point,
+  equirectangular, accurate at walk scale.
+- **Buildings** (`src/buildings.ts`): `Building` is footprint rings (`[lng, lat]`, outer ring then holes)
+  plus `heightM`.
+- **Shadow of a building** (`src/shadow.ts`):
+  the footprint plus the quad each footprint edge sweeps,
+  offset by `heightM / tan(altitude)` away from the sun,
+  capped at 2,000 m (`maxShadowLengthM`) for a sun near the horizon.
+  With the sun down (`altitudeDeg <= 0`) the result says everything is in shade.
+  Courtyards are shaded only by their walls' shadows.
+- **For drawing:** `mergedShadow` unions many buildings' shadows with `polygon-clipping`
+  into GeoJSON MultiPolygon coordinates (snapped to 1 mm first, for robustness).
+- **For routing** (`src/shadowIndex.ts`):
+  `createShadowIndex` builds a `flatbush` index of per-building shadows for one sun position,
+  and `shadedFraction(segment, index)` gives the exact fraction of a segment in shadow.
+  A segment inside a building footprint counts as shaded (arcades, passages).
+- **Tests:** rectangles, an L, a U, a courtyard, and a star under several suns,
+  checked against a brute-force point-sampling reference (`src/shadowReference.ts`).
+- **Speed** (`bun run perf`), for 5,000 buildings:
+  index in about 35 ms, `shadedFraction` for 10,000 segments in about 90 ms,
+  `mergedShadow` in about 650 ms.
+
 ## Building data
 
 `pipeline/` (Python, managed by `uv`) turns NYC Open Data's building footprints
@@ -56,6 +82,7 @@ Packages and scripts run with `bun`
 - `bun run build`: typecheck, then build to `dist/`.
 - `bun run typecheck`: `tsc --noEmit`.
 - `bun run test`: unit tests with `vitest`, only `src/**/*.test.ts` (`vitest.config.ts`).
+- `bun run perf`: shadow timings (`src/**/*.perf.ts`, `vitest.perf.config.ts`).
 
 ## Deployment
 
