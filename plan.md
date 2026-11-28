@@ -9,10 +9,12 @@ Once something is built, it moves to [`spec.md`](spec.md).
   installed from the browser rather than an app store.
   A native iOS app would need Apple's paid developer program
   to reach other people's iPhones.
-- **Hosting:** GitHub Pages.
+- **Hosting:** GitHub Pages to start with, for both the app and its data tiles.
+  If the data outgrows GitHub Pages' limits,
+  move the tiles to other static hosting.
 - **No server:** shadows and routes are computed in the browser,
   so the app and its data are static files.
-- **Region:** New York City first,
+- **Region:** all of New York City (all five boroughs) first,
   since NYC Open Data has a roof height for every building.
 
 ## How it works
@@ -74,7 +76,3 @@ which a phone handles in well under a second.
 - **Cloud cover:** from Open-Meteo (free, no API key).
   On an overcast day, say that the route choice barely matters.
 - **Shadow map:** a time slider to see shadows across the map.
-
-## Open questions
-
-- Which area to load first (Manhattan, or somewhere else).
