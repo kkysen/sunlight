@@ -13,8 +13,10 @@ export default defineConfig({
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: false,
-      includeAssets: ["favicon.ico", "icon.svg", "apple-touch-icon-180x180.png"],
+      // `globPatterns` already precaches the icons.
+      includeManifestIcons: false,
       manifest: {
+        id: "/sunlight/",
         name: "sunlight",
         short_name: "sunlight",
         description: "Walk in the sun or the shade in New York City.",

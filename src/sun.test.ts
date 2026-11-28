@@ -32,14 +32,27 @@ describe("describeSun", () => {
     );
   });
 
-  it("says the sun is down at or below the horizon", () => {
-    expect(describeSun({ azimuthDeg: 10, altitudeDeg: 0 })).toBe("Sun is down");
+  it("says the sun is down once its top edge is below the horizon", () => {
+    expect(describeSun({ azimuthDeg: 10, altitudeDeg: -0.28 })).toBe("Sun is down");
     expect(describeSun({ azimuthDeg: 10, altitudeDeg: -20 })).toBe("Sun is down");
+  });
+
+  it("shows <1° up for a sun within a degree of the horizon", () => {
+    expect(describeSun({ azimuthDeg: 250, altitudeDeg: 0.5 })).toBe(
+      "Sun: 250° WSW, <1° up",
+    );
+    expect(describeSun({ azimuthDeg: 250, altitudeDeg: -0.2 })).toBe(
+      "Sun: 250° WSW, <1° up",
+    );
+    expect(describeSun({ azimuthDeg: 250, altitudeDeg: 1 })).toBe(
+      "Sun: 250° WSW, 1° up",
+    );
   });
 });
 
 describe("sunPosition", () => {
-  // NYC, 2025-11-28 noon EST (17:00 UTC): sun is due south, about 27 degrees up.
+  // NYC, 2025-11-28: solar noon (sun due south, about 27 degrees up) is not at
+  // 12:00 EST (17:00 UTC). suncalc's `getTimes` gives solarNoon = 16:44:07 UTC.
   const lat = 40.7128;
   const lng = -74.006;
 
