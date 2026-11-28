@@ -5,6 +5,9 @@ into small binary tiles of footprints with heights,
 which the app fetches for the area around a walk
 and decodes in the browser to compute shadows.
 
+The walking graph tiles, built from OpenStreetMap with the same tile scheme and coordinates,
+have their own pipeline in this directory, documented in [`WALK.md`](WALK.md).
+
 ## Running it
 
 Needs `uv`, which installs the pinned Python and dependencies (`pyproject.toml`, `uv.lock`).

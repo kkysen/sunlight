@@ -1,0 +1,461 @@
+# Walking graph pipeline
+
+Turns OpenStreetMap's walkable ways in all five boroughs of NYC
+into small binary tiles of a walking graph,
+which the app fetches for the area around a walk,
+stitches across tile edges into one graph,
+and routes over with A*, scoring each edge by how much of it is in building shadow.
+
+It shares the building tiles' tile scheme, coordinate grid, and varint conventions
+([`README.md`](README.md)), so one decoder module can read both.
+
+## Running it
+
+Needs `uv`, like the building pipeline (`pyproject.toml`, `uv.lock`);
+it adds pyosmium (`osmium`, pinned) to read the OpenStreetMap extract.
+Downloads and outputs go in the repo's gitignored `.scratch/` directory,
+never in `/tmp`.
+
+```sh
+cd pipeline
+S=../.scratch/walk
+uv run python walk_download.py $S/osm                                      # about 500 MB, cached
+uv run python walk_build.py $S/osm/new-york-latest.osm.pbf $S/tiles $S/debug   # tiles and manifest.json in $S/tiles
+uv run python walk_check.py $S/tiles $S/debug                              # decode, stitch, and check
+uv run python measure.py $S/tiles                                          # raw and gzip sizes
+```
+
+`$S/tiles` is what gets served.
+`$S/debug` holds files only `walk_check.py` uses:
+`stats.json` (counts, and why ways were dropped),
+`boroughs.json` (borough outlines),
+`edge_ways.json` (each tile's OSM way IDs, in edge order),
+`ways.json` and `dropped.json` (names and `highway` values of kept and dropped ways),
+and `build-stamp.json`.
+The build takes about 90 seconds;
+sampled while it was building the graph, it was using about 1.4 GB of memory.
+
+### Caching
+
+Both steps skip work that's already done, so rerunning the whole sequence is cheap:
+
+- `walk_download.py` first fetches Geofabrik's small `new-york-latest.osm.pbf.md5`
+  and skips the download when it matches the MD5 of the cached extract,
+  which it keeps in `$S/osm/new-york-latest.osm.pbf.md5` so the 500 MB file isn't rehashed.
+  A download goes to a `.part` file and replaces the extract only once its MD5 matches,
+  so an interrupted download never leaves a bad extract.
+  It also writes `$S/osm/source.json` with the URL, MD5, `Last-Modified`,
+  and the OSM data's timestamp (from Geofabrik's `updates/state.txt`).
+- `walk_build.py` writes `$S/debug/build-stamp.json` with the extract's MD5,
+  a SHA-256 of its own code (`walk_build.py`, `walkformat.py`, and `tileformat.py`),
+  and its options,
+  and skips the build when all of them match the last build and `manifest.json` exists.
+
+Each takes `--force` to redo the work anyway.
+
+## Source
+
+OpenStreetMap, through Geofabrik's daily New York State extract,
+<https://download.geofabrik.de/north-america/us/new-york/new-york-latest.osm.pbf>
+(500 MB; there is no NYC-only extract from Geofabrik).
+The 2026-11-28 build used the extract of 2026-11-28 01:34 UTC,
+with OSM data as of 2026-11-27 21:21 UTC
+(MD5 `faa8de1088e193392269ab59fe078e7d`).
+
+The area kept is the OSM boundary relation of the City of New York
+(relation 175905, `admin_level=5`, which includes the water between the boroughs):
+a way is kept if any of its nodes is inside it, so ways crossing the city line,
+like the George Washington Bridge's walkways, are kept whole.
+The five boroughs' relations (`admin_level=7`: Manhattan 8398124, Brooklyn 9691750,
+Queens 9691819, The Bronx 9691916, and Staten Island 9691948)
+are used only by `walk_check.py`.
+
+### License and attribution
+
+OpenStreetMap data is © OpenStreetMap contributors,
+licensed under the Open Database License (ODbL 1.0),
+<https://www.openstreetmap.org/copyright>.
+The tiles are a derivative database, so they are under the ODbL too,
+and the manifest says so (`source.license`, `source.attribution`, `source.copyright`).
+
+The app must credit OpenStreetMap and make clear that the data is under the ODbL.
+OSMF's attribution guidelines (<https://osmfoundation.org/wiki/Licence/Attribution_Guidelines>)
+accept the text "© OpenStreetMap contributors",
+suggest linking it to <https://www.openstreetmap.org/copyright>,
+and say that an application incorporating a routing engine "must credit OpenStreetMap".
+On an interactive map the credit should be visible without interaction,
+typically in a corner;
+it may collapse after a dismiss, on map interaction, or after five seconds,
+as long as the license stays findable.
+The base map's attribution control already credits OpenStreetMap for the map itself;
+the routing data needs that credit too, so it should stay.
+
+## Walkable ways
+
+`classify` in `walk_build.py` decides, from a way's tags, whether it's walkable
+and what its edges' kind and flags are.
+On the 2026-11-28 build, 366,462 ways were kept.
+
+A way is walkable when its `highway` (with `_link` removed, so `primary_link` counts as `primary`) is one of:
+
+- paths for people on foot: `footway` (including sidewalks and crossings), `path`, `pedestrian`, `steps`,
+  `corridor` (indoor passages), `elevator`, and `track`;
+- streets, walked along their centerline when they have no separate sidewalk:
+  `living_street`, `residential`, `service`, `unclassified`, `road`,
+  `tertiary`, `secondary`, and `primary`;
+- `cycleway` and `bridleway`, but only with `foot=yes`, `designated`, `permissive`, or `official`;
+- `trunk`, only with such a `foot` tag or a sidewalk (`sidewalk=yes`, `both`, `left`, or `right`);
+- `motorway`, only with such a `foot` tag (13 unnamed links in NYC have one).
+
+So FDR Drive (`motorway`), the expressways, `construction`, `proposed`, `platform`, `busway`, and `raceway` are out,
+and ferries are out because they're `route=ferry`, not `highway`.
+
+Even then, a way is dropped when:
+
+- `foot=no`, `foot=private`, or `foot=use_sidepath`
+  (the last means "use the parallel sidewalk", which is mapped separately);
+- `access=no` or `access=private`, unless `foot` allows walking;
+- it's a drive-through (`service=drive-through`);
+- it's a street whose sidewalks are mapped as separate ways on both sides
+  (`sidewalk=separate`, or `sidewalk:left`, `sidewalk:right`, and `sidewalk:both`
+  giving `separate` on one side and `separate` or `no` on the other),
+  since those sidewalks carry the walking instead (29,166 ways);
+- it's a `tertiary`, `secondary`, `primary`, or `trunk` road with `sidewalk=no` on both sides,
+  where walking in the road isn't an option.
+
+Pedestrian areas (walkable ways with `area=yes`, mostly `highway=pedestrian` plazas) are kept as their outline,
+flagged `area`, so a walk can go around or along a plaza,
+and paths that meet the outline join it;
+a walk doesn't cut across the open plaza.
+
+### Sidewalks and streets
+
+NYC's OpenStreetMap has many sidewalks (`footway=sidewalk`) and crossings (`footway=crossing`) mapped as separate ways,
+about 141,000 and 107,000 ways in and around the city,
+while other streets have no separate sidewalks.
+Streets without separate sidewalks have to stay walkable, along their centerline;
+but where the sidewalks are separate,
+also walking down the street's centerline would double every block with a parallel path
+whose shade is that of the middle of the road, not of either sidewalk.
+
+Streets tagged `sidewalk=separate` are dropped by tag (above).
+Many more aren't tagged: in the first build, 44% of the remaining street length
+had a separately mapped sidewalk within 15 m on both sides.
+So `drop_doubled_streets` also drops a street edge when, at 25%, 50%, and 75% of its length,
+a footway, path, or pedestrian way that isn't a crossing runs within about 30 degrees of parallel to it
+both on its left and on its right,
+within 15 m of the centerline for `residential`, `service`, `unclassified`, `road`, and `living_street`,
+and 25 m for busier roads
+(NYC side streets are about 18 m between building lines, avenues about 30 m, boulevards up to about 50 m).
+That drops 117,525 edges, 3,290 km.
+
+Dropping them must not disconnect anything, since some sidewalks don't join up
+(a crossing that isn't mapped, say).
+So after taking out every such edge, the pieces left are joined back
+by a spanning forest of the dropped edges,
+pruned of branches that lead only to nodes that had nothing but dropped edges
+(the intersections between doubled streets).
+That puts 2,140 edges back, and every node that has any other edge
+can reach exactly the same nodes as before:
+the component sizes in the [sanity check](#sanity-check) are the same with or without this step,
+except for the street-only pieces it removes.
+Streets that stay are flagged `street`, so the app can tell a centerline from a path.
+
+## Graph
+
+A node is any OSM node that's in two or more walkable ways, or at the end of one,
+plus the points added below to split long edges.
+An edge is the stretch of a way between two consecutive nodes,
+with the way's full geometry in between.
+A stretch that two ways share node for node is kept once (2,955 such).
+
+Edges longer than `--max-edge-m` (50 m) are cut into equal parts at new nodes,
+the fewest parts that are each at most 50 m long,
+and a closed loop from a node back to itself is cut into at least two.
+50 m is about 36 seconds at walking pace,
+during which the sun moves under 0.2°,
+so the time to use for an edge's shade is well defined,
+and an edge's shade fraction describes a stretch shorter than a Manhattan block between two streets (about 80 m);
+the app measures the shaded length exactly from the geometry either way.
+Shorter would add nodes and bytes for no gain in the shade itself;
+longer would make the per-edge time and the largest tile overhang coarser.
+After splitting, the median edge is 27 m.
+
+Each edge has a **kind**, its `highway` (with `_link` removed),
+and **flags** useful for scoring:
+
+| Flag | Bit | Set when |
+| --- | ---: | --- |
+| `crossing` | 0 | `footway=crossing`, `path=crossing`, or `cycleway=crossing` |
+| `sidewalk` | 1 | `footway=sidewalk` |
+| `covered` | 2 | `covered` is anything but `no` (arcades, colonnades, sidewalk sheds) |
+| `tunnel` | 3 | `tunnel` is anything but `no`, including `building_passage` |
+| `indoor` | 4 | `indoor` is anything but `no`, or `highway=corridor` |
+| `bridge` | 5 | `bridge` is anything but `no` |
+| `area` | 6 | `area=yes`: the edge is part of a pedestrian area's outline |
+| `street` | 7 | a street's centerline (`living_street`, `residential`, `service`, `unclassified`, `road`, `tertiary`, `secondary`, `primary`, `trunk`) |
+
+`covered`, `tunnel`, and `indoor` edges can count as shaded whatever the buildings do.
+Edges are undirected: OSM's `oneway` is for vehicles, so it's ignored.
+
+### Node identity
+
+A node's identity is its position on the zoom-31 grid:
+two tiles that each contain a node at the same `(X, Y)` (in world units, below) contain the same node,
+so stitching tiles is merging nodes with equal world coordinates.
+The build makes this safe by keeping all node positions unique:
+a node that rounds onto the same grid point as another one (two nodes, 1.4 cm apart at most)
+is moved one unit (1.4 cm) east until it's free.
+That happened twice in the 2026-11-28 build.
+No two distinct nodes share a position anywhere in the city.
+
+World coordinates go up to 2<sup>31</sup>, so a key `X * 2^31 + Y` would exceed 2<sup>53</sup>;
+in JavaScript, use a string key such as `` `${X},${Y}` ``,
+or, within NYC (tiles `x` 9625 to 9676 and `y` 12295 to 12346, so within 100 tiles of `x` 9600 and `y` 12280),
+`(X - 9600 * 65536) * 2^23 + (Y - 12280 * 65536)`, which stays under 2<sup>53</sup>.
+
+## Tiles
+
+### Scheme
+
+The same as the building tiles: slippy-map (Web Mercator, XYZ) tiles at zoom 15,
+at `tiles/15/<x>/<y>.bin`, with `y` counted from the north,
+about 925 m on a side in NYC.
+A walk's area plus a margin covers the same 4 by 4 to 6 by 6 tiles the buildings do,
+at a median of 6.6 KB gzipped per tile.
+
+### Which tile an edge is in
+
+Each edge is stored in exactly one tile:
+the tile containing the midpoint of its two end nodes,
+computed on their world coordinates (below) as
+`mx = floor((Xa + Xb) / 2)`, `my = floor((Ya + Yb) / 2)`,
+`tileX = floor(mx / 65536)`, `tileY = floor(my / 65536)`.
+A tile also contains every node its edges end at,
+so a node near a tile edge appears in each tile that has one of its edges.
+Since edges are at most 50 m long,
+an edge's geometry can extend past its tile by at most about 25 m (the 2026-11-28 build's largest overhang is 24.7 m,
+given as `maxOverhangM`, rounded up).
+To get every edge that reaches an area, fetch the tiles of the area expanded by `maxOverhangM`;
+for routing, fetching a margin of whole tiles around the walk covers it anyway.
+
+### Coordinates
+
+The same zoom-31 grid as the building tiles ([`README.md`](README.md#coordinates)):
+world coordinates `(X, Y)` are integers, 2<sup>31</sup> units around the world,
+`X` growing east and `Y` growing south, about 1.42 cm per unit in NYC,
+and a tile stores them relative to its northwest corner,
+`x = X - tileX * 65536`, `y = Y - tileY * 65536`,
+which can be negative or past 65535 for edges that overhang the tile.
+Each OSM node and split point is rounded to the nearest unit,
+so geometry is within 1 cm of OSM's.
+
+To measure an edge in meters, multiply each segment's length in units
+by `40075016.686 * cos(lat) / 2^31` at its latitude.
+
+### Tile format (`SLW1`)
+
+A tile is the 4 ASCII bytes `SLW1`, followed by a sequence of varints and nothing else.
+**varint** and **svarint** are as in `SLB1` ([`README.md`](README.md#tile-format-slb1)):
+unsigned LEB128, and zigzag-encoded signed integers.
+
+The layout, in order:
+
+```
+"SLW1"                      4 bytes, ASCII 0x53 0x4C 0x57 0x31
+z                           varint, the tile zoom, always 15
+x                           varint, the tile column
+y                           varint, the tile row
+nodeCount                   varint
+nodeCount times:
+  dx                        svarint
+  dy                        svarint
+edgeCount                   varint
+edgeCount times:
+  da                        varint: a = previous edge's a + da (the first edge's a = da)
+  db                        varint (>= 1): b = a + db
+  kindFlags                 varint
+  vertexCount               varint (>= 0), the interior vertices
+  vertexCount times:
+    dx                      svarint
+    dy                      svarint
+```
+
+**Nodes.**
+Node `i`'s tile-local position is `(cursor.x + dx, cursor.y + dy)`, which becomes the new cursor;
+the cursor starts at (0, 0), the tile's northwest corner.
+Nodes are numbered 0 to `nodeCount - 1` in file order,
+and sorted along a Z-order (Morton) curve so that deltas are small;
+the order has no other meaning.
+No two nodes in a tile have the same position, and every node has at least one edge in the tile.
+
+**Edges.**
+An edge joins node `a` and node `b`, indices into this tile's nodes, with `a < b`.
+Edges are sorted by `a`, then `b`, so `da >= 0`.
+Its geometry is node `a`, then its interior vertices, then node `b`:
+each interior vertex is `(cursor.x + dx, cursor.y + dy)` and becomes the new cursor,
+where the cursor starts at node `a`'s position for each edge.
+Node `b` isn't repeated in the vertex list.
+Consecutive points of an edge's geometry are never equal.
+Several edges can join the same two nodes, with different geometry.
+
+**`kindFlags`.**
+The low 5 bits (`kindFlags & 31`) are the kind, an index into this list
+(also in the manifest's `kinds`):
+
+```
+0 footway        5 residential   10 primary    15 corridor
+1 path           6 service       11 trunk      16 cycleway
+2 pedestrian     7 unclassified  12 motorway   17 bridleway
+3 steps          8 tertiary      13 road       18 elevator
+4 living_street  9 secondary     14 track
+```
+
+The bits above them are the flags, bit `i` of the flag table at bit `5 + i` of `kindFlags`
+(so `crossing` is 32, `sidewalk` 64, ..., `street` 4096; also in the manifest's `flags`).
+Since `kindFlags < 8192`, it's one or two bytes.
+
+`walkformat.py`'s `decode_tile` is a reference decoder in about 35 lines,
+which a TypeScript decoder can follow line by line,
+using the same varint reader as `SLB1`.
+
+### Stitching
+
+To build the graph for a walk, decode each fetched tile,
+convert its nodes to world coordinates (`X = tileX * 65536 + x`, `Y = tileY * 65536 + y`),
+and merge nodes with equal world coordinates into one.
+Every edge is in exactly one tile, so no edge is ever duplicated,
+and an edge whose tile was fetched is complete:
+both of its nodes are in its own tile.
+A node at the border of the fetched area may be missing some of its edges,
+the ones stored in tiles that weren't fetched.
+
+### Manifest
+
+`tiles/manifest.json` lists every tile that exists;
+a tile that isn't listed has no edges and isn't served.
+It's written without whitespace; laid out, with one of its 1,107 tiles:
+
+```json
+{
+  "format": "SLW1",
+  "tileZoom": 15,
+  "coordZoom": 31,
+  "source": {
+    "data": "OpenStreetMap",
+    "extract": "https://download.geofabrik.de/north-america/us/new-york/new-york-latest.osm.pbf",
+    "osmTimestamp": "2026-11-27T21:21:21Z",
+    "license": "ODbL-1.0",
+    "attribution": "© OpenStreetMap contributors",
+    "copyright": "https://www.openstreetmap.org/copyright",
+    "built": "2026-11-28T19:58:14Z"
+  },
+  "kinds": ["footway", "path", "...", "elevator"],
+  "kindBits": 5,
+  "flags": ["crossing", "sidewalk", "covered", "tunnel", "indoor", "bridge", "area", "street"],
+  "maxEdgeM": 50.0,
+  "nodes": 821864,
+  "edges": 960155,
+  "maxOverhangM": 25,
+  "tiles": [
+    {"x": 9647, "y": 12320, "nodes": 4958, "edges": 6608, "bytes": 59340,
+     "minX": -1034, "minY": -857, "maxX": 66500, "maxY": 66764}
+  ]
+}
+```
+
+- `format`, `tileZoom`, and `coordZoom`: always `SLW1`, 15, and 31 for this layout.
+- `kinds`, `kindBits`, and `flags`: the kind list and flag bits above.
+- `maxEdgeM`: the longest an edge can be, in meters (to within rounding).
+- `nodes` and `edges`: totals over all tiles, counting each node once however many tiles it's in.
+- `maxOverhangM`: the farthest any edge extends past its own tile, in meters, rounded up.
+- `tiles[]`: one entry per tile, sorted by `x` then `y`,
+  with its node and edge counts, its size in bytes,
+  and the bounds of all its nodes and vertices in tile-local units.
+
+## Size
+
+From `measure.py` on the 2026-11-28 build (gzip at level 6, as for the building tiles):
+
+| | Raw | Gzip |
+| --- | ---: | ---: |
+| All files (tiles and manifest) | 9.3 MB | 6.6 MB |
+| Tiles only | 9.2 MB | 6.6 MB |
+| Largest tile (`15/9647/12320.bin`, Lower Manhattan, 6,608 edges) | 59.3 KB | 37.4 KB |
+| Median tile (946 edges) | 9.2 KB | 6.6 KB |
+| `manifest.json` | 122 KB | 27 KB |
+
+That's 1,107 tiles and 1,108 files,
+821,864 nodes and 960,155 edges (23,061 km of walkable ways),
+about 9.6 bytes per edge.
+Gzip saves about 28%.
+
+Together with the building tiles (27.6 MB raw, 21.9 MB gzip),
+the data is 36.9 MB raw (28.5 MB gzipped) in 2,172 files,
+under 4% of GitHub Pages' 1 GB limit on a published site,
+with every file under 125 KB
+(limits as listed in [`README.md`](README.md#size), read 2026-11-28).
+A walk fetches up to 36 walking tiles alongside the building tiles,
+adding a few hundred KB at most, so the 100 GB a month soft bandwidth limit still covers over 100,000 walks.
+
+## Sanity check
+
+`walk_check.py` decodes every tile with the reference decoder and checks
+its header, node and edge counts, byte size, and bounds against `manifest.json`,
+that every edge's end-node midpoint is in its tile,
+that `a < b`, kinds and flags are in range, no geometry repeats a point,
+no node repeats within a tile, and every node has an edge.
+Then it stitches all tiles by node coordinates
+and checks that the totals match the manifest's.
+
+On the 2026-11-28 build, all 1,107 tiles decode with no problems.
+The longest edge is 50.01 m (50 m plus rounding) and the median 27.2 m.
+
+**Components.**
+The tiles have 8,858 connected components when each is taken alone,
+and 3,460 once stitched.
+The largest has 691,601 nodes (84% of all),
+and the second, 110,300 nodes, is Staten Island,
+which has no walking connection to the other boroughs
+(the Verrazzano-Narrows Bridge has no walkway, and ferries aren't walkable).
+The remaining components are small: Governors Island (3,068 nodes, reached by ferry),
+JFK airport's internal paths (1,086), and pieces of a few hundred nodes or less.
+
+| Borough | Nodes | In the citywide largest component | In the borough's own largest component |
+| --- | ---: | ---: | ---: |
+| Manhattan | 90,082 | 94.4% | 93.3% |
+| Brooklyn | 211,112 | 99.0% | 98.9% |
+| Queens | 308,829 | 97.7% | 97.6% |
+| Bronx | 97,327 | 97.9% | 97.9% |
+| Staten Island | 113,700 | 0% | 97.0% |
+
+Manhattan's share is lower partly because of Governors Island (3,068 nodes, 3.4% of Manhattan's).
+Without the doubled-street step there were 881,176 nodes and 3,613 components, the largest of 738,110 nodes.
+The step removes 59,312 nodes that had only doubled streets' edges
+(46,509 of them in the largest component, 12,367 on Staten Island)
+and the 153 components made only of such streets;
+by construction, it changes no other node's component,
+and each borough's shares above moved by under 0.3 points.
+
+**Manhattan's connections.**
+The edges whose ends are in Manhattan and another borough are all flagged `bridge`
+(ways named Brooklyn Bridge Promenade, Manhattan Bridge, Williamsburg Bridge, Queensboro Bridge,
+145th Street Bridge, Madison Avenue Bridge, 3rd Avenue Bridge, High Bridge, and Randall's Island Connector,
+and 13 unnamed bridge edges on footways, paths, and cycleways;
+the George Washington Bridge's walkway, Southwalk, crosses to New Jersey),
+except for ground-level ways at Marble Hill
+(part of Manhattan on the mainland, joined to the Bronx by streets)
+and on Ellis Island (mostly in New Jersey).
+With every `bridge` and `tunnel` edge removed,
+the component holding most of Manhattan has nodes only in Manhattan (80,985 of them).
+
+**Spot checks.**
+
+- City Hall Park to Cadman Plaza: the shortest walk is 2,097 m,
+  1,829 m of it on the Brooklyn Bridge Promenade.
+- Battery Park to Grand Army Plaza: 7,019 m, also over the Brooklyn Bridge.
+- Columbus Circle to Bethesda Terrace: 1,359 m, through Central Park's paths and West Drive.
+- FDR Drive: none of its 131 `motorway` ways are in the graph.
+  The 39 kept streets named "FDR Drive" (`primary`, `secondary`, `residential`, and `unclassified`)
+  are the surface roads beside it that share its name,
+  and so are 13 footways along it.
