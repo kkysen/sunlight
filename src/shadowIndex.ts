@@ -58,6 +58,13 @@ type Interval = [start: number, end: number];
 /** Smallest gap between consecutive crossings that is worth testing, as a segment fraction. */
 const MIN_PARAMETER_GAP = 1e-12;
 
+/**
+ * Slack on the edge parameter, so a segment passing exactly through a polygon vertex
+ * is cut by both edges meeting there even when float noise puts the crossing a hair outside `[0, 1]`.
+ * Extra cuts are harmless: every stretch is judged by its midpoint.
+ */
+const EDGE_EPSILON = 1e-9;
+
 /** Even-odd point-in-polygon over all rings (outer ring and holes). */
 function insideRings(x: number, y: number, rings: readonly MetricRing[]): boolean {
   let inside = false;
@@ -106,7 +113,7 @@ function pieceIntervals(
           const qy = previous[1] - ay;
           const t = (qx * sy - qy * sx) / denominator;
           const u = (qx * ry - qy * rx) / denominator;
-          if (t > 0 && t < 1 && u >= 0 && u <= 1) {
+          if (t > 0 && t < 1 && u >= -EDGE_EPSILON && u <= 1 + EDGE_EPSILON) {
             cuts.push(t);
           }
         }

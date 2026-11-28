@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_MAX_SHADOW_LENGTH_M } from "./shadow";
+import { DEFAULT_MAX_SHADOW_LENGTH_M, shadowOffset } from "./shadow";
 import { createShadowIndex, shadedFraction, type Segment } from "./shadowIndex";
 import type { SunPosition } from "./sun";
 import { projection, rectangle, REF } from "./testBuildings";
@@ -107,5 +107,26 @@ describe("shadedFraction", () => {
     const east = createShadowIndex([cube], sun(90, 45), { reference: REF });
     expect(shadedFraction(segment(-15, 0, -5, 0), east)).toBeCloseTo(1, 9);
     expect(shadedFraction(segment(5, 0, 15, 0), east)).toBe(0);
+  });
+});
+
+describe("shadedFraction through polygon vertices", () => {
+  it("does not miss crossings at a vertex of a rotated courtyard building", () => {
+    const outer: Array<[number, number]> = [[0, -20], [20, 0], [0, 20], [-20, 0]];
+    const hole: Array<[number, number]> = [[0, -8], [8, 0], [0, 8], [-8, 0]];
+    const building = {
+      rings: [outer, hole].map((ring) => ring.map(([x, y]) => projection.unproject(x, y))),
+      heightM: 6,
+    };
+    const diagonalSun = sun(135, 45);
+    const index = createShadowIndex([building], diagonalSun, { reference: REF });
+    const [dx, dy] = shadowOffset(6, diagonalSun);
+    // A line through the outer vertex (-20, 0) and the hole's shifted vertex (8 + dx, dy), extended by half.
+    const [vx, vy] = [-20, 0];
+    const [wx, wy] = [8 + dx, dy];
+    const from: [number, number] = [vx - (wx - vx) * 0.5, vy - (wy - vy) * 0.5];
+    const to: [number, number] = [wx + (wx - vx) * 0.5, wy + (wy - vy) * 0.5];
+    // Point-sampled reference was 0.52175; without the tolerance this came out as 0.7717.
+    expect(shadedFraction(segment(...from, ...to), index)).toBeCloseTo(0.52175, 2);
   });
 });
