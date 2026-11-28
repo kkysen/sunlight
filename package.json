@@ -9,7 +9,8 @@
     "preview": "vite preview",
     "generate-icons": "pwa-assets-generator",
     "typecheck": "tsc --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "perf": "vitest run --config vitest.perf.config.ts"
   },
   "devDependencies": {
     "@vite-pwa/assets-generator": "^2.0.0",
