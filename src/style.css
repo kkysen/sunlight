@@ -110,6 +110,19 @@ body {
   min-width: 0;
 }
 
+.route-flex {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
+.route-flex select {
+  min-height: 32px;
+  font: inherit;
+}
+
 .route-leave input {
   flex: 1;
   min-width: 0;

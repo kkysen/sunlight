@@ -75,7 +75,8 @@ which a phone handles in well under a second.
    a start marker on your location, a draggable destination,
    one building-tile cache shared by both workers,
    and a slightly wider building area so edges near the walk area's border get every shadow.
-3. **Planning ahead:** pick a future departure time and date ("leave at").
+3. **Planning ahead:** check on a phone (built; see [`spec.md`](spec.md)).
+   Pick a future departure time and date ("leave at").
    Shadows depend only on the time and place,
    so a walk tomorrow afternoon is computed the same way as one now.
    Also suggest the best time to leave within a window

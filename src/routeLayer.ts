@@ -27,6 +27,11 @@ const DEFAULT_DETOUR_PCT = 15;
 /** A new location this far from the last route's start, in meters, replans the route. */
 const REPLAN_MOVE_M = 50;
 
+const HOUR_MS = 3_600_000;
+
+/** The worker tries a departure every 10 minutes of a window. */
+const DEPARTURE_STEP_MS = 600_000;
+
 const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 
 /** Sun from October to April, when warmth is welcome; shade from May to September. */
@@ -40,23 +45,56 @@ function distanceM(a: [number, number], b: [number, number]): number {
   return Math.hypot((b[0] - a[0]) * Math.cos(lat), b[1] - a[1]) * 111_320;
 }
 
-/** One line about a route, e.g. "2.5 km · 32 min · 25% sun (shortest: 5%)". */
+/** A clock time such as "2:10 pm". */
+export function formatClock(ms: number): string {
+  return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" })
+    .format(new Date(ms))
+    .replace(/\s?([AP])M$/, (_, letter: string) => ` ${letter.toLowerCase()}m`);
+}
+
+/**
+ * One line about a route, e.g. "2.5 km · 32 min · 25% sun (shortest: 5%)".
+ * With a window of departures it leads with the best time instead, e.g.
+ * "Leave 2:10 pm · 2.5 km · 32 min · 40% sun (at 1:00 pm: 25%)".
+ */
 export function describeRoute(response: RouteResponse & { type: "route" }, mode: RouteMode): string {
   const km = response.lengthM < 1000 ? `${Math.round(response.lengthM / 10) * 10} m`
     : `${(response.lengthM / 1000).toFixed(1)} km`;
   const minutes = `${Math.max(1, Math.round(response.lengthM / WALK_SPEED_MPS / 60))} min`;
   const pct = (target: number, length: number): number => (length === 0 ? 0 : Math.round((100 * target) / length));
+  const word = mode === "sun" ? "sun" : "shade";
+  const window = response.window;
+  const first = window?.departures[0];
+  const last = window?.departures[window.departures.length - 1];
+  if (window !== undefined && first !== undefined && last !== undefined && response.lengthOnly === null) {
+    const share = `${pct(response.targetM, response.lengthM)}% ${word}`;
+    if (window.departureMs === first.departureMs) {
+      const hours = Math.round((last.departureMs - first.departureMs) / 3_600_000);
+      return `Leave ${formatClock(first.departureMs)} (best in the next ${hours} h) · ${km} · ${minutes} · ${share}`;
+    }
+    return `Leave ${formatClock(window.departureMs)} · ${km} · ${minutes} · ${share}`
+      + ` (at ${formatClock(first.departureMs)}: ${Math.round(100 * first.targetFraction)}%)`;
+  }
   let shade: string;
   if (response.lengthOnly === "sunDown") {
     shade = "sun is down, so the shortest route";
   } else if (response.lengthOnly === "noShadowData") {
     shade = "no shadow data, so the shortest route";
   } else {
-    const word = mode === "sun" ? "sun" : "shade";
     shade = `${pct(response.targetM, response.lengthM)}% ${word}`
       + ` (shortest: ${pct(response.shortestTargetM, response.shortestLengthM)}%)`;
   }
   return `${km} · ${minutes} · ${shade}`;
+}
+
+/** The best departure of a window when it isn't the window's first, else null. */
+export function betterDeparture(response: RouteResponse & { type: "route" }): number | null {
+  const window = response.window;
+  const first = window?.departures[0];
+  if (window === undefined || first === undefined || response.lengthOnly !== null) {
+    return null;
+  }
+  return window.departureMs === first.departureMs ? null : window.departureMs;
 }
 
 /**
@@ -123,10 +161,28 @@ export function addRouting(
   const leaveRow = document.createElement("div");
   leaveRow.className = "route-leave-row";
   leaveRow.append(leaveLabel, nowButton);
+  const flexLabel = document.createElement("label");
+  flexLabel.className = "route-flex";
+  const flexText = document.createElement("span");
+  flexText.textContent = "Flexible by";
+  const flexSelect = document.createElement("select");
+  for (const [hours, label] of [[0, "No"], [1, "1 h"], [2, "2 h"], [3, "3 h"]] as const) {
+    const option = document.createElement("option");
+    option.value = String(hours);
+    option.textContent = label;
+    flexSelect.append(option);
+  }
+  flexLabel.append(flexText, flexSelect);
+  const useButton = document.createElement("button");
+  useButton.type = "button";
+  useButton.hidden = true;
+  const flexRow = document.createElement("div");
+  flexRow.className = "route-leave-row";
+  flexRow.append(flexLabel, useButton);
   const status = document.createElement("div");
   status.className = "route-status";
   status.setAttribute("role", "status");
-  panel.append(modes, detourLabel, leaveRow, status);
+  panel.append(modes, detourLabel, leaveRow, flexRow, status);
   parent.append(panel);
 
   let mode: RouteMode = defaultMode(new Date());
@@ -135,6 +191,8 @@ export function addRouting(
   /** The start of the latest request, to replan when the location moves. */
   let plannedFrom: [number, number] | null = null;
   let currentId = 0;
+  /** The best departure the "Use" button would pick, or null while it's hidden. */
+  let betterMs: number | null = null;
   let source: maplibregl.GeoJSONSource | null = null;
 
   const destinationMarker = new maplibregl.Marker({ color: "#c0392b" });
@@ -168,6 +226,8 @@ export function addRouting(
 
   function clearLine(): void {
     source?.setData(EMPTY);
+    useButton.hidden = true;
+    betterMs = null;
   }
 
   function plan(): void {
@@ -185,7 +245,12 @@ export function addRouting(
       originMarker.setLngLat(from).addTo(map);
     }
     plannedFrom = from;
-    setStatus("Finding a route…");
+    useButton.hidden = true;
+    betterMs = null;
+    const windowMs = Number(flexSelect.value) * HOUR_MS;
+    setStatus(windowMs > 0
+      ? `Comparing ${windowMs / DEPARTURE_STEP_MS + 1} times to leave…`
+      : "Finding a route…");
     const request: RouteRequest = {
       id: currentId,
       from,
@@ -193,6 +258,7 @@ export function addRouting(
       mode,
       detour: Number(slider.value) / 100,
       departureMs: getDepartureDate().getTime(),
+      ...(windowMs > 0 ? { windowMs } : {}),
     };
     worker.postMessage(request);
   }
@@ -205,6 +271,11 @@ export function addRouting(
           geometry: { type: "LineString", coordinates: response.line },
           properties: {},
         });
+        betterMs = betterDeparture(response);
+        useButton.hidden = betterMs === null;
+        if (betterMs !== null) {
+          useButton.textContent = `Use ${formatClock(betterMs)}`;
+        }
         setStatus(describeRoute(response, mode)
           + (located === null ? " · from the map center" : "")
           + (response.failedTiles > 0 ? " · some map data missing" : ""));
@@ -255,6 +326,17 @@ export function addRouting(
   onDepartureChange(() => {
     showLeave();
     plan();
+  });
+
+  flexSelect.addEventListener("change", plan);
+  useButton.addEventListener("click", () => {
+    if (betterMs === null) {
+      return;
+    }
+    const ms = betterMs;
+    flexSelect.value = "0";
+    // The departure change replans the single departure.
+    setDepartureMs(ms);
   });
 
   slider.addEventListener("input", showDetour);

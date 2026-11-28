@@ -46,6 +46,7 @@ Tap the map to set a destination; the route starts from your location
 A top-left panel has a Sun/Shade toggle (Sun from October to April by default),
 a detour slider (0% to 30%, default 15%), a clear button,
 a "Leave" time (a `datetime-local` input in 5-minute steps, with a "Now" button shown while a time is chosen),
+a "Flexible by" window (below),
 and a summary: distance, minutes, and % in sun or shade against the shortest route.
 
 - **Graph** (`src/walkTiles.ts`, `src/walkGraph.ts`):
@@ -65,6 +66,20 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Worker** (`src/routePlanner.ts`, `src/routeWorker.ts`): routing runs off the main thread,
   keeping only the newest request.
   With the sun down or no building data, it routes by length and says so.
+- **Flexible window:** "Flexible by" (No, 1 h, 2 h, or 3 h; default No) asks the worker for a `windowMs`.
+  It tries a departure every 10 minutes from the "Leave" time through "Leave" plus the window,
+  both ends included (13 departures for 2 h, up to 19 for 3 h),
+  and the status reads "Comparing 13 times to leave…" while it works.
+  Each departure is routed as above, and the best is the one whose route has the largest share in sun or shade,
+  ties going to the earliest.
+  The line then leads with it, e.g. "Leave 2:10 pm · 2.5 km · 32 min · 40% sun (at 1:00 pm: 25%)",
+  comparing with the first departure instead of the shortest route;
+  when the first departure is the best it reads "Leave 1:00 pm (best in the next 2 h) · …".
+  With the sun down or no building data, the line is the plain one above.
+  When the best departure isn't the first, a "Use 2:10 pm" button sets "Leave" to it and "Flexible by" back to No,
+  which replans that one departure.
+  The map's shadows and the sun panel keep following "Leave", so only that button moves them.
+  The button hides when the route is cleared, replanned, or fails.
 - **Credit:** the map's attribution is always expanded,
   showing "© OpenStreetMap contributors" linked to its copyright page.
 - **Speed** (desktop): loading plus routing a 2 km Midtown walk takes about 60 to 180 ms.
