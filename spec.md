@@ -97,7 +97,8 @@ the cleaning rules, and the exact format.
 - **Size:** 1,063 tiles, 27.6 MB (21.9 MB gzipped), median tile 24 KB.
 - **Check:** `check_tiles.py` decodes every tile and compares samples against the source.
 
-The deployed site doesn't have the tiles yet: they'll come from a GitHub release.
+Tiles are published as `buildings-tiles.tar.gz` on a GitHub release
+(the first is `data-2026-11-28`), not committed.
 
 ## Development
 
@@ -113,5 +114,7 @@ Packages and scripts run with `bun`
 
 `.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
+Before building, it downloads the data release named in `data-release`
+into `public/data/buildings/`, cached in CI by that tag.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.

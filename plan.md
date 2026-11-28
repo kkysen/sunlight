@@ -68,8 +68,7 @@ which a phone handles in well under a second.
 
 ## Milestones
 
-1. **Skeleton:** publish the building tiles as a data release the deploy serves,
-   and check the app installing and drawing shadows on a phone.
+1. **Skeleton:** check the app installing and drawing shadows on a phone.
    (Everything else is built; see [`spec.md`](spec.md).)
 2. **Routing:** sun and shade modes, with the detour slider.
 3. **Planning ahead:** pick a future departure time and date ("leave at").

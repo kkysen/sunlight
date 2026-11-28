@@ -29,6 +29,22 @@ jobs:
           key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
           restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
+      # Map data comes from the GitHub release named in `data-release`, not from the repo.
+      - id: data
+        run: echo "tag=$(cat data-release)" >> "$GITHUB_OUTPUT"
+      - id: data-cache
+        uses: actions/cache@v6
+        with:
+          path: public/data
+          key: data-${{ steps.data.outputs.tag }}
+      - if: steps.data-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.data.outputs.tag }}
+        run: |
+          gh release download "$TAG" --pattern 'buildings-tiles.tar.gz' --dir "$RUNNER_TEMP"
+          mkdir -p public/data/buildings
+          tar -xzf "$RUNNER_TEMP/buildings-tiles.tar.gz" -C public/data/buildings
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
