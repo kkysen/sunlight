@@ -3,6 +3,7 @@ import type { Building } from "./buildings";
 import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, mergedShadow, shadowOffset } from "./shadow";
 import type { MultiPolygonCoordinates } from "./shadow";
 import type { SunPosition } from "./sun";
+import { insideRings, pointInShadow, random, SHAPES, SUNS, toBuilding } from "./shadowReference";
 import { projection, rectangle, REF } from "./testBuildings";
 
 const sun = (azimuthDeg: number, altitudeDeg: number): SunPosition => ({ azimuthDeg, altitudeDeg });
@@ -193,5 +194,33 @@ describe("buildingShadow", () => {
     // Two of the four edges run north-south, parallel to a due-north offset.
     const shadow = buildingShadow(rectangle(-5, -5, 5, 5, 10), projection, [0, 10]);
     expect(shadow?.pieces).toHaveLength(1 + 2);
+  });
+});
+
+describe("mergedShadow against point sampling", () => {
+  it("contains the points the reference puts in shadow, for non-rectangular shapes", () => {
+    const next = random(777);
+    for (const shape of SHAPES) {
+      for (const sunPosition of SUNS) {
+        const result = mergedShadow([toBuilding(shape)], sunPosition, { reference: REF });
+        if (result.allShade) {
+          throw new Error("the sun is up");
+        }
+        const metric = result.polygons.map((polygon) =>
+          polygon.map((ring) => ring.map(([lng, lat]) => projection.project(lng, lat))),
+        );
+        const total = 1500;
+        let mismatches = 0;
+        for (let i = 0; i < total; i++) {
+          const point: [number, number] = [(next() - 0.5) * 160, (next() - 0.5) * 160];
+          const inMerged = metric.some((rings) => insideRings(point[0], point[1], rings));
+          if (inMerged !== pointInShadow(point, shape, sunPosition)) {
+            mismatches++;
+          }
+        }
+        // Points within a hair of an edge may differ; anything beyond that is a real error.
+        expect(mismatches, `${shape.name} ${JSON.stringify(sunPosition)}`).toBeLessThanOrEqual(2);
+      }
+    }
   });
 });

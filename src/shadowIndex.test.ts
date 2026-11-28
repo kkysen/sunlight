@@ -2,6 +2,13 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, shadowOffset } from "./shadow";
 import { createShadowIndex, shadedFraction, type Segment } from "./shadowIndex";
 import type { SunPosition } from "./sun";
+import {
+  random,
+  sampledShadedFraction,
+  SHAPES,
+  SUNS,
+  toBuilding,
+} from "./shadowReference";
 import { projection, rectangle, REF } from "./testBuildings";
 
 const sun = (azimuthDeg: number, altitudeDeg: number): SunPosition => ({ azimuthDeg, altitudeDeg });
@@ -128,5 +135,25 @@ describe("shadedFraction through polygon vertices", () => {
     const to: [number, number] = [wx + (wx - vx) * 0.5, wy + (wy - vy) * 0.5];
     // Point-sampled reference was 0.52175; without the tolerance this came out as 0.7717.
     expect(shadedFraction(segment(...from, ...to), index)).toBeCloseTo(0.52175, 2);
+  });
+});
+
+describe("shadedFraction against point sampling", () => {
+  it("matches the reference for non-rectangular shapes under diagonal suns", () => {
+    const next = random(12345);
+    const coordinate = () => (next() - 0.5) * 120;
+    for (const shape of SHAPES) {
+      for (const sunPosition of SUNS) {
+        const index = createShadowIndex([toBuilding(shape)], sunPosition, { reference: REF });
+        for (let k = 0; k < 15; k++) {
+          const from: [number, number] = [coordinate(), coordinate()];
+          const to: [number, number] = [coordinate(), coordinate()];
+          const got = shadedFraction(segment(...from, ...to), index);
+          const want = sampledShadedFraction(from, to, shape, sunPosition);
+          // The reference samples 1000 points, so it is only good to a few thousandths.
+          expect(Math.abs(got - want), `${shape.name} ${JSON.stringify(sunPosition)}`).toBeLessThan(0.005);
+        }
+      }
+    }
   });
 });
