@@ -100,6 +100,28 @@ the cleaning rules, and the exact format.
 Tiles are published as `buildings-tiles.tar.gz` on a GitHub release
 (the first is `data-2026-11-28`), not committed.
 
+## Walking data
+
+`pipeline/walk_download.py` and `pipeline/walk_build.py` turn OpenStreetMap
+(Geofabrik's New York State extract, clipped to NYC)
+into a walking graph in the same zoom-15 tiles; see [`pipeline/WALK.md`](pipeline/WALK.md).
+
+- **Walkable:** footways, paths, steps, plazas, and streets (walked along the centerline),
+  minus anything closed to pedestrians and motorways.
+  A street is dropped where its sidewalks are mapped separately,
+  so routes follow the sidewalks.
+- **Graph:** about 822,000 nodes and 960,000 edges, each at most 50 m,
+  with flags for crossings, sidewalks, covered ways, tunnels, indoor ways, bridges, plazas, and streets.
+  Tiles stitch by node coordinates (format `SLW1`).
+- **Size:** 1,107 tiles, 9.3 MB (6.6 MB gzipped).
+- **Check:** `walk_check.py`; each borough is 93% to 99% connected,
+  and Staten Island is separate (no walkway on the Verrazzano, ferries excluded).
+- **Caching:** the download is skipped while the extract's MD5 is unchanged,
+  and the build while its input, scripts, and options are unchanged (`--force` overrides).
+- **License:** ODbL; an app that routes on it must visibly credit OpenStreetMap.
+
+The app doesn't load the walking tiles yet, and they aren't in a data release yet.
+
 ## Development
 
 Packages and scripts run with `bun`
