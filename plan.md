@@ -70,10 +70,11 @@ which a phone handles in well under a second.
 
 1. **Skeleton:** check the app installing and drawing shadows on a phone.
    (Everything else is built; see [`spec.md`](spec.md).)
-2. **Routing:** sun and shade modes, with the detour slider,
-   over the walking tiles (built; see [`spec.md`](spec.md)),
-   published in the next data release,
-   with a visible OpenStreetMap credit.
+2. **Routing:** check on a phone (built; see [`spec.md`](spec.md)).
+   Then, if worth it: show the shortest route faintly alongside,
+   a start marker on your location, a draggable destination,
+   one building-tile cache shared by both workers,
+   and a slightly wider building area so edges near the walk area's border get every shadow.
 3. **Planning ahead:** pick a future departure time and date ("leave at").
    Shadows depend only on the time and place,
    so a walk tomorrow afternoon is computed the same way as one now.

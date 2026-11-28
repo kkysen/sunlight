@@ -27,12 +27,39 @@ using MapLibre GL JS.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
   and a service worker that precaches the app shell (never `data/`).
-  At runtime it caches building tiles (`CacheFirst`, 300 entries, 90 days),
+  At runtime it caches building and walking tiles (`CacheFirst`, 300 entries each, 90 days),
   the building manifest (`NetworkFirst`, 3 s timeout),
   OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
   and OpenFreeMap's style, sprites, and fonts (`StaleWhileRevalidate`).
   `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
   and reloads into a new version once it's installed.
+
+## Routing
+
+Tap the map to set a destination; the route starts from your location
+(or the map center without a fix) and is re-planned when you move over 50 m.
+A top-left panel has a Sun/Shade toggle (Sun from October to April by default),
+a detour slider (0% to 30%, default 15%), a clear button,
+and a summary: distance, minutes, and % in sun or shade against the shortest route.
+
+- **Graph** (`src/walkTiles.ts`, `src/walkGraph.ts`):
+  decodes `SLW1` walking tiles and stitches those covering both ends plus a margin
+  (the larger of 300 m and 0.4 times the distance; walks over 6 km straight-line are refused).
+  Start and end snap to the nearest edge within 250 m.
+- **Cost** (`src/route.ts`): `length * (1 + w * shade)` in Sun mode,
+  `length * (1 + w * (1 - shade))` in Shade mode.
+  Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
+  with one shadow index per 10 minutes of walking (at most 12).
+  Covered, tunnel, and indoor edges count as shaded.
+- **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
+  then bisects `w` (at most 6 A* runs in all),
+  keeping the route with the most sun or shade within the allowed detour.
+- **Worker** (`src/routePlanner.ts`, `src/routeWorker.ts`): routing runs off the main thread,
+  keeping only the newest request.
+  With the sun down or no building data, it routes by length and says so.
+- **Credit:** the map's attribution is always expanded,
+  showing "© OpenStreetMap contributors" linked to its copyright page.
+- **Speed** (desktop): loading plus routing a 2 km Midtown walk takes about 60 to 180 ms.
 
 ## Shadows
 
@@ -54,7 +81,8 @@ using MapLibre GL JS.
   otherwise the panel says "Zoom in to see shadows".
   The panel also says when shadow data is unavailable or some tiles failed to load.
 - **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
-  serves locally built tiles (`public/data/` is gitignored).
+  serves locally built tiles, and likewise `public/data/walk` for `.scratch/walk/tiles`
+  (`public/data/` is gitignored).
 
 ### Geometry
 
@@ -120,7 +148,7 @@ into a walking graph in the same zoom-15 tiles; see [`pipeline/WALK.md`](pipelin
   and the build while its input, scripts, and options are unchanged (`--force` overrides).
 - **License:** ODbL; an app that routes on it must visibly credit OpenStreetMap.
 
-The app doesn't load the walking tiles yet, and they aren't in a data release yet.
+Tiles are published as `walk-tiles.tar.gz` on the same data release.
 
 ## Development
 
@@ -137,6 +165,7 @@ Packages and scripts run with `bun`
 `.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
 Before building, it downloads the data release named in `data-release`
+(`buildings-tiles.tar.gz` and `walk-tiles.tar.gz`)
 into `public/data/buildings/`, cached in CI by that tag.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.

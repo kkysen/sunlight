@@ -36,15 +36,18 @@ jobs:
         uses: actions/cache@v6
         with:
           path: public/data
-          key: data-${{ steps.data.outputs.tag }}
+          # Bump the suffix when the set of data files downloaded below changes.
+          key: data-${{ steps.data.outputs.tag }}-buildings-walk
       - if: steps.data-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.data.outputs.tag }}
         run: |
-          gh release download "$TAG" --pattern 'buildings-tiles.tar.gz' --dir "$RUNNER_TEMP"
-          mkdir -p public/data/buildings
-          tar -xzf "$RUNNER_TEMP/buildings-tiles.tar.gz" -C public/data/buildings
+          for name in buildings walk; do
+            gh release download "$TAG" --pattern "$name-tiles.tar.gz" --dir "$RUNNER_TEMP"
+            mkdir -p "public/data/$name"
+            tar -xzf "$RUNNER_TEMP/$name-tiles.tar.gz" -C "public/data/$name"
+          done
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
