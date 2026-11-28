@@ -55,7 +55,8 @@ export function latToTileY(lat: number, zoom: number = TILE_ZOOM): number {
   return Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 2 ** zoom);
 }
 
-class Reader {
+/** Varint reader shared by the `SLB1` and `SLW1` decoders. */
+export class Reader {
   pos = 0;
   constructor(private readonly data: Uint8Array) {}
 
@@ -66,7 +67,7 @@ class Reader {
     for (;;) {
       const byte = this.data[this.pos];
       if (byte === undefined) {
-        throw new Error("truncated SLB1 tile");
+        throw new Error("truncated tile");
       }
       this.pos += 1;
       result += (byte & 0x7f) * scale;
