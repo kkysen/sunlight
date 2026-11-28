@@ -1,5 +1,7 @@
 import { registerSW } from "virtual:pwa-register";
 import { createMap } from "./map";
+import { addShadowLayer } from "./shadowLayer";
+import { sunPosition } from "./sun";
 import { addSunPanel } from "./sunPanel";
 import "./style.css";
 
@@ -8,7 +10,32 @@ if (mapElement === null) {
   throw new Error("missing #map element");
 }
 const map = createMap(mapElement);
-addSunPanel(map, document.body);
+const sunPanel = addSunPanel(document.body);
+const shadows = addShadowLayer(map, (note) => {
+  sunPanel.setNote(note);
+});
+
+const SUN_UPDATE_INTERVAL_MS = 60_000;
+
+/** The sun at the map center now, in the panel and the shadows. */
+function updateSun(): void {
+  const center = map.getCenter();
+  const sun = sunPosition(new Date(), center.lat, center.lng);
+  sunPanel.show(sun);
+  // No shadow work in the background; catch up when the app comes back.
+  if (document.visibilityState === "visible") {
+    shadows.update(sun);
+  }
+}
+
+updateSun();
+map.on("moveend", updateSun);
+window.setInterval(updateSun, SUN_UPDATE_INTERVAL_MS);
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible") {
+    updateSun();
+  }
+});
 
 const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
 

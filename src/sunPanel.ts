@@ -1,21 +1,31 @@
-import type { Map as MapLibreMap } from "maplibre-gl";
-import { describeSun, sunPosition } from "./sun";
+import { describeSun, type SunPosition } from "./sun";
 
-const UPDATE_INTERVAL_MS = 60_000;
+export interface SunPanel {
+  /** Show the sun's position. */
+  show(sun: SunPosition): void;
+  /** Show a short second line (e.g. about the shadows), or hide it with null. */
+  setNote(note: string | null): void;
+}
 
-/** Overlay showing the sun's position at the map center, refreshed every minute. */
-export function addSunPanel(map: MapLibreMap, parent: HTMLElement): void {
+/** Overlay showing the sun's position at the map center, and an optional note under it. */
+export function addSunPanel(parent: HTMLElement): SunPanel {
   const panel = document.createElement("div");
   panel.className = "sun-panel";
   panel.setAttribute("role", "status");
+  const sunLine = document.createElement("div");
+  const noteLine = document.createElement("div");
+  noteLine.className = "sun-panel-note";
+  noteLine.hidden = true;
+  panel.append(sunLine, noteLine);
   parent.appendChild(panel);
 
-  const update = (): void => {
-    const center = map.getCenter();
-    panel.textContent = describeSun(sunPosition(new Date(), center.lat, center.lng));
+  return {
+    show(sun) {
+      sunLine.textContent = describeSun(sun);
+    },
+    setNote(note) {
+      noteLine.textContent = note ?? "";
+      noteLine.hidden = note === null;
+    },
   };
-
-  update();
-  map.on("moveend", update);
-  window.setInterval(update, UPDATE_INTERVAL_MS);
 }

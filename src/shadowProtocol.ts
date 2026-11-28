@@ -1,0 +1,79 @@
+import type { MultiPolygonCoordinates } from "./shadow";
+import type { SunPosition } from "./sun";
+import type { Bounds } from "./tileSource";
+
+/** Messages between the map (`src/shadowLayer.ts`) and the shadow worker (`src/shadowWorker.ts`). */
+
+/**
+ * Longest shadow drawn, in meters.
+ * Only a sun under about 5 degrees makes a 100 m building's shadow longer,
+ * and by then nearly everything is shaded anyway,
+ * while the margin of tiles to fetch grows with this length.
+ */
+export const MAX_DRAWN_SHADOW_M = 1000;
+
+/**
+ * Most buildings to union for one view.
+ * `mergedShadow` takes about 0.2 ms per building on a desktop (more with a low sun),
+ * and a phone is several times slower, so this keeps one update to a few seconds at worst.
+ * It allows zoom 15 in Midtown (about 1,200 buildings) but asks for a zoom-in
+ * over the densest blocks of small houses (5,000 at zoom 15, 1,400 at zoom 16).
+ */
+export const MAX_BUILDINGS = 3000;
+
+/** Compute the shadows over `area` for `sun`. */
+export interface ShadowRequest {
+  id: number;
+  area: Bounds;
+  sun: SunPosition;
+}
+
+export type ShadowResponse =
+  | {
+    type: "shadow";
+    id: number;
+    polygons: MultiPolygonCoordinates;
+    buildings: number;
+    failedTiles: number;
+    ms: number;
+  }
+  | { type: "tooMany"; id: number; buildings: number }
+  /** No building data: no data release yet, or offline before it was ever cached. */
+  | { type: "unavailable"; id: number; reason: string }
+  | { type: "error"; id: number; message: string };
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === "number" && Number.isFinite(value);
+}
+
+function hasNumbers<K extends string>(value: unknown, keys: readonly K[]): value is Record<K, number> {
+  return typeof value === "object" && value !== null
+    && keys.every((key) => isFiniteNumber((value as Record<string, unknown>)[key]));
+}
+
+export function isShadowRequest(value: unknown): value is ShadowRequest {
+  if (!hasNumbers(value, ["id"]) || !("area" in value) || !("sun" in value)) {
+    return false;
+  }
+  return hasNumbers(value.area, ["west", "south", "east", "north"])
+    && hasNumbers(value.sun, ["azimuthDeg", "altitudeDeg"]);
+}
+
+export function isShadowResponse(value: unknown): value is ShadowResponse {
+  if (!hasNumbers(value, ["id"]) || !("type" in value)) {
+    return false;
+  }
+  switch (value.type) {
+    case "shadow":
+      return "polygons" in value && Array.isArray(value.polygons)
+        && hasNumbers(value, ["buildings", "failedTiles", "ms"]);
+    case "tooMany":
+      return hasNumbers(value, ["buildings"]);
+    case "unavailable":
+      return "reason" in value && typeof value.reason === "string";
+    case "error":
+      return "message" in value && typeof value.message === "string";
+    default:
+      return false;
+  }
+}
