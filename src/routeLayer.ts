@@ -66,8 +66,12 @@ export function describeRoute(response: RouteResponse & { type: "route" }, mode:
   const window = response.window;
   const first = window?.departures[0];
   const last = window?.departures[window.departures.length - 1];
-  if (window !== undefined && first !== undefined && last !== undefined && response.lengthOnly === null) {
-    const share = `${pct(response.targetM, response.lengthM)}% ${word}`;
+  // A later departure after sunset (the best one in Shade mode) still needs its time,
+  // but a first departure after sunset gets the plain sun-down wording.
+  const laterSunDown = response.lengthOnly === "sunDown" && window?.departureMs !== first?.departureMs;
+  if (window !== undefined && first !== undefined && last !== undefined
+    && (response.lengthOnly === null || laterSunDown)) {
+    const share = laterSunDown ? "after sunset" : `${pct(response.targetM, response.lengthM)}% ${word}`;
     if (window.departureMs === first.departureMs) {
       const hours = Math.round((last.departureMs - first.departureMs) / 3_600_000);
       return `Leave ${formatClock(first.departureMs)} (best in the next ${hours} h) · ${km} · ${minutes} · ${share}`;
@@ -91,7 +95,7 @@ export function describeRoute(response: RouteResponse & { type: "route" }, mode:
 export function betterDeparture(response: RouteResponse & { type: "route" }): number | null {
   const window = response.window;
   const first = window?.departures[0];
-  if (window === undefined || first === undefined || response.lengthOnly !== null) {
+  if (window === undefined || first === undefined || response.lengthOnly === "noShadowData") {
     return null;
   }
   return window.departureMs === first.departureMs ? null : window.departureMs;

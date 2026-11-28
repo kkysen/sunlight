@@ -61,9 +61,17 @@ describe("describeRoute", () => {
     expect(betterDeparture(response)).toBeNull();
   });
 
-  it("keeps the plain wording for sun down and no shadow data", () => {
-    const window = { departureMs: at(14, 10), departures };
-    expect(describeRoute(route({ lengthOnly: "sunDown", window }), "sun")).toContain("sun is down");
+  it("names a later departure after sunset", () => {
+    const later = route({ lengthOnly: "sunDown", window: { departureMs: at(14, 10), departures } });
+    expect(describeRoute(later, "shade")).toBe("Leave 2:10 pm · 2.5 km · 32 min · after sunset (at 1:00 pm: 25%)");
+    expect(betterDeparture(later)).toBe(at(14, 10));
+  });
+
+  it("keeps the plain wording for a first departure after sunset and for no shadow data", () => {
+    const window = { departureMs: at(13, 0), departures };
+    const first = route({ lengthOnly: "sunDown", window });
+    expect(describeRoute(first, "sun")).toContain("sun is down");
+    expect(betterDeparture(first)).toBeNull();
     const none = route({ lengthOnly: "noShadowData", window: { departureMs: at(13, 0), departures: [firstDeparture] } });
     expect(describeRoute(none, "sun")).toBe("2.5 km · 32 min · no shadow data, so the shortest route");
     expect(betterDeparture(none)).toBeNull();

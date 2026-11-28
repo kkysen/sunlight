@@ -75,7 +75,9 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   The line then leads with it, e.g. "Leave 2:10 pm · 2.5 km · 32 min · 40% sun (at 1:00 pm: 25%)",
   comparing with the first departure instead of the shortest route;
   when the first departure is the best it reads "Leave 1:00 pm (best in the next 2 h) · …".
-  With the sun down or no building data, the line is the plain one above.
+  A sun-down slice counts as shade, so in Shade mode the best can be after sunset:
+  a later departure walked entirely after sunset reads "Leave 4:40 pm · … · after sunset (at 1:00 pm: 25%)".
+  With the first departure after sunset, or no building data, the line is the plain one above.
   When the best departure isn't the first, a "Use 2:10 pm" button sets "Leave" to it and "Flexible by" back to No,
   which replans that one departure.
   The map's shadows and the sun panel keep following "Leave", so only that button moves them.
