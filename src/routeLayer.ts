@@ -54,8 +54,13 @@ export function describeRoute(response: RouteResponse & { type: "route" }, mode:
 /**
  * Add the route panel, the route layer, and its worker.
  * `geolocate` is the map's location control, whose fixes are the route's start.
+ * The panel goes in `parent`.
  */
-export function addRouting(map: maplibregl.Map, geolocate: maplibregl.GeolocateControl): void {
+export function addRouting(
+  map: maplibregl.Map,
+  geolocate: maplibregl.GeolocateControl,
+  parent: HTMLElement,
+): void {
   const worker = new Worker(new URL("./routeWorker.ts", import.meta.url), { type: "module" });
 
   // The panel: Sun / Shade, the detour slider, and a status line.
@@ -99,7 +104,7 @@ export function addRouting(map: maplibregl.Map, geolocate: maplibregl.GeolocateC
   status.className = "route-status";
   status.setAttribute("role", "status");
   panel.append(modes, detourLabel, status);
-  document.body.append(panel);
+  parent.append(panel);
 
   let mode: RouteMode = defaultMode(new Date());
   let destination: [number, number] | null = null;

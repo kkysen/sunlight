@@ -11,11 +11,14 @@ if (mapElement === null) {
   throw new Error("missing #map element");
 }
 const { map, geolocate } = createMap(mapElement);
-const sunPanel = addSunPanel(document.body);
+const panels = document.createElement("div");
+panels.className = "panels";
+document.body.append(panels);
+addRouting(map, geolocate, panels);
+const sunPanel = addSunPanel(panels);
 const shadows = addShadowLayer(map, (note) => {
   sunPanel.setNote(note);
 });
-addRouting(map, geolocate);
 
 const SUN_UPDATE_INTERVAL_MS = 60_000;
 

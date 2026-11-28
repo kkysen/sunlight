@@ -10,6 +10,9 @@ maplibregl.setWorkerUrl(maplibreWorkerUrl);
 /** OpenFreeMap "liberty" style: free, no API key. */
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
+/** Credit for the walking graph, as OSMF's attribution guidelines suggest. */
+const OSM_CREDIT = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>';
+
 /** Bounding box of all five boroughs: [west, south, east, north]. */
 const NYC_BOUNDS: maplibregl.LngLatBoundsLike = [-74.26, 40.49, -73.7, 40.92];
 
@@ -21,6 +24,10 @@ export function createMap(container: HTMLElement): { map: maplibregl.Map; geoloc
     bounds: NYC_BOUNDS,
     fitBoundsOptions: { padding: 8 },
     maxPitch: 0,
+    // Routes use OpenStreetMap data (ODbL), whose credit must stay visible without interaction
+    // (`pipeline/WALK.md`, "License and attribution"); a compact control hides it behind a button
+    // on narrow screens once the map moves.
+    attributionControl: { compact: false, customAttribution: OSM_CREDIT },
   });
 
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }));
