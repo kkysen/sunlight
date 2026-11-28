@@ -1,0 +1,197 @@
+import { describe, expect, it } from "vitest";
+import type { Building } from "./buildings";
+import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, mergedShadow, shadowOffset } from "./shadow";
+import type { MultiPolygonCoordinates } from "./shadow";
+import type { SunPosition } from "./sun";
+import { projection, rectangle, REF } from "./testBuildings";
+
+const sun = (azimuthDeg: number, altitudeDeg: number): SunPosition => ({ azimuthDeg, altitudeDeg });
+
+/** Bounding box of lng/lat polygons, in local meters. */
+function boundsM(polygons: MultiPolygonCoordinates): {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+} {
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const polygon of polygons) {
+    for (const ring of polygon) {
+      for (const [lng, lat] of ring) {
+        const [x, y] = projection.project(lng, lat);
+        xs.push(x);
+        ys.push(y);
+      }
+    }
+  }
+  return {
+    minX: Math.min(...xs),
+    minY: Math.min(...ys),
+    maxX: Math.max(...xs),
+    maxY: Math.max(...ys),
+  };
+}
+
+/** Area of a lng/lat ring by the shoelace formula, in square meters. */
+function ringAreaM2(ring: Array<[number, number]>): number {
+  let sum = 0;
+  for (let i = 0; i < ring.length; i++) {
+    const [lng0, lat0] = ring[i] ?? [0, 0];
+    const [lng1, lat1] = ring[(i + 1) % ring.length] ?? [0, 0];
+    const [x0, y0] = projection.project(lng0, lat0);
+    const [x1, y1] = projection.project(lng1, lat1);
+    sum += x0 * y1 - x1 * y0;
+  }
+  return Math.abs(sum) / 2;
+}
+
+function totalAreaM2(polygons: MultiPolygonCoordinates): number {
+  return polygons.reduce((total, polygon) => {
+    const [outer, ...holes] = polygon;
+    return total + ringAreaM2(outer ?? []) - holes.reduce((sum, ring) => sum + ringAreaM2(ring), 0);
+  }, 0);
+}
+
+function merged(
+  buildings: Building[],
+  s: SunPosition,
+  maxShadowLengthM?: number,
+): MultiPolygonCoordinates {
+  const result = mergedShadow(buildings, s, { reference: REF, maxShadowLengthM });
+  if (result.allShade) {
+    throw new Error("expected shadow polygons");
+  }
+  return result.polygons;
+}
+
+describe("shadowOffset", () => {
+  it("is height / tan(altitude) long", () => {
+    const [x, y] = shadowOffset(10, sun(180, 45));
+    expect(x).toBeCloseTo(0, 9);
+    expect(y).toBeCloseTo(10, 9);
+  });
+
+  it("points away from the sun for each compass direction", () => {
+    const [eastX] = shadowOffset(10, sun(90, 45));
+    expect(eastX).toBeCloseTo(-10, 9);
+    const [northX, northY] = shadowOffset(10, sun(0, 45));
+    expect(northX).toBeCloseTo(0, 9);
+    expect(northY).toBeCloseTo(-10, 9);
+    const [westX] = shadowOffset(10, sun(270, 45));
+    expect(westX).toBeCloseTo(10, 9);
+  });
+
+  it("shortens as the sun climbs", () => {
+    const [, low] = shadowOffset(10, sun(180, 20));
+    const [, high] = shadowOffset(10, sun(180, 70));
+    expect(low).toBeGreaterThan(high);
+  });
+
+  it("caps the length", () => {
+    const [, y] = shadowOffset(100, sun(180, 0.01));
+    expect(y).toBe(DEFAULT_MAX_SHADOW_LENGTH_M);
+    const [, custom] = shadowOffset(100, sun(180, 0.01), 300);
+    expect(custom).toBeCloseTo(300, 9);
+  });
+});
+
+describe("mergedShadow", () => {
+  const cube = rectangle(-5, -5, 5, 5, 10);
+
+  it("casts a 10 m cube's shadow 10 m north with the sun due south at 45 degrees", () => {
+    const polygons = merged([cube], sun(180, 45));
+    const bounds = boundsM(polygons);
+    expect(bounds.minY).toBeCloseTo(-5, 3);
+    expect(bounds.maxY).toBeCloseTo(15, 3);
+    expect(bounds.minX).toBeCloseTo(-5, 3);
+    expect(bounds.maxX).toBeCloseTo(5, 3);
+    expect(totalAreaM2(polygons)).toBeCloseTo(200, 2);
+  });
+
+  it("casts the shadow west when the sun is in the east", () => {
+    const bounds = boundsM(merged([cube], sun(90, 45)));
+    expect(bounds.minX).toBeCloseTo(-15, 3);
+    expect(bounds.maxX).toBeCloseTo(5, 3);
+    expect(bounds.minY).toBeCloseTo(-5, 3);
+    expect(bounds.maxY).toBeCloseTo(5, 3);
+  });
+
+  it("casts the shadow south for a sun in the north and east for a sun in the west", () => {
+    expect(boundsM(merged([cube], sun(0, 45))).minY).toBeCloseTo(-15, 3);
+    expect(boundsM(merged([cube], sun(270, 45))).maxX).toBeCloseTo(15, 3);
+  });
+
+  it("handles a diagonal sun", () => {
+    const bounds = boundsM(merged([cube], sun(225, 45)));
+    expect(bounds.maxX).toBeCloseTo(5 + 10 * Math.SQRT1_2, 3);
+    expect(bounds.maxY).toBeCloseTo(5 + 10 * Math.SQRT1_2, 3);
+  });
+
+  it("reports everything in shade when the sun is at or below the horizon", () => {
+    expect(mergedShadow([cube], sun(180, 0), { reference: REF })).toEqual({ allShade: true });
+    expect(mergedShadow([cube], sun(180, -12), { reference: REF })).toEqual({ allShade: true });
+  });
+
+  it("caps long shadows", () => {
+    const bounds = boundsM(merged([cube], sun(180, 0.01)));
+    expect(bounds.maxY).toBeCloseTo(5 + DEFAULT_MAX_SHADOW_LENGTH_M, 0);
+    const short = boundsM(merged([cube], sun(180, 0.01), 100));
+    expect(short.maxY).toBeCloseTo(105, 3);
+  });
+
+  it("leaves just the footprint with the sun overhead or a zero-height building", () => {
+    expect(totalAreaM2(merged([cube], sun(180, 90)))).toBeCloseTo(100, 2);
+    expect(totalAreaM2(merged([rectangle(-5, -5, 5, 5, 0)], sun(180, 45)))).toBeCloseTo(100, 2);
+  });
+
+  it("does not double-count overlapping shadows of two buildings", () => {
+    // Shadows span y in [-5, 15] and [-3, 17], both x in [-5, 5]: the union is y in [-5, 17].
+    const second = rectangle(-5, -3, 5, 7, 10);
+    expect(totalAreaM2(merged([cube, second], sun(180, 45)))).toBeCloseTo(10 * 22, 2);
+  });
+
+  it("merges many buildings", () => {
+    const row = Array.from({ length: 450 }, (_, i) => rectangle(i * 12, 0, i * 12 + 10, 10, 10));
+    // Each shadow is 10 wide and 20 deep (footprint plus 10 north), separated by 2 m gaps.
+    expect(totalAreaM2(merged(row, sun(180, 45)))).toBeCloseTo(450 * 200, 0);
+  });
+
+  it("returns no polygons for no buildings", () => {
+    expect(mergedShadow([], sun(180, 45))).toEqual({ allShade: false, polygons: [] });
+  });
+
+  it("keeps a courtyard that the shadow does not fully cover", () => {
+    // 40 m square with a 20 m courtyard, 4 m tall, sun due south at 45 degrees: 4 m shadows
+    // to the north. Footprint ring area is 1600 - 400 = 1200. The outer north wall adds
+    // 40 x 4 = 160 beyond the footprint. Inside the courtyard, the south wall's inner edge
+    // (y = -10) sweeps y in [-10, -6]: 20 x 4 = 80 of the courtyard. The courtyard's north
+    // inner edge (y = 10) sweeps over footprint, already counted.
+    expect(totalAreaM2(merged([rectangle(-20, -20, 20, 20, 4, [[-10, -10, 10, 10]])], sun(180, 45)))).toBeCloseTo(
+      1200 + 160 + 80,
+      2,
+    );
+  });
+});
+
+describe("buildingShadow", () => {
+  it("returns null without a usable outer ring", () => {
+    expect(buildingShadow({ rings: [], heightM: 10 }, projection, [0, 5])).toBeNull();
+    expect(
+      buildingShadow({ rings: [[[13.4, 52.5], [13.4001, 52.5]]], heightM: 10 }, projection, [0, 5]),
+    ).toBeNull();
+  });
+
+  it("accepts rings with or without a repeated closing point", () => {
+    const closed = rectangle(-5, -5, 5, 5, 10);
+    const open: Building = { ...closed, rings: [(closed.rings[0] ?? []).slice(0, 4)] };
+    expect(buildingShadow(open, projection, [3, 10])?.pieces).toHaveLength(5);
+    expect(buildingShadow(closed, projection, [3, 10])?.pieces).toHaveLength(5);
+  });
+
+  it("skips edges parallel to the offset", () => {
+    // Two of the four edges run north-south, parallel to a due-north offset.
+    const shadow = buildingShadow(rectangle(-5, -5, 5, 5, 10), projection, [0, 10]);
+    expect(shadow?.pieces).toHaveLength(1 + 2);
+  });
+});

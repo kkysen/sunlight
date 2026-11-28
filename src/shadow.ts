@@ -1,0 +1,291 @@
+import { union } from "polygon-clipping";
+import type { Building } from "./buildings";
+import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
+import type { SunPosition } from "./sun";
+
+/** A ring of local-meter points, not closed (the last point is not a repeat of the first). */
+export type MetricRing = MetricPoint[];
+
+/** GeoJSON-ready MultiPolygon coordinates: polygons of rings of `[lng, lat]`. */
+export type MultiPolygonCoordinates = Array<Array<Array<[lng: number, lat: number]>>>;
+
+/**
+ * Default cap on the length of a single shadow, in meters.
+ * A sun near the horizon would otherwise throw shadows of many kilometers
+ * (height / tan(altitude)), which are useless for walking routes and costly to draw.
+ */
+export const DEFAULT_MAX_SHADOW_LENGTH_M = 2000;
+
+export interface ShadowOptions {
+  /**
+   * Longest shadow to cast, in meters, default {@link DEFAULT_MAX_SHADOW_LENGTH_M}.
+   * A building whose true shadow would be longer gets one of exactly this length,
+   * so shadows of tall buildings with a very low sun are truncated, not exact.
+   */
+  maxShadowLengthM?: number;
+  /**
+   * Origin of the local metric projection, default the center of the buildings' bounding box.
+   * Only needs to be near the buildings (within a few kilometers).
+   */
+  reference?: { lng: number; lat: number };
+}
+
+/** One convex-or-not piece of a building's shadow; the shadow is the union of its pieces. */
+export interface ShadowPiece {
+  /** `rings[0]` is the outer ring, the rest are holes. */
+  rings: MetricRing[];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/**
+ * The exact ground shadow of one building, as overlapping pieces in local meters:
+ * the footprint itself plus the quadrilateral swept by each footprint edge along the offset.
+ */
+export interface BuildingShadow {
+  pieces: ShadowPiece[];
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
+/** Shadow of everything, or the shadow polygons. */
+export type MergedShadow =
+  | { allShade: true }
+  | { allShade: false; polygons: MultiPolygonCoordinates };
+
+/** Whether the sun is above the horizon, so buildings cast shadows at all. */
+export function isSunUp(sun: SunPosition): boolean {
+  return sun.altitudeDeg > 0;
+}
+
+/**
+ * Where the top of a building's shadow lands relative to its footprint, in local meters.
+ * The shadow points away from the sun (azimuth + 180 degrees) and is
+ * `heightM / tan(altitude)` long, capped at `maxShadowLengthM`.
+ * The sun must be up (`altitudeDeg > 0`).
+ */
+export function shadowOffset(
+  heightM: number,
+  sun: SunPosition,
+  maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+): MetricPoint {
+  if (!(sun.altitudeDeg > 0) || !(heightM > 0)) {
+    return [0, 0];
+  }
+  const length = Math.min(heightM / Math.tan((sun.altitudeDeg * Math.PI) / 180), maxShadowLengthM);
+  const bearing = ((sun.azimuthDeg + 180) * Math.PI) / 180;
+  return [length * Math.sin(bearing), length * Math.cos(bearing)];
+}
+
+/** Project a ring, dropping a repeated closing point and consecutive duplicates. */
+function projectRing(
+  ring: Array<[number, number]>,
+  projection: LocalProjection,
+): MetricRing | null {
+  const points: MetricRing = [];
+  for (const [lng, lat] of ring) {
+    const point = projection.project(lng, lat);
+    const previous = points[points.length - 1];
+    if (previous === undefined || previous[0] !== point[0] || previous[1] !== point[1]) {
+      points.push(point);
+    }
+  }
+  const first = points[0];
+  const last = points[points.length - 1];
+  if (points.length > 1 && first !== undefined && last !== undefined
+      && first[0] === last[0] && first[1] === last[1]) {
+    points.pop();
+  }
+  return points.length >= 3 ? points : null;
+}
+
+function makePiece(rings: MetricRing[]): ShadowPiece {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of rings[0] ?? []) {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  return { rings, minX, minY, maxX, maxY };
+}
+
+/**
+ * Exact shadow of one building on flat ground for the given offset (see {@link shadowOffset}).
+ * Returns null when the building has no usable outer ring.
+ * With a zero offset the shadow is just the footprint.
+ */
+export function buildingShadow(
+  building: Building,
+  projection: LocalProjection,
+  offset: MetricPoint,
+): BuildingShadow | null {
+  const [outerSource, ...holeSources] = building.rings;
+  const outer = outerSource === undefined ? null : projectRing(outerSource, projection);
+  if (outer === null) {
+    return null;
+  }
+  const rings: MetricRing[] = [outer];
+  for (const holeSource of holeSources) {
+    const hole = projectRing(holeSource, projection);
+    if (hole !== null) {
+      rings.push(hole);
+    }
+  }
+
+  const pieces: ShadowPiece[] = [makePiece(rings)];
+  const [dx, dy] = offset;
+  if (dx !== 0 || dy !== 0) {
+    for (const ring of rings) {
+      for (let i = 0; i < ring.length; i++) {
+        const a = ring[i];
+        const b = ring[(i + 1) % ring.length];
+        if (a === undefined || b === undefined) {
+          continue;
+        }
+        // An edge parallel to the offset sweeps no area.
+        const cross = (b[0] - a[0]) * dy - (b[1] - a[1]) * dx;
+        if (cross === 0) {
+          continue;
+        }
+        pieces.push(makePiece([[a, b, [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy]]]));
+      }
+    }
+  }
+
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const piece of pieces) {
+    minX = Math.min(minX, piece.minX);
+    minY = Math.min(minY, piece.minY);
+    maxX = Math.max(maxX, piece.maxX);
+    maxY = Math.max(maxY, piece.maxY);
+  }
+  return { pieces, minX, minY, maxX, maxY };
+}
+
+/** Projection centered on the buildings' bounding box, unless the options pin a reference. */
+export function projectionFor(buildings: readonly Building[], options: ShadowOptions): LocalProjection {
+  if (options.reference !== undefined) {
+    return createProjection(options.reference.lng, options.reference.lat);
+  }
+  let minLng = Infinity;
+  let minLat = Infinity;
+  let maxLng = -Infinity;
+  let maxLat = -Infinity;
+  for (const building of buildings) {
+    for (const [lng, lat] of building.rings[0] ?? []) {
+      minLng = Math.min(minLng, lng);
+      minLat = Math.min(minLat, lat);
+      maxLng = Math.max(maxLng, lng);
+      maxLat = Math.max(maxLat, lat);
+    }
+  }
+  if (minLng > maxLng) {
+    return createProjection(0, 0);
+  }
+  return createProjection((minLng + maxLng) / 2, (minLat + maxLat) / 2);
+}
+
+/** Per-building shadows for every building, or null when the sun is down. */
+export function buildingShadows(
+  buildings: readonly Building[],
+  projection: LocalProjection,
+  sun: SunPosition,
+  maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+): BuildingShadow[] | null {
+  if (!isSunUp(sun)) {
+    return null;
+  }
+  const shadows: BuildingShadow[] = [];
+  for (const building of buildings) {
+    const shadow = buildingShadow(
+      building,
+      projection,
+      shadowOffset(building.heightM, sun, maxShadowLengthM),
+    );
+    if (shadow !== null) {
+      shadows.push(shadow);
+    }
+  }
+  return shadows;
+}
+
+/**
+ * Snap to a 1 mm grid before the union.
+ * Float noise from the lng/lat round trip leaves nearly coincident vertices and edges,
+ * which `polygon-clipping` can fail on ("Unable to complete output ring").
+ */
+function snap([x, y]: MetricPoint): [number, number] {
+  return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
+}
+
+type PolygonClippingPolygon = Array<Array<[number, number]>>;
+
+const UNION_CHUNK = 200;
+const UNION_FAN_IN = 8;
+
+/**
+ * Union many polygons.
+ * `polygon-clipping` takes its inputs as arguments, so they go in chunks:
+ * first plain polygons, then the (internally disjoint) results of earlier unions.
+ */
+function unionAll(polygons: PolygonClippingPolygon[]): PolygonClippingPolygon[] {
+  let groups: PolygonClippingPolygon[][] = [];
+  for (let i = 0; i < polygons.length; i += UNION_CHUNK) {
+    const [first, ...rest] = polygons.slice(i, i + UNION_CHUNK);
+    if (first !== undefined) {
+      groups.push(union(first, ...rest));
+    }
+  }
+  while (groups.length > 1) {
+    const next: PolygonClippingPolygon[][] = [];
+    for (let i = 0; i < groups.length; i += UNION_FAN_IN) {
+      const [first, ...rest] = groups.slice(i, i + UNION_FAN_IN);
+      if (first !== undefined) {
+        next.push(union(first, ...rest));
+      }
+    }
+    groups = next;
+  }
+  return groups[0] ?? [];
+}
+
+/**
+ * Merged (unioned) shadows of many buildings, as `[lng, lat]` polygons ready for a GeoJSON
+ * MultiPolygon, for drawing. Building footprints are included, since they are covered too.
+ * When the sun is at or below the horizon everything is in shade, so no polygons are returned.
+ */
+export function mergedShadow(
+  buildings: readonly Building[],
+  sun: SunPosition,
+  options: ShadowOptions = {},
+): MergedShadow {
+  if (!isSunUp(sun)) {
+    return { allShade: true };
+  }
+  const projection = projectionFor(buildings, options);
+  const shadows = buildingShadows(buildings, projection, sun, options.maxShadowLengthM) ?? [];
+  const polygons: PolygonClippingPolygon[] = [];
+  for (const shadow of shadows) {
+    for (const piece of shadow.pieces) {
+      polygons.push(piece.rings.map((ring) => ring.map(snap)));
+    }
+  }
+  const merged = polygons.length === 0 ? [] : unionAll(polygons);
+  return {
+    allShade: false,
+    polygons: merged.map((polygon) =>
+      polygon.map((ring) => ring.map(([x, y]) => projection.unproject(x, y))),
+    ),
+  };
+}
