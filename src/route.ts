@@ -39,18 +39,25 @@ export function sliceAt(distanceM: number): number {
 /**
  * Edge shade from one shadow index per time slice (the last one is used for any later slice),
  * cached per edge and slice. `covered`, `tunnel`, and `indoor` edges are always in shade.
+ * `indexes` is read on each call, so it may grow after this is made:
+ * a departure window adds the slices for later departures as it reaches them,
+ * sharing the cache of the slices already there.
  */
 export function edgeShadeFromIndexes(graph: WalkGraph, indexes: readonly ShadowIndex[]): EdgeShade {
-  const cache = indexes.map(() => new Float32Array(graph.edgeA.length).fill(NaN));
+  const cache: Array<Float32Array | undefined> = [];
   return (edge, slice) => {
     const s = Math.min(slice, indexes.length - 1);
-    const sliceCache = cache[s];
     const index = indexes[s];
-    if (sliceCache === undefined || index === undefined) {
+    if (index === undefined) {
       return 0;
     }
+    let sliceCache = cache[s];
+    if (sliceCache === undefined) {
+      sliceCache = new Float32Array(graph.edgeA.length).fill(NaN);
+      cache[s] = sliceCache;
+    }
     if (edge >= sliceCache.length) {
-      // Edges added after this was made (a walk's start and end) aren't cached.
+      // Edges added after this slice was first read (a walk's start and end) aren't cached.
       return edgeShade(graph, edge, index);
     }
     const cached = sliceCache[edge] ?? NaN;
@@ -64,7 +71,8 @@ export function edgeShadeFromIndexes(graph: WalkGraph, indexes: readonly ShadowI
 }
 
 function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
-  if (((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
+  // With the sun down, everything is in shade.
+  if (index.allShade || ((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
     return 1;
   }
   const geometry = graph.edgeGeometry[edge] ?? [];

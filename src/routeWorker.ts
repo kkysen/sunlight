@@ -7,7 +7,7 @@ import { loadWalkData, type WalkData } from "./walkGraph";
  * Web Worker that loads the walking graph and shadows around a walk and picks its route,
  * off the main thread so the map stays smooth.
  * Like the shadow worker, only the latest request matters:
- * a request superseded while it loads or between A* runs is dropped.
+ * a request superseded while it loads, between A* runs, or between a window's departures is dropped.
  */
 
 /** Where CI puts the data release's walking tiles; locally, a symlink (see `.gitignore`). */

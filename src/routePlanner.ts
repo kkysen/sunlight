@@ -6,6 +6,8 @@ import {
   SLICE_M,
   SLICE_S,
   type EdgeShade,
+  type Route,
+  type RouteChoice,
   type RouteMode,
 } from "./route";
 import { isSunUp } from "./shadow";
@@ -13,7 +15,7 @@ import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition } from "./sun";
 import { buildingsForArea, type BuildingData, type Bounds } from "./tileSource";
-import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData } from "./walkGraph";
+import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
 
@@ -26,6 +28,13 @@ const MAX_SNAP_M = 250;
 /** Most time slices (shadow indexes) computed; later ones reuse the last. */
 const MAX_SLICES = 12;
 
+/**
+ * Longest departure window, in milliseconds (3 hours).
+ * The planner clamps a longer one rather than refusing it,
+ * so a client asking for more still gets an answer for the first 3 hours.
+ */
+export const MAX_WINDOW_MS = 3 * 60 * 60 * 1000;
+
 export interface RoutePlanRequest {
   from: [lng: number, lat: number];
   to: [lng: number, lat: number];
@@ -34,6 +43,27 @@ export interface RoutePlanRequest {
   detour: number;
   /** Departure time, in milliseconds since the epoch. */
   departureMs: number;
+  /**
+   * Also try later departures, every slice ({@link SLICE_S}) up to this many milliseconds after `departureMs`,
+   * and plan the one whose route is most in the mode's target.
+   * Absent or 0 for just `departureMs`; at most {@link MAX_WINDOW_MS}.
+   */
+  windowMs?: number;
+}
+
+/** One departure tried in a window, and the share of its route in the mode's target (sun or shade). */
+export interface DepartureScore {
+  departureMs: number;
+  /** From 0 to 1. */
+  targetFraction: number;
+}
+
+/** The departures a window tried, and which one the route is for. */
+export interface RouteWindow {
+  /** The chosen departure, in milliseconds since the epoch. */
+  departureMs: number;
+  /** Every departure tried, earliest first. */
+  departures: DepartureScore[];
 }
 
 export type RoutePlan =
@@ -44,8 +74,13 @@ export type RoutePlan =
     targetM: number;
     shortestLengthM: number;
     shortestTargetM: number;
-    /** Why the route is just the shortest, if it is: the sun is down at departure, or no building data. */
+    /**
+     * Why the route is just the shortest, if it is: no building data, or the sun is down
+     * (at departure without a window; with one, throughout the chosen departure's walk).
+     */
     lengthOnly: "sunDown" | "noShadowData" | null;
+    /** Present when the request had a window. */
+    window?: RouteWindow;
     failedTiles: number;
     loadMs: number;
     routeMs: number;
@@ -88,6 +123,7 @@ export async function planRoute(
   checkpoint: () => Promise<boolean>,
 ): Promise<RoutePlan | null> {
   const { from, to, mode, detour, departureMs } = request;
+  const windowMs = Math.min(Math.max(request.windowMs ?? 0, 0), MAX_WINDOW_MS);
   if (straightDistanceM(from, to) > MAX_WALK_M) {
     return { type: "none", reason: `Too far: routes go up to ${MAX_WALK_M / 1000} km` };
   }
@@ -109,13 +145,59 @@ export async function planRoute(
   if (shortest === null) {
     return { type: "none", reason: "No walking route found" };
   }
+  // Enough slices for the longest route allowed, with some slack.
+  const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
+  if (windowMs > 0 && buildings !== null) {
+    if (await checkpoint()) {
+      return null;
+    }
+    const stepSlices = 1;
+    const departures = Math.floor(windowMs / (stepSlices * SLICE_S * 1000)) + 1;
+    const departureAt = (k: number): number => departureMs + k * stepSlices * SLICE_S * 1000;
+    let indexMs = 0;
+    const indexAt = async (slice: number): Promise<ShadowIndex> => {
+      const sun = sunAt(slice);
+      if (!isSunUp(sun)) {
+        // All shade, with no buildings to load or shadows to cast.
+        return createShadowIndex([], sun, { reference: { lng: centerLng, lat: centerLat } });
+      }
+      const indexStartMs = performance.now();
+      const found = await buildingsForArea(buildings, area, sun, MAX_DRAWN_SHADOW_M);
+      const index = createShadowIndex(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
+      indexMs += performance.now() - indexStartMs;
+      return index;
+    };
+    const graphMs = performance.now() - startMs;
+    const result = await chooseDeparture(
+      graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint,
+    );
+    if (result === null) {
+      return null;
+    }
+    const { choice } = result;
+    const loadMs = graphMs + indexMs;
+    return {
+      type: "route",
+      line: routeLine(graph, choice.route),
+      lengthM: choice.route.lengthM,
+      targetM: choice.route.targetM,
+      shortestLengthM: choice.shortest.lengthM,
+      shortestTargetM: choice.shortest.targetM,
+      lengthOnly: result.sunDown ? "sunDown" : null,
+      failedTiles,
+      loadMs,
+      routeMs: performance.now() - startMs - loadMs,
+      window: {
+        departureMs: departureAt(result.best),
+        departures: result.fractions.map((targetFraction, k) => ({ departureMs: departureAt(k), targetFraction })),
+      },
+    };
+  }
   let shade: EdgeShade = () => 1;
   if (lengthOnly === null && buildings !== null) {
     if (await checkpoint()) {
       return null;
     }
-    // Enough slices for the longest route allowed, with some slack.
-    const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
     const indexes: ShadowIndex[] = [];
     for (let slice = 0; slice < slices; slice++) {
       const sun = sunAt(slice);
@@ -129,6 +211,10 @@ export async function planRoute(
   if (choice === null) {
     return null;
   }
+  // A window without building data: every departure would score the same, so only the first is tried.
+  const window: RouteWindow | null = windowMs > 0
+    ? { departureMs, departures: [{ departureMs, targetFraction: targetFraction(choice.route) }] }
+    : null;
   return {
     type: "route",
     line: routeLine(graph, choice.route),
@@ -140,5 +226,80 @@ export async function planRoute(
     failedTiles,
     loadMs,
     routeMs: performance.now() - startMs - loadMs,
+    ...(window === null ? {} : { window }),
   };
+}
+
+/** Share of a route in the mode's target, from 0 to 1. */
+function targetFraction(route: Route): number {
+  return route.lengthM === 0 ? 0 : route.targetM / route.lengthM;
+}
+
+/** Departures to try, `stepSlices` slices apart, and the slices of shade each walk needs. */
+export interface DepartureSteps {
+  departures: number;
+  stepSlices: number;
+  slices: number;
+}
+
+/** The best departure of a window, by the share of its route in the mode's target. */
+export interface DepartureChoice {
+  /** Which departure, counting from 0. */
+  best: number;
+  choice: RouteChoice;
+  /** {@link targetFraction} of each departure's route, earliest first. */
+  fractions: number[];
+  /** Whether the sun is down in every slice of the chosen departure's walk. */
+  sunDown: boolean;
+}
+
+/**
+ * Route each departure of a window and pick the one most in the mode's target,
+ * ties going to the earliest.
+ * Departure `k` leaves `k * stepSlices` slices after the first,
+ * so its slice `j` has the sun of the first's slice `k * stepSlices + j`:
+ * `indexAt(slice)` builds that slice's shadow index once,
+ * and every departure shares it and its per-edge shade cache.
+ * A sun-down slice should be an all-shade index ({@link createShadowIndex} gives one).
+ * A departure with the sun down throughout its walk is routed by length only, like a single sun-down one.
+ * `checkpoint` runs before each departure and between A* runs;
+ * when it resolves true, this stops and returns null.
+ */
+export async function chooseDeparture(
+  graph: WalkGraph,
+  start: number,
+  end: number,
+  mode: RouteMode,
+  detour: number,
+  steps: DepartureSteps,
+  indexAt: (slice: number) => Promise<ShadowIndex>,
+  checkpoint: () => Promise<boolean>,
+): Promise<DepartureChoice | null> {
+  const { departures, stepSlices, slices } = steps;
+  const indexes: ShadowIndex[] = [];
+  const shared = edgeShadeFromIndexes(graph, indexes);
+  const fractions: number[] = [];
+  let best: DepartureChoice | null = null;
+  for (let k = 0; k < departures; k++) {
+    if (k > 0 && await checkpoint()) {
+      return null;
+    }
+    const offset = k * stepSlices;
+    while (indexes.length < offset + slices) {
+      indexes.push(await indexAt(indexes.length));
+    }
+    const sunDown = indexes.slice(offset, offset + slices).every((index) => index.allShade);
+    // Past the last slice, keep its shade, as a single departure does.
+    const shade: EdgeShade = (edge, slice) => shared(edge, offset + Math.min(slice, slices - 1));
+    const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint);
+    if (choice === null) {
+      return null;
+    }
+    const fraction = targetFraction(choice.route);
+    fractions.push(fraction);
+    if (best === null || fraction > targetFraction(best.choice.route)) {
+      best = { best: k, choice, fractions, sunDown };
+    }
+  }
+  return best;
 }

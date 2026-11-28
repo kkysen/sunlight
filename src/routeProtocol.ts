@@ -19,21 +19,38 @@ function isLngLat(value: unknown): value is [number, number] {
 }
 
 export function isRouteRequest(value: unknown): value is RouteRequest {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     return false;
   }
-  const record = value as Record<string, unknown>;
+  const record = value;
   return isFiniteNumber(record["id"]) && isLngLat(record["from"]) && isLngLat(record["to"])
     && (record["mode"] === "sun" || record["mode"] === "shade")
-    && isFiniteNumber(record["detour"]) && isFiniteNumber(record["departureMs"]);
+    && isFiniteNumber(record["detour"]) && isFiniteNumber(record["departureMs"])
+    // Any window that isn't negative: the planner clamps one longer than it plans.
+    && (record["windowMs"] === undefined || (isFiniteNumber(record["windowMs"]) && record["windowMs"] >= 0));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
+
+function isDepartureScore(value: unknown): boolean {
+  return isRecord(value) && isFiniteNumber(value["departureMs"]) && isFiniteNumber(value["targetFraction"]);
+}
+
+/** A route's window, if it has one (responses from before windows have none). */
+function isOptionalWindow(value: unknown): boolean {
+  return value === undefined || (isRecord(value) && isFiniteNumber(value["departureMs"])
+    && Array.isArray(value["departures"]) && value["departures"].length > 0
+    && value["departures"].every(isDepartureScore));
 }
 
 /** Checks the fields the map reads; the worker is our own code, so this guards against version skew. */
 export function isRouteResponse(value: unknown): value is RouteResponse {
-  if (typeof value !== "object" || value === null) {
+  if (!isRecord(value)) {
     return false;
   }
-  const record = value as Record<string, unknown>;
+  const record = value;
   if (!isFiniteNumber(record["id"])) {
     return false;
   }
@@ -41,7 +58,8 @@ export function isRouteResponse(value: unknown): value is RouteResponse {
     case "route":
       return Array.isArray(record["line"])
         && ["lengthM", "targetM", "shortestLengthM", "shortestTargetM", "failedTiles", "loadMs", "routeMs"]
-          .every((key) => isFiniteNumber(record[key]));
+          .every((key) => isFiniteNumber(record[key]))
+        && isOptionalWindow(record["window"]);
     case "none":
     case "unavailable":
       return typeof record["reason"] === "string";

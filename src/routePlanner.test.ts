@@ -1,0 +1,121 @@
+import { describe, expect, it } from "vitest";
+import { edgeShadeFromIndexes, SLICE_M } from "./route";
+import { chooseDeparture } from "./routePlanner";
+import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
+import { addEdge, addNode, type WalkGraph } from "./walkGraph";
+
+/** Sun up with nothing to cast shadows: no shade anywhere. */
+const SUNNY = createShadowIndex([], { azimuthDeg: 180, altitudeDeg: 30 });
+/** Sun down: all shade. */
+const DARK = createShadowIndex([], { azimuthDeg: 0, altitudeDeg: -10 }, { reference: { lng: 0, lat: 0 } });
+
+const never = (): Promise<boolean> => Promise.resolve(false);
+
+/** A straight walk of three edges, each one slice long, so edge `j` is reached in slice `j`. */
+function threeSlices(): { graph: WalkGraph; start: number; end: number } {
+  const graph: WalkGraph = {
+    nodeX: [],
+    nodeY: [],
+    adjacency: [],
+    edgeA: [],
+    edgeB: [],
+    edgeFlags: [],
+    edgeLengthM: [],
+    edgeGeometry: [],
+    metersPerUnit: 1,
+  };
+  const nodes = [0, 1, 2, 3].map((i) => addNode(graph, i * SLICE_M, 0));
+  for (let i = 0; i < 3; i++) {
+    addEdge(graph, nodes[i] ?? 0, nodes[i + 1] ?? 0, 0, [i * SLICE_M, 0, (i + 1) * SLICE_M, 0]);
+  }
+  return { graph, start: nodes[0] ?? 0, end: nodes[3] ?? 0 };
+}
+
+/** Indexes from a pattern of sunny slices, recording which slices were built. */
+function slicesFrom(sunny: (slice: number) => boolean): { built: number[]; indexAt: (slice: number) => Promise<ShadowIndex> } {
+  const built: number[] = [];
+  return {
+    built,
+    indexAt: (slice) => {
+      built.push(slice);
+      return Promise.resolve(sunny(slice) ? SUNNY : DARK);
+    },
+  };
+}
+
+describe("chooseDeparture", () => {
+  // Sunny only in slices 2 and 3 of the first departure's time line.
+  const sunny = (slice: number): boolean => slice === 2 || slice === 3;
+  const steps = { departures: 4, stepSlices: 1, slices: 3 };
+
+  it("builds each slice once and shifts it into every later departure", async () => {
+    const { graph, start, end } = threeSlices();
+    const { built, indexAt } = slicesFrom(sunny);
+    const result = await chooseDeparture(graph, start, end, "sun", 0.3, steps, indexAt, never);
+    expect(built).toEqual([0, 1, 2, 3, 4, 5]);
+    // Departure k walks slices k, k + 1, and k + 2.
+    expect(result?.fractions.map((f) => f * 3)).toEqual([1, 2, 2, 1].map((n) => expect.closeTo(n, 6)));
+  });
+
+  it("picks the departure most in the target, ties going to the earliest", async () => {
+    const { graph, start, end } = threeSlices();
+    const sun = await chooseDeparture(graph, start, end, "sun", 0.3, steps, slicesFrom(sunny).indexAt, never);
+    expect(sun?.best).toBe(1);
+    expect(sun?.choice.route.targetM).toBeCloseTo(2 * SLICE_M, 6);
+    expect(sun?.sunDown).toBe(false);
+    // In Shade mode, departures 0 and 3 are both two thirds in shade.
+    const shade = await chooseDeparture(graph, start, end, "shade", 0.3, steps, slicesFrom(sunny).indexAt, never);
+    expect(shade?.best).toBe(0);
+  });
+
+  it("steps by several slices", async () => {
+    const { graph, start, end } = threeSlices();
+    const { built, indexAt } = slicesFrom((slice) => slice >= 4);
+    const result = await chooseDeparture(
+      graph, start, end, "sun", 0.3, { departures: 3, stepSlices: 2, slices: 3 }, indexAt, never,
+    );
+    expect(built).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(result?.fractions.map((f) => f * 3)).toEqual([0, 1, 3].map((n) => expect.closeTo(n, 6)));
+    expect(result?.best).toBe(2);
+  });
+
+  it("counts sun-down slices as shade", async () => {
+    const { graph, start, end } = threeSlices();
+    const allDark = { departures: 2, stepSlices: 1, slices: 3 };
+    const sun = await chooseDeparture(graph, start, end, "sun", 0.3, allDark, slicesFrom(() => false).indexAt, never);
+    expect(sun?.fractions).toEqual([0, 0]);
+    expect(sun?.best).toBe(0);
+    expect(sun?.sunDown).toBe(true);
+    const shade = await chooseDeparture(graph, start, end, "shade", 0.3, allDark, slicesFrom(() => false).indexAt, never);
+    expect(shade?.fractions).toEqual([1, 1]);
+    // After sunset (slices 1 on), the later departure is all in shade.
+    const sunset = await chooseDeparture(graph, start, end, "shade", 0.3, allDark, slicesFrom((s) => s === 0).indexAt, never);
+    expect(sunset?.best).toBe(1);
+    expect(sunset?.fractions[1]).toBe(1);
+  });
+
+  it("stops between departures when the checkpoint says so", async () => {
+    const { graph, start, end } = threeSlices();
+    const { built, indexAt } = slicesFrom(sunny);
+    let calls = 0;
+    const result = await chooseDeparture(graph, start, end, "sun", 0.3, steps, indexAt, () => {
+      calls += 1;
+      return Promise.resolve(calls > 1);
+    });
+    expect(result).toBeNull();
+    // The first departure's slices, and none of the next.
+    expect(built).toEqual([0, 1, 2]);
+  });
+});
+
+describe("edgeShadeFromIndexes with the sun down", () => {
+  it("counts every edge as shaded, and reads slices added later", () => {
+    const { graph } = threeSlices();
+    const indexes: ShadowIndex[] = [SUNNY];
+    const shade = edgeShadeFromIndexes(graph, indexes);
+    expect(shade(0, 0)).toBe(0);
+    indexes.push(DARK);
+    expect(shade(0, 1)).toBe(1);
+    expect(shade(0, 0)).toBe(0);
+  });
+});
