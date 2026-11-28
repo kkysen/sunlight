@@ -17,13 +17,16 @@ export function createMap(container: HTMLElement): maplibregl.Map {
   });
 
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }));
-  map.addControl(
-    new maplibregl.GeolocateControl({
-      positionOptions: { enableHighAccuracy: true },
-      trackUserLocation: true,
-      showUserLocation: true,
-    }),
-  );
+  const geolocate = new maplibregl.GeolocateControl({
+    positionOptions: { enableHighAccuracy: true },
+    trackUserLocation: true,
+    showUserLocation: true,
+  });
+  map.addControl(geolocate);
+  // Start tracking on open, so the app finds you without a tap.
+  map.once("load", () => {
+    geolocate.trigger();
+  });
 
   return map;
 }
