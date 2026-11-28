@@ -29,6 +29,25 @@ using MapLibre GL JS.
   `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
   and reloads into a new version once it's installed.
 
+## Building data
+
+`pipeline/` (Python, managed by `uv`) turns NYC Open Data's building footprints
+(dataset `5zhs-2jue`, all five boroughs, about 1.08 million buildings)
+into tiles; see [`pipeline/README.md`](pipeline/README.md) for how to run it,
+the cleaning rules, and the exact format.
+
+- **Heights:** `height_roof` (feet above ground) in meters, to the decimeter.
+  Buildings with no known height (zero) and placeholder footprints are dropped.
+- **Tiles:** zoom-15 Web Mercator tiles (about 925 m across in NYC), `15/<x>/<y>.bin`,
+  each building in the one tile holding its bounding-box center,
+  plus `manifest.json` listing every tile, its content bounds, and the largest overhang.
+- **Format (`SLB1`):** varint-encoded, footprints simplified to 0.1 m
+  and quantized to about 1.4 cm.
+- **Size:** 1,063 tiles, 27.6 MB (21.9 MB gzipped), median tile 24 KB.
+- **Check:** `check_tiles.py` decodes every tile and compares samples against the source.
+
+The tiles aren't served yet, and the app doesn't load them yet.
+
 ## Development
 
 Packages and scripts run with `bun`
