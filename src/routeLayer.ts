@@ -129,7 +129,7 @@ export function addRouting(
   map: maplibregl.Map,
   geolocate: maplibregl.GeolocateControl,
   parent: HTMLElement,
-): void {
+): { refreshStatus: () => void } {
   const worker = new Worker(new URL("./routeWorker.ts", import.meta.url), { type: "module" });
 
   // The panel: Sun / Shade, the detour slider, and a status line.
@@ -216,6 +216,8 @@ export function addRouting(
   let currentId = 0;
   /** The best departure the "Use" button would pick, or null while it's hidden. */
   let betterMs: number | null = null;
+  /** The route the status line describes, or null when it says something else. */
+  let shownRoute: (RouteResponse & { type: "route" }) | null = null;
   let source: maplibregl.GeoJSONSource | null = null;
   let shortestSource: maplibregl.GeoJSONSource | null = null;
   /** Where the start marker was dropped, or null while the start follows your location. */
@@ -255,7 +257,16 @@ export function addRouting(
   }
 
   function setStatus(text: string): void {
+    shownRoute = null;
     status.textContent = text;
+  }
+
+  function showRouteStatus(response: RouteResponse & { type: "route" }): void {
+    setStatus(describeRoute(response, mode)
+      + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now())
+      + (located === null && customStart === null ? " · from the map center" : "")
+      + (response.failedTiles > 0 ? " · some map data missing" : ""));
+    shownRoute = response;
   }
 
   function clearLine(): void {
@@ -312,10 +323,7 @@ export function addRouting(
         if (betterMs !== null) {
           useButton.textContent = `Use ${formatClock(betterMs)}`;
         }
-        setStatus(describeRoute(response, mode)
-          + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now())
-          + (located === null && customStart === null ? " · from the map center" : "")
-          + (response.failedTiles > 0 ? " · some map data missing" : ""));
+        showRouteStatus(response);
         console.debug(`route: loaded in ${Math.round(response.loadMs)} ms, routed in ${Math.round(response.routeMs)} ms`);
         break;
       case "none":
@@ -492,4 +500,12 @@ export function addRouting(
   showDetour();
   showLeave();
   setStatus("Tap the map to set a destination");
+  return {
+    /** Redo the route's status line, without re-planning: the cloud forecast may have landed since. */
+    refreshStatus: () => {
+      if (shownRoute !== null) {
+        showRouteStatus(shownRoute);
+      }
+    },
+  };
 }

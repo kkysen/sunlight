@@ -17,7 +17,7 @@ const { map, geolocate } = createMap(mapElement);
 const panels = document.createElement("div");
 panels.className = "panels";
 document.body.append(panels);
-addRouting(map, geolocate, panels);
+const routing = addRouting(map, geolocate, panels);
 const sunPanel = addSunPanel(panels);
 const shadows = addShadowLayer(map, (note) => {
   sunPanel.setNote(note);
@@ -32,7 +32,11 @@ function updateSun(): void {
   const sun = sunPosition(getDepartureDate(), center.lat, center.lng);
   const departure = getDepartureMs();
   sunPanel.show(sun, departure === null ? null : formatDepartureLabel(departure));
-  const clouds = cloudCover(center.lat, center.lng, departure ?? Date.now(), updateSun);
+  const clouds = cloudCover(center.lat, center.lng, departure ?? Date.now(), () => {
+    updateSun();
+    // A route that finished before the forecast came gets its overcast note now.
+    routing.refreshStatus();
+  });
   sunPanel.setClouds(clouds === null ? null : describeClouds(clouds));
   // No shadow work in the background; catch up when the app comes back.
   if (document.visibilityState === "visible") {
