@@ -29,6 +29,8 @@ const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 
 let data: Promise<BuildingData> | null = null;
 let trees: Promise<TreeData> | null = null;
+/** When the tree data last failed to load, in `performance.now()` ms, or null. */
+let treesFailedAt: number | null = null;
 let latest: ShadowRequest | null = null;
 let running = false;
 
@@ -46,13 +48,20 @@ function buildingData(): Promise<BuildingData> {
   return data;
 }
 
-/** The tree data, loaded once; a failure is retried on the next request. */
+/** How long a failed tree data load is remembered before the next request retries it. */
+const TREE_FAILURE_RETRY_MS = 5 * 60 * 1000;
+
+/** The tree data, loaded once; a failure is remembered for {@link TREE_FAILURE_RETRY_MS}, then retried. */
 function treeData(): Promise<TreeData> {
+  if (trees !== null && treesFailedAt !== null && performance.now() - treesFailedAt >= TREE_FAILURE_RETRY_MS) {
+    trees = null;
+    treesFailedAt = null;
+  }
   if (trees === null) {
     const loading = loadTreeData(TREES_URL);
     loading.catch(() => {
       if (trees === loading) {
-        trees = null;
+        treesFailedAt = performance.now();
       }
     });
     trees = loading;
