@@ -9,4 +9,6 @@ dist/
 #   ln -s ../../.scratch/walk/tiles public/data/walk
 # and the street trees, served as `data/trees/`:
 #   ln -s ../../.scratch/trees/tiles public/data/trees
+# and the sidewalk sheds, served as `data/sheds/` (CI builds them fresh instead, `pipeline/SHEDS.md`):
+#   ln -s ../../.scratch/sheds/out public/data/sheds
 public/data/

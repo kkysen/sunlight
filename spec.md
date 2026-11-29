@@ -243,6 +243,23 @@ into crowns in the same zoom-15 tiles; see [`pipeline/TREES.md`](pipeline/TREES.
 
 Tiles are published as `tree-tiles.tar.gz` on the same data release.
 
+## Shed data
+
+`pipeline/shed_build.py` turns DOB's active sidewalk shed permits
+(DOB NOW: Build, Approved Permits, `rbx6-tga4`, updated daily)
+into bands over the sidewalks in front of those buildings; see [`pipeline/SHEDS.md`](pipeline/SHEDS.md).
+
+- **Sheds:** permits for a "Sidewalk Shed", issued and not expired:
+  6,300 buildings on 2026-11-28, found by BIN in the building footprints
+  (a permit's latitude and longitude is an address point in the street, too rough to place it).
+- **Bands:** each side of the footprint with a sidewalk within 5 m of the wall
+  gets a band 5 m deep along it, less the footprint;
+  permits don't say which sides a shed runs along, so it covers all of them.
+  4,773 sheds faced a mapped sidewalk.
+- **Freshness:** sheds change weekly, so they aren't in the data release:
+  CI rebuilds `sheds.json` on every deploy and once a day (see "Deployment").
+- **Size:** one file for the city, 1.1 MB (273 KB gzipped).
+
 ## Development
 
 Packages and scripts run with `bun`
@@ -260,5 +277,8 @@ on every push to `main`, served under `/sunlight/`.
 Before building, it downloads the data release named in `data-release`
 (`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, and `tree-tiles.tar.gz`)
 into `public/data/buildings/`, `public/data/walk/`, and `public/data/trees/`, cached in CI by that tag.
+Then it builds `public/data/sheds/sheds.json` from that day's shed permits (`pipeline/shed_build.py`, with `uv`);
+if that fails, the deploy goes on without sheds.
+It also runs every day at 11:23 UTC, so the sheds stay current without a new data release.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.

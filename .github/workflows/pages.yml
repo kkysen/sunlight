@@ -4,6 +4,9 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+  # Daily, so the sidewalk sheds (built from DOB's permits below) stay current.
+  schedule:
+    - cron: "23 11 * * *"
 
 permissions:
   contents: read
@@ -51,6 +54,15 @@ jobs:
             mkdir -p "public/data/$dir"
             tar -xzf "$RUNNER_TEMP/$asset.tar.gz" -C "public/data/$dir"
           done
+      # Sidewalk sheds come from today's permits, not the release (`pipeline/SHEDS.md`).
+      # Never from the data cache: a failed fetch deploys no sheds rather than old ones,
+      # and the app works without them.
+      - run: rm -rf public/data/sheds
+      - uses: astral-sh/setup-uv@v10.4.0
+      - id: sheds
+        continue-on-error: true
+        working-directory: pipeline
+        run: uv run --frozen python shed_build.py ../public/data/walk ../public/data/sheds
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build

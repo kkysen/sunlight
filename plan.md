@@ -15,6 +15,8 @@ Once something is built, it moves to [`spec.md`](spec.md).
 - **Data releases:** each data build (building, walking, and tree tiles) is published
   as a file on a GitHub release, not committed to the repo.
   The deploy workflow downloads the current release into the site before building.
+  Sidewalk sheds, which change weekly, are the exception:
+  the workflow builds them from that day's permits, and runs daily for them.
 - **Caching:**
   - Locally, pipelines keep their downloads and skip re-downloading
     while the source is unchanged, and skip rebuilding while inputs and code are unchanged.

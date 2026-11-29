@@ -1,0 +1,253 @@
+"""Build the sidewalk shed bands from DOB's active shed permits and the walking tiles.
+
+Fetches the BINs of active sidewalk shed permits (DOB NOW: Build, Approved Permits, `rbx6-tga4`),
+then those buildings' footprints (`5zhs-2jue`),
+and keeps each footprint side that faces a sidewalk in the walking tiles,
+as a band reaching `--width-m` out from the wall.
+Writes `<out_dir>/sheds.json`. See `SHEDS.md`.
+"""
+
+import argparse
+import json
+import math
+import time
+import urllib.parse
+import urllib.request
+from datetime import UTC, datetime
+from pathlib import Path
+
+import numpy as np
+import shapely
+
+import tileformat as tf
+import walkformat as wf
+
+PERMITS_URL = "https://data.cityofnewyork.us/resource/rbx6-tga4.json"
+FOOTPRINTS_URL = "https://data.cityofnewyork.us/resource/5zhs-2jue.json"
+# BINs per footprint request, keeping the URL to a few KB.
+BINS_PER_REQUEST = 300
+# Walk edges a shed can be over: paths on foot, not crossings (in the street),
+# street centerlines, or what's already covered, underground, or indoors.
+WALK_KINDS = {"footway", "path", "pedestrian"}
+SKIP_FLAGS = ["crossing", "street", "covered", "tunnel", "indoor", "bridge"]
+# Shortest stretch of sidewalk inside a footprint side's band for that side to count as facing it.
+MIN_SIDEWALK_M = 3.0
+# Footprint sides are simplified to this tolerance first, dropping jogs in the wall.
+SIMPLIFY_M = 0.5
+
+
+def fetch_json(url: str, params: dict[str, str]) -> list[dict[str, object]]:
+    full = url + "?" + urllib.parse.urlencode(params)
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(full, timeout=300) as response:
+                rows = json.loads(response.read().decode("utf-8"))
+                assert isinstance(rows, list)
+                return rows
+        except OSError as error:
+            print(f"retry {attempt + 1} after {error}", flush=True)
+            time.sleep(5 * (attempt + 1))
+    raise RuntimeError(f"failed to fetch {full}")
+
+
+def active_shed_bins(today: str) -> list[int]:
+    """Distinct BINs with an issued, unexpired sidewalk shed permit."""
+    rows = fetch_json(
+        PERMITS_URL,
+        {
+            "$select": "bin",
+            "$group": "bin",
+            "$where": (
+                "work_type = 'Sidewalk Shed' AND permit_status = 'Permit Issued'"
+                f" AND expired_date > '{today}'"
+            ),
+            "$limit": "100000",
+        },
+    )
+    bins = set()
+    for row in rows:
+        value = str(row.get("bin", ""))
+        # A borough's placeholder BIN (1000000, 2000000, ...) names no building.
+        if value.isdigit() and int(value) % 1_000_000 != 0:
+            bins.add(int(value))
+    return sorted(bins)
+
+
+def footprints(bins: list[int]) -> dict[int, list[list[list[list[float]]]]]:
+    """MultiPolygon coordinates (lon, lat) of each BIN's footprints."""
+    found: dict[int, list[list[list[list[float]]]]] = {}
+    for start in range(0, len(bins), BINS_PER_REQUEST):
+        chunk = bins[start : start + BINS_PER_REQUEST]
+        rows = fetch_json(
+            FOOTPRINTS_URL,
+            {
+                "$select": "bin,the_geom",
+                "$where": f"bin in ({','.join(str(b) for b in chunk)})",
+                "$limit": "100000",
+            },
+        )
+        for row in rows:
+            geom = row.get("the_geom")
+            if not isinstance(geom, dict) or geom.get("type") != "MultiPolygon":
+                continue
+            found.setdefault(int(str(row["bin"])), []).extend(geom["coordinates"])
+    return found
+
+
+def sidewalk_lines(walk_dir: Path, tiles: set[tuple[int, int]]) -> list[shapely.LineString]:
+    """Walk edges a shed can be over, in world units, from the given zoom-15 tiles."""
+    skip = 0
+    for name in SKIP_FLAGS:
+        skip |= wf.FLAG_BIT[name]
+    kinds = {wf.KINDS.index(k) for k in WALK_KINDS}
+    kind_mask = (1 << wf.KIND_BITS) - 1
+    lines = []
+    for tx, ty in sorted(tiles):
+        path = walk_dir / str(tf.TILE_ZOOM) / str(tx) / f"{ty}.bin"
+        if not path.exists():
+            continue
+        tile = wf.decode_tile(path.read_bytes())
+        origin = np.array([tx * tf.TILE_UNITS, ty * tf.TILE_UNITS], dtype=np.int64)
+        for edge in tile.edges:
+            if edge.kind_flags & skip or (edge.kind_flags & kind_mask) not in kinds:
+                continue
+            coords = np.vstack([tile.nodes[edge.a], edge.interior, tile.nodes[edge.b]]) + origin
+            lines.append(shapely.LineString(coords))
+    return lines
+
+
+def side_bands(ring: np.ndarray, width_units: float) -> list[shapely.Polygon]:
+    """A band beside each side of a closed ring whose interior is on its left, on the outside."""
+    bands = []
+    for i in range(len(ring) - 1):
+        a = ring[i]
+        b = ring[i + 1]
+        d = b - a
+        length = math.hypot(d[0], d[1])
+        if length == 0:
+            continue
+        # Outward normal of a ring whose interior is on its left.
+        n = np.array([d[1], -d[0]]) / length * width_units
+        bands.append(shapely.Polygon([a, b, b + n, a + n]))
+    return bands
+
+
+def shed_cover(
+    shape: shapely.Geometry,
+    lines: list[shapely.LineString],
+    line_tree: shapely.STRtree,
+    mpu: float,
+    width_m: float,
+) -> tuple[shapely.Geometry | None, int]:
+    """The ground a building's shed covers, in world units, and how many footprint sides it runs along.
+
+    A side counts when at least `MIN_SIDEWALK_M` of sidewalk runs through the band
+    reaching `width_m` out from it; the cover is those bands, less the building itself.
+    None when no side faces a sidewalk.
+    """
+    width_units = width_m / mpu
+    min_units = MIN_SIDEWALK_M / mpu
+    simple = shapely.simplify(shape, SIMPLIFY_M / mpu)
+    kept = []
+    for polygon in getattr(simple, "geoms", [simple]):
+        if not isinstance(polygon, shapely.Polygon) or polygon.is_empty:
+            continue
+        # Counterclockwise as plain x, y: the interior is on the left of each side.
+        exterior = np.asarray(shapely.orient_polygons(polygon, exterior_cw=False).exterior.coords)
+        for band in side_bands(exterior, width_units):
+            near = line_tree.query(band, predicate="intersects")
+            reach = sum(shapely.intersection(lines[i], band).length for i in near)
+            if reach >= min_units:
+                kept.append(band)
+    if not kept:
+        return None, 0
+    # The shed is over the sidewalk, not the building.
+    cover = shapely.difference(shapely.union_all(kept), shape)
+    return shapely.simplify(cover, 0.2 / mpu), len(kept)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("walk_dir", type=Path, help="walking tiles (`<walk_dir>/15/<x>/<y>.bin`)")
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument("--width-m", type=float, default=5.0, help="how far a shed reaches out from the wall")
+    args = parser.parse_args()
+
+    now = datetime.now(UTC)
+    bins = active_shed_bins(now.strftime("%Y-%m-%d"))
+    print(f"{len(bins)} BINs with active sheds", flush=True)
+    found = footprints(bins)
+    print(f"{len(found)} of them have footprints", flush=True)
+
+    # Enough for finding the walking tiles near each building.
+    width_units = args.width_m / tf.meters_per_unit(40.7)
+    # Footprints per BIN, in world units (x east, y south).
+    shapes: dict[int, shapely.MultiPolygon] = {}
+    tiles: set[tuple[int, int]] = set()
+    for b, polygons in found.items():
+        parts = []
+        for polygon in polygons:
+            rings = []
+            for ring in polygon:
+                lonlat = np.array(ring, dtype=np.float64)
+                x, y = tf.lonlat_to_units(lonlat[:, 0], lonlat[:, 1])
+                rings.append(np.column_stack([x, y]))
+            parts.append(shapely.Polygon(rings[0], rings[1:]))
+        shape = shapely.make_valid(shapely.MultiPolygon(parts)) if parts else None
+        if shape is None or shape.is_empty:
+            continue
+        shapes[b] = shape
+        minx, miny, maxx, maxy = shape.bounds
+        pad = width_units * 2
+        for tx in range(int((minx - pad) // tf.TILE_UNITS), int((maxx + pad) // tf.TILE_UNITS) + 1):
+            for ty in range(int((miny - pad) // tf.TILE_UNITS), int((maxy + pad) // tf.TILE_UNITS) + 1):
+                tiles.add((tx, ty))
+
+    lines = sidewalk_lines(args.walk_dir, tiles)
+    print(f"{len(lines)} sidewalk edges in {len(tiles)} tiles", flush=True)
+    line_tree = shapely.STRtree(lines)
+
+    sheds = []
+    sides_kept = 0
+    for b, shape in shapes.items():
+        center = shape.centroid
+        lat = float(tf.units_to_lonlat(np.array([center.x]), np.array([center.y]))[1][0])
+        mpu = tf.meters_per_unit(lat)
+        cover, sides = shed_cover(shape, lines, line_tree, mpu, args.width_m)
+        if cover is None:
+            continue
+        sides_kept += sides
+        polygons = []
+        for part in getattr(cover, "geoms", [cover]):
+            if not isinstance(part, shapely.Polygon) or part.area * mpu * mpu < 1.0:
+                continue
+            rings = []
+            for ring in [part.exterior, *part.interiors]:
+                xy = np.asarray(ring.coords)[:-1]
+                lon, lat = tf.units_to_lonlat(xy[:, 0], xy[:, 1])
+                rings.append([[round(float(x), 6), round(float(y), 6)] for x, y in zip(lon, lat, strict=True)])
+            polygons.append(rings)
+        if polygons:
+            sheds.append({"bin": b, "polygons": polygons})
+
+    args.out_dir.mkdir(parents=True, exist_ok=True)
+    out = {
+        "format": "sheds-1",
+        "source": {
+            "permits": "NYC DOB NOW: Build, Approved Permits (rbx6-tga4), work type Sidewalk Shed",
+            "footprints": "NYC Building Footprints (5zhs-2jue)",
+            "fetched": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        },
+        "widthM": args.width_m,
+        "sheds": sheds,
+    }
+    path = args.out_dir / "sheds.json"
+    path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
+    print(
+        f"{len(sheds)} sheds over a sidewalk ({sides_kept} footprint sides), {path.stat().st_size:,} bytes",
+        flush=True,
+    )
+
+
+if __name__ == "__main__":
+    main()
