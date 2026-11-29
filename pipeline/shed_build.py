@@ -35,6 +35,11 @@ SKIP_FLAGS = ["crossing", "street", "covered", "tunnel", "indoor", "bridge"]
 MIN_SIDEWALK_M = 3.0
 # Footprint sides are simplified to this tolerance first, dropping jogs in the wall.
 SIMPLIFY_M = 0.5
+# Fewer than these means a broken query or a bad join, not a quiet day:
+# there were 6,300 distinct BINs with active sheds on 2026-11-28.
+# Failing the build deploys no sheds, which beats deploying a few.
+MIN_BINS = 1000
+MIN_SHEDS = 300
 
 
 def fetch_json(url: str, params: dict[str, str]) -> list[dict[str, object]]:
@@ -60,6 +65,11 @@ def fetch_json(url: str, params: dict[str, str]) -> list[dict[str, object]]:
     raise RuntimeError(f"failed to fetch {full}")
 
 
+def require_plausible(count: int, minimum: int, what: str) -> None:
+    if count < minimum:
+        raise RuntimeError(f"only {count} {what}, fewer than the {minimum} a working build finds")
+
+
 def active_shed_bins(today: str) -> list[int]:
     """Distinct BINs with an issued, unexpired sidewalk shed permit."""
     rows = fetch_json(
@@ -80,6 +90,7 @@ def active_shed_bins(today: str) -> list[int]:
         # A borough's placeholder BIN (1000000, 2000000, ...) names no building.
         if value.isdigit() and int(value) % 1_000_000 != 0:
             bins.add(int(value))
+    require_plausible(len(bins), MIN_BINS, "BINs with active sheds")
     return sorted(bins)
 
 
@@ -240,6 +251,7 @@ def main() -> None:
         if polygons:
             sheds.append({"bin": b, "polygons": polygons})
 
+    require_plausible(len(sheds), MIN_SHEDS, "sheds over a sidewalk")
     args.out_dir.mkdir(parents=True, exist_ok=True)
     out = {
         "format": "sheds-1",

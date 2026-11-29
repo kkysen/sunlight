@@ -6,7 +6,7 @@ from unittest import mock
 
 import shapely
 
-from shed_build import fetch_json, shed_cover
+from shed_build import MIN_BINS, MIN_SHEDS, active_shed_bins, fetch_json, require_plausible, shed_cover
 
 # Plain meters as world units, to keep the numbers readable.
 MPU = 1.0
@@ -72,6 +72,21 @@ class FetchJsonTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 fetch_json("http://x", {})
         self.assertEqual(urlopen.call_count, 5)
+
+
+class PlausibleTest(unittest.TestCase):
+    def test_a_small_permit_result_raises(self) -> None:
+        rows = [{"bin": str(1000001 + i)} for i in range(MIN_BINS - 1)]
+        with mock.patch("shed_build.fetch_json", return_value=rows):
+            with self.assertRaisesRegex(RuntimeError, "BINs"):
+                active_shed_bins("2026-11-28")
+        with mock.patch("shed_build.fetch_json", return_value=[*rows, {"bin": "1999999"}]):
+            self.assertEqual(len(active_shed_bins("2026-11-28")), MIN_BINS)
+
+    def test_too_few_sheds_raises(self) -> None:
+        with self.assertRaisesRegex(RuntimeError, "sheds"):
+            require_plausible(MIN_SHEDS - 1, MIN_SHEDS, "sheds over a sidewalk")
+        require_plausible(MIN_SHEDS, MIN_SHEDS, "sheds over a sidewalk")
 
 
 if __name__ == "__main__":
