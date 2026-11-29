@@ -87,6 +87,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   by the length of the edge inside the shed's band, at any hour:
   the bands join each slice's building shadows.
   A shed file over two weeks old is left out.
+  The worker reloads the file when its copy is over a day old, keeping the old copy if the reload fails,
+  and after a failed load waits 5 minutes before fetching again.
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
   then bisects `w` (at most 6 A* runs in all),
   keeping the route with the most sun or shade within the allowed detour.

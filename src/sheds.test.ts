@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { loadShedData, parseShedData, shedsForArea } from "./sheds";
+import { loadShedData, MAX_SHED_AGE_MS, parseShedData, shedDataSource, SHED_FAILURE_RETRY_MS, SHED_RELOAD_MS, shedsForArea } from "./sheds";
+import type { ShedData } from "./sheds";
 import type { Fetch } from "./tileSource";
 
 const square = (lng: number, lat: number): Array<Array<[number, number]>> => [[
@@ -42,5 +43,56 @@ describe("sheds", () => {
     // Read 15 days ago, or at no stated time: too old to trust.
     await expect(loadShedData("sheds/", serve(file), now + 13 * 24 * 3600 * 1000)).rejects.toThrow(/too old/);
     await expect(loadShedData("sheds/", serve({ sheds: [] }), now)).rejects.toThrow(/too old/);
+  });
+});
+
+describe("shedDataSource", () => {
+  const dataAt = (fetched: string): ShedData => ({ ...parseShedData(file), fetched });
+  const start = Date.parse("2026-11-28T12:00:00Z");
+
+  it("reloads after a day, keeps the old copy when that fails, and drops it past the age limit", async () => {
+    let nowMs = start;
+    let calls = 0;
+    let failing = false;
+    const get = shedDataSource((at) => {
+      calls += 1;
+      return failing ? Promise.reject(new Error("offline")) : Promise.resolve(dataAt(new Date(at).toISOString()));
+    }, () => nowMs);
+    const first = await get();
+    expect(first?.fetched).toBe("2026-11-28T12:00:00.000Z");
+    await get();
+    expect(calls).toBe(1);
+    nowMs += SHED_RELOAD_MS;
+    expect((await get())?.fetched).toBe(new Date(nowMs).toISOString());
+    expect(calls).toBe(2);
+    failing = true;
+    nowMs += SHED_RELOAD_MS;
+    expect((await get())?.fetched).toBe(new Date(nowMs - SHED_RELOAD_MS).toISOString());
+    expect(calls).toBe(3);
+    // The failure is remembered for a few minutes.
+    nowMs += SHED_FAILURE_RETRY_MS - 1;
+    await get();
+    expect(calls).toBe(3);
+    nowMs += 1;
+    await get();
+    expect(calls).toBe(4);
+    // Past the age limit the old copy is not used.
+    nowMs += MAX_SHED_AGE_MS;
+    expect(await get()).toBeNull();
+  });
+
+  it("remembers a failed first load for a few minutes", async () => {
+    let nowMs = start;
+    let calls = 0;
+    const get = shedDataSource(() => {
+      calls += 1;
+      return Promise.reject(new Error("404"));
+    }, () => nowMs);
+    expect(await get()).toBeNull();
+    expect(await get()).toBeNull();
+    expect(calls).toBe(1);
+    nowMs += SHED_FAILURE_RETRY_MS;
+    await get();
+    expect(calls).toBe(2);
   });
 });

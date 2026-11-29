@@ -119,3 +119,53 @@ export function shedsForArea(data: ShedData, area: Bounds): ShedPolygon[] {
   }
   return found;
 }
+
+/** How long a loaded shed file is used before the next route request reloads it. */
+export const SHED_RELOAD_MS = 24 * 60 * 60 * 1000;
+
+/** How long after a failed load (none deployed, offline) to wait before trying again, as for forecasts in `src/clouds.ts`. */
+export const SHED_FAILURE_RETRY_MS = 5 * 60 * 1000;
+
+/**
+ * A getter for the shed data that keeps it fresh for a long-lived page or worker.
+ * It reloads once the copy is more than {@link SHED_RELOAD_MS} old, and after a failed load
+ * waits {@link SHED_FAILURE_RETRY_MS} before trying again, so a missing file costs one request per wait.
+ * A copy whose `fetched` time is past {@link MAX_SHED_AGE_MS} is dropped, so a failed reload then gives null.
+ * Never rejects.
+ */
+export function shedDataSource(
+  load: (nowMs: number) => Promise<ShedData>,
+  now: () => number = Date.now,
+): () => Promise<ShedData | null> {
+  let current: { data: ShedData; loadedMs: number } | null = null;
+  let failedMs: number | null = null;
+  let inFlight: Promise<void> | null = null;
+
+  const usable = (): ShedData | null => {
+    if (current === null || !(now() - Date.parse(current.data.fetched) <= MAX_SHED_AGE_MS)) {
+      return null;
+    }
+    return current.data;
+  };
+
+  return async () => {
+    const nowMs = now();
+    const fresh = current !== null && nowMs - current.loadedMs < SHED_RELOAD_MS;
+    const waiting = failedMs !== null && nowMs - failedMs < SHED_FAILURE_RETRY_MS;
+    if (!fresh && !waiting) {
+      inFlight ??= load(nowMs)
+        .then((data) => {
+          current = { data, loadedMs: nowMs };
+          failedMs = null;
+        })
+        .catch(() => {
+          failedMs = nowMs;
+        })
+        .finally(() => {
+          inFlight = null;
+        });
+      await inFlight;
+    }
+    return usable();
+  };
+}
