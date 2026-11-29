@@ -60,6 +60,12 @@ body {
   gap: 4px;
 }
 
+.route-radios {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+}
+
 .route-modes button {
   flex: 1;
   min-height: 32px;

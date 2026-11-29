@@ -148,7 +148,11 @@ export function addRouting(
   panel.className = "route-panel";
   const modes = document.createElement("div");
   modes.className = "route-modes";
-  modes.setAttribute("role", "radiogroup");
+  // The radios get their own group, so the clear button isn't one of them.
+  const radios = document.createElement("div");
+  radios.className = "route-radios";
+  radios.setAttribute("role", "radiogroup");
+  radios.setAttribute("aria-label", "Route mode");
   const buttons = new Map<RouteMode, HTMLButtonElement>();
   for (const [value, label] of [["sun", "Sun"], ["shade", "Shade"]] as const) {
     const button = document.createElement("button");
@@ -159,9 +163,27 @@ export function addRouting(
       setMode(value);
       plan();
     });
+    button.addEventListener("keydown", (event) => {
+      // Like a native radio group: arrows move to the next or previous radio and select it.
+      const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
+        : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1
+        : 0;
+      if (step === 0) {
+        return;
+      }
+      event.preventDefault();
+      const order = [...buttons.keys()];
+      const next = order[(order.indexOf(value) + step + order.length) % order.length];
+      if (next !== undefined) {
+        setMode(next);
+        buttons.get(next)?.focus();
+        plan();
+      }
+    });
     buttons.set(value, button);
-    modes.append(button);
+    radios.append(button);
   }
+  modes.append(radios);
   const clearButton = document.createElement("button");
   clearButton.type = "button";
   clearButton.className = "route-clear";
@@ -245,6 +267,8 @@ export function addRouting(
     mode = value;
     for (const [key, button] of buttons) {
       button.setAttribute("aria-checked", String(key === value));
+      // Roving tabindex: only the checked radio is in the tab order.
+      button.tabIndex = key === value ? 0 : -1;
     }
   }
 

@@ -13,13 +13,14 @@ export interface SunPanel {
 export function addSunPanel(parent: HTMLElement): SunPanel {
   const panel = document.createElement("div");
   panel.className = "sun-panel";
-  panel.setAttribute("role", "status");
   const sunLine = document.createElement("div");
   const noteLine = document.createElement("div");
   noteLine.className = "sun-panel-note";
+  noteLine.setAttribute("role", "status");
   noteLine.hidden = true;
   const cloudLine = document.createElement("div");
   cloudLine.className = "sun-panel-note";
+  cloudLine.setAttribute("role", "status");
   cloudLine.hidden = true;
   panel.append(sunLine, cloudLine, noteLine);
   parent.appendChild(panel);
