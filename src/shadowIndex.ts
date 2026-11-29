@@ -280,9 +280,26 @@ function pieceIntervals(
 /** Scratch space for {@link pieceIntervals}: 0, the crossings in order, then 1. */
 const crossingsBuffer: number[] = [];
 
+/** Most intervals {@link mergeIntervals} sorts by insertion, which takes time quadratic in their number. */
+const MAX_INSERTION_SORT = 64;
+
 /** Possibly overlapping intervals merged into disjoint ones, in order. */
 function mergeIntervals(intervals: Interval[]): Interval[] {
-  intervals.sort((p, q) => p[0] - q[0]);
+  // By start: insertion sort is faster than `Array.prototype.sort` for the few a segment usually has.
+  // Any order of equal starts merges the same.
+  if (intervals.length > MAX_INSERTION_SORT) {
+    intervals.sort((p, q) => p[0] - q[0]);
+  } else {
+    for (let i = 1; i < intervals.length; i++) {
+      const interval = intervals[i] as Interval;
+      let j = i;
+      while (j > 0 && (intervals[j - 1] as Interval)[0] > interval[0]) {
+        intervals[j] = intervals[j - 1] as Interval;
+        j--;
+      }
+      intervals[j] = interval;
+    }
+  }
   const merged: Interval[] = [];
   let current: Interval | undefined;
   for (const [start, end] of intervals) {
