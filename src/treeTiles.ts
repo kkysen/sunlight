@@ -13,9 +13,11 @@ import {
   versionedTileFetcher,
   type Bounds,
   type Fetch,
+  type ReachManifest,
   type TileExtent,
 } from "./tileSource";
 import { gridToLat, gridToLng, Reader, TILE_UNITS, TILE_ZOOM } from "./tiles";
+import { EQUAL_AREA } from "./treeShadow";
 
 /**
  * Street-tree tiles (`SLT1`, see `pipeline/TREES.md`): their decoder, manifest,
@@ -93,6 +95,8 @@ export interface TreeManifestTile extends TileExtent {
 export interface TreeManifest {
   /** The tallest treetop, in meters, which bounds how far a tree's shadow reaches. */
   maxTopM: number;
+  /** The widest crown's radius, in meters. */
+  maxRadiusM: number;
   tiles: TreeManifestTile[];
 }
 
@@ -119,6 +123,7 @@ export function parseTreeManifest(json: unknown): TreeManifest {
   }
   return {
     maxTopM: numberField(json, "maxTopM"),
+    maxRadiusM: numberField(json, "maxRadiusM"),
     tiles: tiles.map((tile: unknown): TreeManifestTile => {
       if (typeof tile !== "object" || tile === null) {
         throw new Error("tree manifest: tile is not an object");
@@ -169,9 +174,26 @@ export interface AreaTrees {
   failedTiles: number;
 }
 
-/** The tree manifest as {@link tilesReaching} takes it: trees' tops stand in for the buildings' heights. */
-export function treeReachManifest(trees: TreeData): { maxHeightM: number; tiles: readonly TileExtent[] } {
-  return { maxHeightM: trees.manifest.maxTopM, tiles: trees.manifest.tiles };
+/**
+ * How far past its ellipse's box (the crown's box swept by the top's shadow, `lengthM`)
+ * a tree's shadow polygon can reach, in meters, in any direction.
+ * `treeShadowPiece` scales the ellipse by {@link EQUAL_AREA} about its center,
+ * which moves a point by at most `EQUAL_AREA - 1` times the ellipse's longer half axis,
+ * itself at most `radiusM + lengthM`.
+ * At a 1 degree sun this is about 27 m for a 20 m tree with a 3 m crown;
+ * the polygon's back end, toward the sun, then reaches about 10 m past the box.
+ */
+export function treeOvershootM(radiusM: number, lengthM: number): number {
+  return (EQUAL_AREA - 1) * (radiusM + lengthM);
+}
+
+/**
+ * The tree manifest as {@link tilesReaching} takes it: trees' tops stand in for the buildings' heights,
+ * and each tile's content grows by the largest crown's {@link treeOvershootM}.
+ */
+export function treeReachManifest(trees: TreeData): ReachManifest {
+  const { maxTopM, maxRadiusM, tiles } = trees.manifest;
+  return { maxHeightM: maxTopM, tiles, slackM: (lengthM) => treeOvershootM(maxRadiusM, lengthM) };
 }
 
 /** Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it. */
@@ -199,13 +221,15 @@ export async function treesForArea(
       continue;
     }
     for (const tree of result.value.trees) {
-      // The crown's box, swept by its top's shadow (the farthest any of it reaches).
+      // The crown's box, swept by its top's shadow (the farthest any of the ellipse reaches),
+      // grown by the polygon's overshoot (see `treeOvershootM`).
       const length = Math.min(tree.topM / tanAltitude, maxShadowLengthM);
+      const halfM = tree.radiusM + treeOvershootM(tree.radiusM, length);
       const box: Bounds = {
-        west: tree.lng - tree.radiusM * lngPerM,
-        south: tree.lat - tree.radiusM * latPerMeter,
-        east: tree.lng + tree.radiusM * lngPerM,
-        north: tree.lat + tree.radiusM * latPerMeter,
+        west: tree.lng - halfM * lngPerM,
+        south: tree.lat - halfM * latPerMeter,
+        east: tree.lng + halfM * lngPerM,
+        north: tree.lat + halfM * latPerMeter,
       };
       if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)) {
         trees.push(tree);

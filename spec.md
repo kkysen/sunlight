@@ -197,6 +197,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   the crown's radius across and `hypot(radius, half the crown's height / tan(altitude))` along,
   with the treetop's shadow capped like a building's.
   The trunk's shadow is left out.
+  The polygon reaches up to 2.3% of `radius + shadow length` past the ellipse (about 27 m for a 20 m tree at a 1 degree sun),
+  so the trees and tree tiles picked for an area (`treesForArea`, `treeReachManifest`) allow that much more.
 - **Leaves** (`src/leaves.ts`): a crown in full leaf blocks 95% of direct sun,
   and a bare deciduous one 50% (Konarska et al. 2014 measured 95% to 99% and 48% to 60% for single urban trees).
   Deciduous leaf cover rises linearly from none on April 15 to full on June 4

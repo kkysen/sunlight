@@ -116,13 +116,25 @@ export function sweep(box: Bounds, [dLng, dLat]: [number, number]): Bounds {
   };
 }
 
+/** What {@link tilesReaching} needs of a manifest. */
+export interface ReachManifest<T extends TileExtent = TileExtent> {
+  maxHeightM: number;
+  tiles: readonly T[];
+  /**
+   * How far, in meters and in any direction, a shadow can reach past the content swept by `lengthM`
+   * (the tallest one's shadow length); none by default.
+   * Tree shadows' polygons need it (`treeReachManifest`).
+   */
+  slackM?: (lengthM: number) => number;
+}
+
 /**
  * Tiles holding a building whose shadow can reach `area`:
- * those whose content bounds, swept by the tallest building's shadow, intersect it.
+ * those whose content bounds, swept by the tallest building's shadow (and grown by `slackM`), intersect it.
  * Shadows point away from the sun, so only tiles on the sun's side of the area count.
  */
 export function tilesReaching<T extends TileExtent>(
-  manifest: { maxHeightM: number; tiles: readonly T[] },
+  manifest: ReachManifest<T>,
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
@@ -133,14 +145,17 @@ export function tilesReaching<T extends TileExtent>(
   // The offset is largest in degrees of longitude at the area's most poleward edge.
   const lat = Math.max(Math.abs(area.south), Math.abs(area.north));
   const offset = offsetDegrees(manifest.maxHeightM, sun, maxShadowLengthM, lat);
+  const slackM = manifest.slackM?.(Math.hypot(...shadowOffset(manifest.maxHeightM, sun, maxShadowLengthM))) ?? 0;
+  const [slackLng, slackLat] = createProjection(0, lat).unproject(slackM, slackM);
+  const slackLatDeg = slackLat - lat;
   return manifest.tiles.filter((tile) => {
     const originX = tile.x * TILE_UNITS;
     const originY = tile.y * TILE_UNITS;
     const content: Bounds = {
-      west: gridToLng(originX + tile.minX),
-      south: gridToLat(originY + tile.maxY),
-      east: gridToLng(originX + tile.maxX),
-      north: gridToLat(originY + tile.minY),
+      west: gridToLng(originX + tile.minX) - slackLng,
+      south: gridToLat(originY + tile.maxY) - slackLatDeg,
+      east: gridToLng(originX + tile.maxX) + slackLng,
+      north: gridToLat(originY + tile.minY) + slackLatDeg,
     };
     return intersects(sweep(content, offset), area);
   });

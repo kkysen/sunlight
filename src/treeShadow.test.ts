@@ -1,8 +1,10 @@
 import { describe, expect, it } from "vitest";
 import { createProjection } from "./projection";
+import { TileCache } from "./tileSource";
 import { treeShadowPiece } from "./treeShadow";
-import { decodeTreeTile, type Tree } from "./treeTiles";
+import { decodeTreeTile, treesForArea, type Tree, type TreeData } from "./treeTiles";
 import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
+import { metersPerUnit } from "./walkGraph";
 
 describe("tree tiles", () => {
   it("decode an SLT1 tile", () => {
@@ -49,5 +51,36 @@ describe("tree shadow", () => {
     expect(cx).toBeCloseTo(0, 6);
     expect(cy).toBeCloseTo(5, 6);
     expect(piece.maxX - piece.minX).toBeLessThan(piece.maxY - piece.minY);
+  });
+});
+
+describe("treesForArea", () => {
+  it("keeps a tree whose polygon, not its ellipse, reaches the area at a 1 degree sun", async () => {
+    const [x, y] = [9650, 12320];
+    const half = TILE_UNITS / 2;
+    const tree: Tree = {
+      lng: gridToLng(x * TILE_UNITS + half),
+      lat: gridToLat(y * TILE_UNITS + half),
+      radiusM: 3,
+      baseM: 0,
+      topM: 20,
+      evergreen: false,
+    };
+    const sun = { azimuthDeg: 180, altitudeDeg: 1 };
+    // The shadow points north, but the polygon's back end reaches about 13 m south of the trunk,
+    // past the ellipse's box (3 m): the area starts 8 m south.
+    const projection = createProjection(tree.lng, tree.lat);
+    expect(treeShadowPiece(tree, projection, sun).minY).toBeLessThan(-12);
+    const [west, north] = projection.unproject(-50, -8);
+    const [east, south] = projection.unproject(50, -100);
+    // The tile's content is just the crown, as `pipeline/tree_build.py` writes it.
+    const crown = Math.ceil(tree.radiusM / metersPerUnit(tree.lat));
+    const entry = { x, y, trees: 1, bytes: 0, minX: half - crown, minY: half - crown, maxX: half + crown, maxY: half + crown };
+    const data: TreeData = {
+      manifest: { maxTopM: tree.topM, maxRadiusM: tree.radiusM, tiles: [entry] },
+      version: "v",
+      tiles: new TileCache(() => Promise.resolve(new Uint8Array()), 4, () => ({ x, y, trees: [tree] })),
+    };
+    expect(await treesForArea(data, { west, south, east, north }, sun)).toEqual({ trees: [tree], failedTiles: 0 });
   });
 });
