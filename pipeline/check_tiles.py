@@ -40,7 +40,7 @@ def main() -> None:
     parser.add_argument("raw_dir", type=Path)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("debug_dir", type=Path)
-    parser.add_argument("--samples", type=int, default=6)
+    parser.add_argument("--samples", type=int, default=8)
     args = parser.parse_args()
 
     manifest = json.loads((args.out_dir / "manifest.json").read_text())
