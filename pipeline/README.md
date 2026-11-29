@@ -23,6 +23,7 @@ uv run python download.py $S/raw                         # about 390 MB of CSV, 
 uv run python build_tiles.py $S/raw $S/tiles $S/debug    # tiles and manifest.json in $S/tiles
 uv run python check_tiles.py $S/raw $S/tiles $S/debug    # decode and compare with the source
 uv run python measure.py $S/tiles                        # raw and gzip sizes
+uv run python -m unittest discover -p '*_test.py'    # unit tests (plain `unittest` finds none)
 ```
 
 `$S/tiles` is what gets served.

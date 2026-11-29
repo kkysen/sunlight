@@ -64,6 +64,9 @@ jobs:
       # and with no saved copy the deploy has no sheds, which the app works without.
       - run: rm -rf public/data/sheds
       - uses: astral-sh/setup-uv@v10.4.0
+      - name: Test the pipeline
+        working-directory: pipeline
+        run: uv run --frozen python -m unittest discover -p '*_test.py'
       - id: sheds
         continue-on-error: true
         # A stalled Socrata fetch fails the step (so the saved copy deploys) instead of hanging the job.
