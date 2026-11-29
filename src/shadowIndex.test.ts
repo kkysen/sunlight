@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, shadowOffset } from "./shadow";
 import { createShadowIndex, shadedFraction, type Segment } from "./shadowIndex";
 import type { SunPosition } from "./sun";
+import type { Tree } from "./treeTiles";
 import {
   random,
   sampledShadedFraction,
@@ -155,5 +156,47 @@ describe("shadedFraction against point sampling", () => {
         }
       }
     }
+  });
+});
+
+describe("shadedFraction with trees", () => {
+  // A crown 3 m in radius from 2 to 8 m up; under a south sun at 45 degrees its shadow is centered
+  // 5 m north of the trunk, and through its center it spans 3 m east and west, scaled to the 12-gon's area.
+  const across = 3 * Math.sqrt((2 * Math.PI) / (12 * Math.sin((2 * Math.PI) / 12)));
+  const treeAt = (x: number, y: number): Tree => {
+    const [lng, lat] = projection.unproject(x, y);
+    return { lng, lat, radiusM: 3, baseM: 2, topM: 8, evergreen: false };
+  };
+  const summer = new Date("2026-07-01T12:00:00-04:00");
+  const winter = new Date("2026-12-15T12:00:00-05:00");
+  const cube = rectangle(-5, -5, 5, 5, 10);
+
+  it("counts a tree's shadow by the share of sun it blocks on the day", () => {
+    const trees = [treeAt(0, 50)];
+    const inLeaf = createShadowIndex([], southSun, { reference: REF, trees: { trees, date: summer } });
+    const bare = createShadowIndex([], southSun, { reference: REF, trees: { trees, date: winter } });
+    expect(shadedFraction(segment(-1, 55, 1, 55), inLeaf)).toBeCloseTo(0.95, 9);
+    expect(shadedFraction(segment(-1, 55, 1, 55), bare)).toBeCloseTo(0.5, 9);
+    // Two overlapping bare crowns let through half of half the sun.
+    const two = createShadowIndex([], southSun, {
+      reference: REF,
+      trees: { trees: [...trees, ...trees], date: winter },
+    });
+    expect(shadedFraction(segment(-1, 55, 1, 55), two)).toBeCloseTo(0.75, 9);
+  });
+
+  it("adds tree shade to building shade along an edge without counting overlaps twice", () => {
+    // Along y = 10: building shadow for x in [0, 5], sun, then the tree's shadow from 10 - across to 10.
+    const index = createShadowIndex([cube], southSun, {
+      reference: REF,
+      trees: { trees: [treeAt(10, 5)], date: winter },
+    });
+    expect(shadedFraction(segment(0, 10, 10, 10), index)).toBeCloseTo((5 + across * 0.5) / 10, 9);
+    // A tree whose shadow falls inside the building's adds nothing.
+    const inside = createShadowIndex([cube], southSun, {
+      reference: REF,
+      trees: { trees: [treeAt(0, 0)], date: summer },
+    });
+    expect(shadedFraction(segment(-1, 5, 1, 5), inside)).toBeCloseTo(1, 9);
   });
 });

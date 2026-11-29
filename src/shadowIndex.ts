@@ -1,6 +1,6 @@
 import Flatbush from "flatbush";
 import type { Building } from "./buildings";
-import type { LocalProjection, MetricPoint } from "./projection";
+import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import {
   buildingShadows,
   isSunUp,
@@ -11,6 +11,8 @@ import {
   type ShadowPiece,
 } from "./shadow";
 import type { SunPosition } from "./sun";
+import { treeShadows, type TreeShadow } from "./treeShadow";
+import type { Tree } from "./treeTiles";
 
 /** A straight stretch of path between two `[lng, lat]` points. */
 export interface Segment {
@@ -29,28 +31,54 @@ export interface ShadowIndex {
   readonly shadows: readonly BuildingShadow[];
   /** Static R-tree over the shadows' bounding boxes; absent when there are no shadows. */
   readonly tree: Flatbush | null;
+  /** Tree shadows, which block only part of the sun. */
+  readonly treeShadows: readonly TreeShadow[];
+  /** Static R-tree over the tree shadows' bounding boxes; absent when there are none. */
+  readonly treeTree: Flatbush | null;
 }
 
-/** Index the shadows cast by `buildings` for the given sun, for use with {@link shadedFraction}. */
+export interface ShadowIndexOptions extends ShadowOptions {
+  /** Street trees to add, and the date that sets their leaves. */
+  trees?: { trees: readonly Tree[]; date: Date };
+}
+
+function boxIndex(boxes: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): Flatbush | null {
+  if (boxes.length === 0) {
+    return null;
+  }
+  const index = new Flatbush(boxes.length);
+  for (const box of boxes) {
+    index.add(box.minX, box.minY, box.maxX, box.maxY);
+  }
+  index.finish();
+  return index;
+}
+
+/** Index the shadows cast by `buildings` (and trees) for the given sun, for use with {@link shadedFraction}. */
 export function createShadowIndex(
   buildings: readonly Building[],
   sun: SunPosition,
-  options: ShadowOptions = {},
+  options: ShadowIndexOptions = {},
 ): ShadowIndex {
-  const projection = projectionFor(buildings, options);
+  const firstTree = options.trees?.trees[0];
+  const projection = buildings.length === 0 && options.reference === undefined && firstTree !== undefined
+    ? createProjection(firstTree.lng, firstTree.lat)
+    : projectionFor(buildings, options);
   if (!isSunUp(sun)) {
-    return { allShade: true, projection, shadows: [], tree: null };
+    return { allShade: true, projection, shadows: [], tree: null, treeShadows: [], treeTree: null };
   }
   const shadows = buildingShadows(buildings, projection, sun, options.maxShadowLengthM) ?? [];
-  if (shadows.length === 0) {
-    return { allShade: false, projection, shadows, tree: null };
-  }
-  const tree = new Flatbush(shadows.length);
-  for (const shadow of shadows) {
-    tree.add(shadow.minX, shadow.minY, shadow.maxX, shadow.maxY);
-  }
-  tree.finish();
-  return { allShade: false, projection, shadows, tree };
+  const trees = options.trees === undefined
+    ? []
+    : treeShadows(options.trees.trees, projection, sun, options.trees.date, options.maxShadowLengthM);
+  return {
+    allShade: false,
+    projection,
+    shadows,
+    tree: boxIndex(shadows),
+    treeShadows: trees,
+    treeTree: boxIndex(trees.map((shadow) => shadow.piece)),
+  };
 }
 
 type Interval = [start: number, end: number];
@@ -135,28 +163,74 @@ function pieceIntervals(
   }
 }
 
-/** Total length covered by a set of possibly overlapping intervals. */
-function coveredLength(intervals: Interval[]): number {
+/** Possibly overlapping intervals merged into disjoint ones, in order. */
+function mergeIntervals(intervals: Interval[]): Interval[] {
   intervals.sort((p, q) => p[0] - q[0]);
-  let total = 0;
+  const merged: Interval[] = [];
   let current: Interval | undefined;
   for (const [start, end] of intervals) {
-    if (current === undefined) {
+    if (current === undefined || start > current[1]) {
       current = [start, end];
-    } else if (start > current[1]) {
-      total += current[1] - current[0];
-      current = [start, end];
+      merged.push(current);
     } else if (end > current[1]) {
       current[1] = end;
     }
   }
-  return current === undefined ? total : total + (current[1] - current[0]);
+  return merged;
+}
+
+/** Total length covered by a set of possibly overlapping intervals. */
+function coveredLength(intervals: Interval[]): number {
+  return mergeIntervals(intervals).reduce((total, [start, end]) => total + end - start, 0);
+}
+
+/** A stretch of the segment under one tree's shadow, and the share of sun that tree blocks. */
+type TreeInterval = [start: number, end: number, opacity: number];
+
+/**
+ * Shade along the segment, as a fraction of its length, from building shadows and tree shadows:
+ * a stretch in a building's shadow counts fully, and elsewhere a stretch under trees counts as
+ * the share of sun they block together, `1 - product(1 - opacity)`, so shade never adds past 1.
+ */
+function combinedShade(buildingIntervals: Interval[], treeIntervals: TreeInterval[]): number {
+  const covered = mergeIntervals(buildingIntervals);
+  const cuts = [0, 1];
+  for (const [start, end] of covered) {
+    cuts.push(start, end);
+  }
+  for (const [start, end] of treeIntervals) {
+    cuts.push(start, end);
+  }
+  cuts.sort((p, q) => p - q);
+  let shade = 0;
+  for (let i = 0; i + 1 < cuts.length; i++) {
+    const start = cuts[i] as number;
+    const end = cuts[i + 1] as number;
+    if (end - start <= MIN_PARAMETER_GAP) {
+      continue;
+    }
+    const mid = (start + end) / 2;
+    if (covered.some(([s, e]) => s <= mid && mid <= e)) {
+      shade += end - start;
+      continue;
+    }
+    let light = 1;
+    for (const [s, e, opacity] of treeIntervals) {
+      if (s <= mid && mid <= e) {
+        light *= 1 - opacity;
+      }
+    }
+    shade += (end - start) * (1 - light);
+  }
+  return shade;
 }
 
 /**
  * Fraction (0 to 1) of the segment's length that lies in shadow, computed exactly:
  * the segment is intersected with every nearby building's shadow pieces,
  * the covered stretches are merged where they overlap, and their lengths are summed.
+ * Tree shadows count as the share of sun they block (see `combinedShade`),
+ * so a stretch under one bare tree in winter is half shaded.
  * A stretch inside a building footprint counts as shaded (arcades, passages),
  * since the footprint is part of the building's shadow; a hole such as a courtyard does not.
  * A zero-length segment counts as 1 if its point is in shadow, else 0.
@@ -167,19 +241,18 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
     return 1;
   }
   const tree = index.tree;
-  if (tree === null) {
+  if (tree === null && index.treeTree === null) {
     return 0;
   }
   const a = index.projection.project(segment.from[0], segment.from[1]);
   const b = index.projection.project(segment.to[0], segment.to[1]);
   const intervals: Interval[] = [];
   const degenerate = a[0] === b[0] && a[1] === b[1];
-  const hits = tree.search(
-    Math.min(a[0], b[0]),
-    Math.min(a[1], b[1]),
-    Math.max(a[0], b[0]),
-    Math.max(a[1], b[1]),
-  );
+  const minX = Math.min(a[0], b[0]);
+  const minY = Math.min(a[1], b[1]);
+  const maxX = Math.max(a[0], b[0]);
+  const maxY = Math.max(a[1], b[1]);
+  const hits = tree === null ? [] : tree.search(minX, minY, maxX, maxY);
   for (const hit of hits) {
     const shadow = index.shadows[hit];
     if (shadow === undefined) {
@@ -203,9 +276,32 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
       }
     }
   }
+  const treeHits = index.treeTree === null ? [] : index.treeTree.search(minX, minY, maxX, maxY);
+  const treeIntervals: TreeInterval[] = [];
+  let light = 1;
+  for (const hit of treeHits) {
+    const shadow = index.treeShadows[hit];
+    if (shadow === undefined) {
+      continue;
+    }
+    if (degenerate) {
+      if (insideRings(a[0], a[1], shadow.piece.rings)) {
+        light *= 1 - shadow.opacity;
+      }
+    } else {
+      const found: Interval[] = [];
+      pieceIntervals(a, b, shadow.piece, found);
+      for (const [start, end] of found) {
+        treeIntervals.push([start, end, shadow.opacity]);
+      }
+    }
+  }
   if (degenerate) {
-    return 0;
+    return 1 - light;
   }
   // Float noise in the crossing parameters can push the sum a hair past 1.
-  return Math.min(1, coveredLength(intervals));
+  if (treeIntervals.length === 0) {
+    return Math.min(1, coveredLength(intervals));
+  }
+  return Math.min(1, combinedShade(intervals, treeIntervals));
 }

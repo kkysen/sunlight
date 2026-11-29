@@ -85,9 +85,6 @@ which a phone handles in well under a second.
 
 ## Later
 
-- **Street trees:** tree shade is built and drawn on the map (see [`spec.md`](spec.md));
-  routes still count only building shade,
-  and need to count tree shade by how much sun it blocks on the day.
 - **Sidewalk sheds:** NYC's scaffolding is real shade.
   Building-permit data may list them; the dataset still needs checking.
 - **Cloud cover:** from Open-Meteo (free, no API key).

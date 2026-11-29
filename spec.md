@@ -77,7 +77,11 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
   with one shadow index per 10 minutes of walking (at most 12).
   Each index has every building whose shadow (up to 1000 m) reaches an edge of the graph,
-  including the parts of edges near the border that poke out of the margin.
+  including the parts of edges near the border that poke out of the margin,
+  and likewise every street tree (from `data/trees/`, when it loads).
+  A stretch in a building's shadow counts as fully shaded;
+  elsewhere, a stretch under trees counts as the share of sun they block together on that date,
+  `1 - product(1 - opacity)` (see "Leaves" below), so a bare tree in winter half shades it.
   Covered, tunnel, and indoor edges count as shaded.
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
   then bisects `w` (at most 6 A* runs in all),
@@ -103,7 +107,9 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   The button hides when the route is cleared, replanned, or fails.
 - **Credit:** the map's attribution is always expanded,
   showing "© OpenStreetMap contributors" linked to its copyright page.
-- **Speed** (desktop): loading plus routing a 2 km Midtown walk takes about 60 to 180 ms.
+- **Speed** (desktop, `src/route.perf.ts`): loading plus routing a 2 km Midtown walk in June
+  takes about 130 to 180 ms with its tiles loaded (about 40 ms of it for tree shade),
+  and a 2-hour window about 850 to 1,000 ms (about 200 ms of it for tree shade, mostly indexing each slice's trees).
 
 ## Shadows
 
@@ -169,6 +175,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   `createShadowIndex` builds a `flatbush` index of per-building shadows for one sun position,
   and `shadedFraction(segment, index)` gives the exact fraction of a segment in shadow.
   A segment inside a building footprint counts as shaded (arcades, passages).
+  With trees, the index also holds each tree's shadow and opacity in a second `flatbush`,
+  and tree-shaded stretches outside building shadows count by their opacity.
 - **Tests:** rectangles, an L, a U, a courtyard, and a star under several suns,
   checked against a brute-force point-sampling reference (`src/shadowReference.ts`).
 - **Speed** (`bun run perf`), for 5,000 buildings:

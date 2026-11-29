@@ -1,6 +1,7 @@
 import { planRoute } from "./routePlanner";
 import { isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadBuildingData, type BuildingData } from "./tileSource";
+import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData, type WalkData } from "./walkGraph";
 
 /**
@@ -13,6 +14,7 @@ import { loadWalkData, type WalkData } from "./walkGraph";
 /** Where CI puts the data release's walking tiles; locally, a symlink (see `.gitignore`). */
 const WALK_URL = `${import.meta.env.BASE_URL}data/walk/`;
 const BUILDINGS_URL = `${import.meta.env.BASE_URL}data/buildings/`;
+const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 
 /** Load once, retrying after a failure on the next request. */
 function once<T>(load: () => Promise<T>): () => Promise<T> {
@@ -33,6 +35,7 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
 
 const walkData = once(() => loadWalkData(WALK_URL));
 const buildingData = once(() => loadBuildingData(BUILDINGS_URL));
+const treeData = once(() => loadTreeData(TREES_URL));
 
 let latest: RouteRequest | null = null;
 let running = false;
@@ -53,7 +56,9 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   }
   // Without building data the route is still useful, by length only.
   const buildings: BuildingData | null = await buildingData().catch(() => null);
-  const plan = await planRoute(walk, buildings, request, superseded);
+  // Without tree data, routes count building shade only.
+  const trees: TreeData | null = await treeData().catch(() => null);
+  const plan = await planRoute(walk, buildings, request, superseded, trees);
   return plan === null ? null : { ...plan, id };
 }
 

@@ -30,6 +30,9 @@ import type { Tree } from "./treeTiles";
 const SIDES = 12;
 /** Scale from an ellipse to the inscribed polygon of the same area: sqrt(2 pi / (n sin(2 pi / n))). */
 const EQUAL_AREA = Math.sqrt((2 * Math.PI) / (SIDES * Math.sin((2 * Math.PI) / SIDES)));
+/** The polygon's vertex directions, computed once: a route plans tens of thousands of tree shadows. */
+const COS = Array.from({ length: SIDES }, (_, i) => Math.cos((2 * Math.PI * i) / SIDES));
+const SIN = Array.from({ length: SIDES }, (_, i) => Math.sin((2 * Math.PI * i) / SIDES));
 
 /** A tree's shadow and the share of direct sun it blocks. */
 export interface TreeShadow {
@@ -62,9 +65,8 @@ export function treeShadowPiece(
   const across = tree.radiusM * EQUAL_AREA;
   const ring: MetricRing = [];
   for (let i = 0; i < SIDES; i++) {
-    const angle = (2 * Math.PI * i) / SIDES;
-    const a = along * Math.cos(angle);
-    const b = across * Math.sin(angle);
+    const a = along * (COS[i] ?? 0);
+    const b = across * (SIN[i] ?? 0);
     // Counterclockwise: along, then across rotated a quarter turn left of it.
     ring.push([cx + a * ux - b * uy, cy + a * uy + b * ux]);
   }

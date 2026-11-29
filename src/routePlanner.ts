@@ -16,6 +16,7 @@ import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition } from "./sun";
 import { buildingsForArea, type BuildingData, type Bounds } from "./tileSource";
 import { gridToLat, gridToLng } from "./tiles";
+import { treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
@@ -150,12 +151,14 @@ function straightDistanceM(from: [number, number], to: [number, number]): number
 /**
  * Plan a walk. `buildings` is null when there's no building data (shade can't be scored).
  * `checkpoint` runs between steps; when it resolves true, planning stops and this returns null.
+ * `trees` adds street-tree shade when there's tree data (and building data).
  */
 export async function planRoute(
   walk: WalkData,
   buildings: BuildingData | null,
   request: RoutePlanRequest,
   checkpoint: () => Promise<boolean>,
+  trees: TreeData | null = null,
 ): Promise<RoutePlan | null> {
   const { from, to, mode, detour, departureMs } = request;
   const windowMs = Math.min(Math.max(request.windowMs ?? 0, 0), MAX_WINDOW_MS);
@@ -174,8 +177,19 @@ export async function planRoute(
   const shadeArea = edgeArea(graph, area);
   const centerLat = (area.south + area.north) / 2;
   const centerLng = (area.west + area.east) / 2;
+  const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
   const sunAt = (slice: number): ReturnType<typeof sunPosition> =>
-    sunPosition(new Date(departureMs + (slice + 0.5) * SLICE_S * 1000), centerLat, centerLng);
+    sunPosition(sliceDate(slice), centerLat, centerLng);
+  /** The building and tree shadows of one slice. */
+  const shadowIndex = async (data: BuildingData, slice: number): Promise<ShadowIndex> => {
+    const sun = sunAt(slice);
+    const found = await buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M);
+    const foundTrees = trees === null ? [] : (await treesForArea(trees, shadeArea, sun, MAX_DRAWN_SHADOW_M)).trees;
+    return createShadowIndex(found.buildings, sun, {
+      maxShadowLengthM: MAX_DRAWN_SHADOW_M,
+      trees: { trees: foundTrees, date: sliceDate(slice) },
+    });
+  };
   const lengthOnly = buildings === null ? "noShadowData" : isSunUp(sunAt(0)) ? null : "sunDown";
   const shortest = findRoute(graph, ends.start, ends.end, mode, 0, () => 0);
   if (shortest === null) {
@@ -198,8 +212,7 @@ export async function planRoute(
         return createShadowIndex([], sun, { reference: { lng: centerLng, lat: centerLat } });
       }
       const indexStartMs = performance.now();
-      const found = await buildingsForArea(buildings, shadeArea, sun, MAX_DRAWN_SHADOW_M);
-      const index = createShadowIndex(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
+      const index = await shadowIndex(buildings, slice);
       indexMs += performance.now() - indexStartMs;
       return index;
     };
@@ -237,9 +250,7 @@ export async function planRoute(
     }
     const indexes: ShadowIndex[] = [];
     for (let slice = 0; slice < slices; slice++) {
-      const sun = sunAt(slice);
-      const found = await buildingsForArea(buildings, shadeArea, sun, MAX_DRAWN_SHADOW_M);
-      indexes.push(createShadowIndex(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M }));
+      indexes.push(await shadowIndex(buildings, slice));
     }
     shade = edgeShadeFromIndexes(graph, indexes);
   }

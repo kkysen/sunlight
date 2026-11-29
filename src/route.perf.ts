@@ -2,16 +2,20 @@ import { describe, expect, it } from "vitest";
 import { readLocal } from "./localTiles";
 import { planRoute, type RoutePlan, type RoutePlanRequest } from "./routePlanner";
 import { loadBuildingData, type Fetch } from "./tileSource";
+import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData } from "./walkGraph";
 
 /**
- * Serve `buildings/...` from the local building tiles and `walk/...` from the local walking tiles
- * (`.scratch/walk/tiles/`, next to `.scratch/buildings/tiles/`), ignoring `?v=`.
+ * Serve `buildings/...` from the local building tiles, and `walk/...` and `trees/...`
+ * from the local walking and tree tiles (`.scratch/walk/tiles/` and `.scratch/trees/tiles/`,
+ * next to `.scratch/buildings/tiles/`), ignoring `?v=`.
  */
 const localFetch: Fetch = async (url) => {
   const path = url.replace(/\?.*$/, "");
   const bytes = path.startsWith("walk/")
     ? await readLocal(`../../walk/tiles/${path.slice("walk/".length)}`)
+    : path.startsWith("trees/")
+    ? await readLocal(`../../trees/tiles/${path.slice("trees/".length)}`)
     : await readLocal(path.slice("buildings/".length));
   return bytes === null ? new Response(null, { status: 404 }) : new Response(Uint8Array.from(bytes));
 };
@@ -19,7 +23,8 @@ const localFetch: Fetch = async (url) => {
 const never = (): Promise<boolean> => Promise.resolve(false);
 
 describe("route performance", () => {
-  it("times a 2 km Midtown walk, one departure and a 2-hour window (informational, skipped without local tiles)",
+  it("times a 2 km Midtown walk, one departure and a 2-hour window, with tree shade when its tiles are there "
+    + "(informational, skipped without local tiles)",
     async (context) => {
       if (await readLocal("manifest.json") === null || await readLocal("../../walk/tiles/manifest.json") === null) {
         context.skip();
@@ -27,6 +32,9 @@ describe("route performance", () => {
       }
       let walk = await loadWalkData("walk/", localFetch);
       let buildings = await loadBuildingData("buildings/", localFetch);
+      const loadTrees = (): Promise<TreeData | null> => loadTreeData("trees/", localFetch).catch(() => null);
+      let trees = await loadTrees();
+      console.log(trees === null ? "without trees" : "with trees");
       // Grand Central to Columbus Circle, leaving at 1 pm on a June day.
       const base: RoutePlanRequest = {
         from: [-73.9772, 40.7527],
@@ -38,7 +46,7 @@ describe("route performance", () => {
       const window: RoutePlanRequest = { ...base, windowMs: 2 * 60 * 60 * 1000 };
       const time = async (name: string, request: RoutePlanRequest): Promise<RoutePlan | null> => {
         const start = performance.now();
-        const plan = await planRoute(walk, buildings, request, never);
+        const plan = await planRoute(walk, buildings, request, never, trees);
         const ms = performance.now() - start;
         const detail = plan?.type === "route"
           ? `${plan.lengthM.toFixed(0)} m, ${(100 * plan.targetM / plan.lengthM).toFixed(0)}% in target, `
@@ -61,6 +69,7 @@ describe("route performance", () => {
       }
       walk = await loadWalkData("walk/", localFetch);
       buildings = await loadBuildingData("buildings/", localFetch);
+      trees = await loadTrees();
       await time("2-hour window, sun, cold tiles", window);
     }, 120_000);
 });
