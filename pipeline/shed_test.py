@@ -40,7 +40,31 @@ class ShedCoverTest(unittest.TestCase):
         found, sides = cover(self.building, [south, east])
         assert found is not None
         self.assertEqual(sides, 2)
-        self.assertAlmostEqual(found.area, 100.0 + 50.0)
+        # The two bands, and the 5 m by 5 m corner between them, which no single side's band reaches.
+        self.assertAlmostEqual(found.area, 100.0 + 50.0 + 25.0)
+        self.assertTrue(found.contains(shapely.Point(24, -4)))
+
+    def test_wraps_a_corner_where_the_ring_starts(self) -> None:
+        # The west and south sides are the last and first of the ring.
+        south = shapely.LineString([(-30, -3), (50, -3)])
+        west = shapely.LineString([(-3, -30), (-3, 40)])
+        found, sides = cover(self.building, [south, west])
+        assert found is not None
+        self.assertEqual(sides, 2)
+        self.assertAlmostEqual(found.area, 175.0)
+        self.assertTrue(found.contains(shapely.Point(-4, -4)))
+
+    def test_goes_all_the_way_round_a_building_with_sidewalks_on_every_side(self) -> None:
+        around = [
+            shapely.LineString([(-30, -3), (50, -3)]),
+            shapely.LineString([(23, -30), (23, 40)]),
+            shapely.LineString([(-30, 13), (50, 13)]),
+            shapely.LineString([(-3, -30), (-3, 40)]),
+        ]
+        found, sides = cover(self.building, around)
+        assert found is not None
+        self.assertEqual(sides, 4)
+        self.assertAlmostEqual(found.area, 30.0 * 20.0 - 200.0)
 
     def test_needs_a_real_stretch_of_sidewalk(self) -> None:
         # Only 2 m of path reaches into the band: a stub to a door, not a sidewalk along the wall.

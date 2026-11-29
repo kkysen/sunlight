@@ -51,7 +51,8 @@ or already covered, in a tunnel, indoors, or on a bridge.
 A shed covers all the sides of its building that face a sidewalk,
 since the permit doesn't say which:
 sheds for facade inspections usually wrap every street front, and others may cover less.
-The shed's band is those sides' bands merged, less the footprint.
+The shed is each run of consecutive kept sides buffered 5 m out as one line with mitred corners,
+so it wraps a convex corner without a gap, less the footprint.
 
 5 m is from Midtown's sidewalks: the middle of a sidewalk edge is a median 2.9 m from the nearest wall,
 and 77% are within 5 m;

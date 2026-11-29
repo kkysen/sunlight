@@ -138,7 +138,10 @@ def sidewalk_lines(walk_dir: Path, tiles: set[tuple[int, int]]) -> list[shapely.
 
 
 def side_bands(ring: np.ndarray, width_units: float) -> list[shapely.Polygon]:
-    """A band beside each side of a closed ring whose interior is on its left, on the outside."""
+    """A band beside each side of a closed ring whose interior is on its left, on the outside.
+
+    One per side, in order; an empty polygon for a side of no length.
+    """
     bands = []
     for i in range(len(ring) - 1):
         a = ring[i]
@@ -146,11 +149,40 @@ def side_bands(ring: np.ndarray, width_units: float) -> list[shapely.Polygon]:
         d = b - a
         length = math.hypot(d[0], d[1])
         if length == 0:
+            bands.append(shapely.Polygon())
             continue
         # Outward normal of a ring whose interior is on its left.
         n = np.array([d[1], -d[0]]) / length * width_units
         bands.append(shapely.Polygon([a, b, b + n, a + n]))
     return bands
+
+
+def kept_runs(ring: np.ndarray, is_kept: list[bool]) -> list[np.ndarray] | None:
+    """The points of each run of consecutive kept sides of a closed ring, wrapping past the start.
+
+    None when every side is kept: the whole ring is one loop.
+    """
+    count = len(is_kept)
+    if all(is_kept):
+        return None
+    # Start just after a side that isn't kept, so no run straddles the start.
+    start = is_kept.index(False) + 1
+    runs: list[np.ndarray] = []
+    current: list[int] = []
+    for step in range(count):
+        i = (start + step) % count
+        if is_kept[i]:
+            current.append(i)
+        elif current:
+            runs.append(_run_points(ring, current, count))
+            current = []
+    if current:
+        runs.append(_run_points(ring, current, count))
+    return runs
+
+
+def _run_points(ring: np.ndarray, sides: list[int], count: int) -> np.ndarray:
+    return np.vstack([ring[sides[0]], *(ring[(i + 1) % count][None, :] for i in sides)])
 
 
 def shed_cover(
@@ -169,22 +201,34 @@ def shed_cover(
     width_units = width_m / mpu
     min_units = MIN_SIDEWALK_M / mpu
     simple = shapely.simplify(shape, SIMPLIFY_M / mpu)
-    kept = []
+    pieces = []
+    sides = 0
     for polygon in getattr(simple, "geoms", [simple]):
         if not isinstance(polygon, shapely.Polygon) or polygon.is_empty:
             continue
         # Counterclockwise as plain x, y: the interior is on the left of each side.
         exterior = np.asarray(shapely.orient_polygons(polygon, exterior_cw=False).exterior.coords)
+        is_kept = []
         for band in side_bands(exterior, width_units):
             near = line_tree.query(band, predicate="intersects")
             reach = sum(shapely.intersection(lines[i], band).length for i in near)
-            if reach >= min_units:
-                kept.append(band)
-    if not kept:
+            is_kept.append(reach >= min_units)
+        if not any(is_kept):
+            continue
+        sides += sum(is_kept)
+        # Each run of kept sides is buffered as one line, so the shed wraps a convex corner
+        # (a band per side would leave a width by width gap there).
+        runs = kept_runs(exterior, is_kept)
+        if runs is None:
+            pieces.append(shapely.buffer(shapely.Polygon(exterior), width_units, join_style="mitre"))
+        for run in runs or []:
+            # Negative is the right of the line, the outside of a ring with its interior on the left.
+            pieces.append(shapely.buffer(shapely.LineString(run), -width_units, single_sided=True, join_style="mitre"))
+    if not pieces:
         return None, 0
     # The shed is over the sidewalk, not the building.
-    cover = shapely.difference(shapely.union_all(kept), shape)
-    return shapely.simplify(cover, 0.2 / mpu), len(kept)
+    cover = shapely.difference(shapely.union_all(pieces), shape)
+    return shapely.simplify(cover, 0.2 / mpu), sides
 
 
 def main() -> None:
