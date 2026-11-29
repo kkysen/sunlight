@@ -45,7 +45,7 @@ The BIN can: `shed_build.py` fetches those buildings' footprints from NYC's Buil
 Each footprint (simplified to 0.5 m) is split into its sides,
 and each side gets a band reaching 5 m out from the wall (`--width-m`).
 A side counts as facing a sidewalk when at least 3 m of a walk edge that a shed can be over
-runs through its band:
+runs through its band within 30 degrees of parallel to the side (a path into the wall, to a side door, doesn't count):
 a `footway`, `path`, or `pedestrian` edge that isn't a crossing, a street centerline,
 or already covered, in a tunnel, indoors, or on a bridge.
 A shed covers all the sides of its building that face a sidewalk,

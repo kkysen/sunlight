@@ -35,6 +35,9 @@ SKIP_FLAGS = ["crossing", "street", "covered", "tunnel", "indoor", "bridge"]
 MIN_SIDEWALK_M = 3.0
 # Footprint sides are simplified to this tolerance first, dropping jogs in the wall.
 SIMPLIFY_M = 0.5
+# Only walk edge within this angle of parallel to a side counts as sidewalk along it,
+# like `WALK.md`'s test for a sidewalk: a path running into the wall (to a side door) doesn't.
+MAX_ANGLE_DEG = 30.0
 # Fewer than these means a broken query or a bad join, not a quiet day:
 # there were 6,300 distinct BINs with active sheds on 2026-11-28.
 # Failing the build deploys no sheds, which beats deploying a few.
@@ -157,6 +160,23 @@ def side_bands(ring: np.ndarray, width_units: float) -> list[shapely.Polygon]:
     return bands
 
 
+def parallel_length(line: shapely.LineString, band: shapely.Polygon, direction: np.ndarray) -> float:
+    """Length of `line` inside `band` that runs within `MAX_ANGLE_DEG` of parallel to the unit `direction`."""
+    min_cos = math.cos(math.radians(MAX_ANGLE_DEG))
+    total = 0.0
+    inside = shapely.intersection(line, band)
+    for piece in getattr(inside, "geoms", [inside]):
+        if not isinstance(piece, shapely.LineString):
+            continue
+        xy = np.asarray(piece.coords)
+        for a, b in zip(xy[:-1], xy[1:], strict=True):
+            d = b - a
+            length = math.hypot(d[0], d[1])
+            if length > 0 and abs(d[0] * direction[0] + d[1] * direction[1]) >= min_cos * length:
+                total += length
+    return total
+
+
 def kept_runs(ring: np.ndarray, is_kept: list[bool]) -> list[np.ndarray] | None:
     """The points of each run of consecutive kept sides of a closed ring, wrapping past the start.
 
@@ -194,8 +214,8 @@ def shed_cover(
 ) -> tuple[shapely.Geometry | None, int]:
     """The ground a building's shed covers, in world units, and how many footprint sides it runs along.
 
-    A side counts when at least `MIN_SIDEWALK_M` of sidewalk runs through the band
-    reaching `width_m` out from it; the cover is those bands, less the building itself.
+    A side counts when at least `MIN_SIDEWALK_M` of sidewalk, running along the side,
+    goes through the band reaching `width_m` out from it; the cover is those bands, less the building itself.
     None when no side faces a sidewalk.
     """
     width_units = width_m / mpu
@@ -209,9 +229,14 @@ def shed_cover(
         # Counterclockwise as plain x, y: the interior is on the left of each side.
         exterior = np.asarray(shapely.orient_polygons(polygon, exterior_cw=False).exterior.coords)
         is_kept = []
-        for band in side_bands(exterior, width_units):
+        for i, band in enumerate(side_bands(exterior, width_units)):
+            d = exterior[i + 1] - exterior[i]
+            length = math.hypot(d[0], d[1])
+            if length == 0:
+                is_kept.append(False)
+                continue
             near = line_tree.query(band, predicate="intersects")
-            reach = sum(shapely.intersection(lines[i], band).length for i in near)
+            reach = sum(parallel_length(lines[j], band, d / length) for j in near)
             is_kept.append(reach >= min_units)
         if not any(is_kept):
             continue

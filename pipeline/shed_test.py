@@ -66,6 +66,17 @@ class ShedCoverTest(unittest.TestCase):
         self.assertEqual(sides, 4)
         self.assertAlmostEqual(found.area, 30.0 * 20.0 - 200.0)
 
+    def test_ignores_a_path_running_into_the_wall(self) -> None:
+        # 5 m of path inside the band, but straight at the wall, to a side door.
+        door = shapely.LineString([(10, -5), (10, 0)])
+        found, sides = cover(self.building, [door])
+        self.assertIsNone(found)
+        self.assertEqual(sides, 0)
+        # The same length slightly off parallel (about 20 degrees) counts.
+        slanted = shapely.LineString([(0, -4), (4.7, -2.3)])
+        found, sides = cover(self.building, [slanted])
+        self.assertEqual(sides, 1)
+
     def test_needs_a_real_stretch_of_sidewalk(self) -> None:
         # Only 2 m of path reaches into the band: a stub to a door, not a sidewalk along the wall.
         stub = shapely.LineString([(10, -3), (10, -10)])
