@@ -219,7 +219,8 @@ export function addRouting(
   /** Where the start marker was dropped, or null while the start follows your location. */
   let customStart: [number, number] | null = null;
 
-  const destinationMarker = new maplibregl.Marker({ color: "#c0392b" });
+  const destinationMarker = new maplibregl.Marker({ color: "#c0392b", draggable: true });
+  destinationMarker.getElement().classList.add("route-pin");
   /** Always shows where the walk starts: your location, the map center, or where it was dropped. */
   const originMarker = new maplibregl.Marker({ element: startElement(), draggable: true });
 
@@ -391,6 +392,12 @@ export function addRouting(
     if (destination !== null) {
       plan();
     }
+  });
+
+  // Re-plan once, when the pin is dropped, not on every move.
+  destinationMarker.on("dragend", () => {
+    destination = destinationMarker.getLngLat().toArray();
+    plan();
   });
 
   map.on("click", (event) => {

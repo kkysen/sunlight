@@ -41,7 +41,7 @@ using MapLibre GL JS.
 
 ## Routing
 
-Tap the map to set a destination; the route starts from your location
+Tap the map to set a destination, and drag its pin to move it (the route is re-planned on drop); the route starts from your location
 (or the map center without a fix) and is re-planned when you move over 50 m.
 A green start marker shows where the walk starts, and follows your location.
 Drag it to walk from elsewhere: it stays where you drop it, and the route is re-planned.

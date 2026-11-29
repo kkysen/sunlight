@@ -182,6 +182,17 @@ body {
   box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.4);
 }
 
+/* The destination pin is 27 by 41 px, so its grab area reaches 45 by 45 px. */
+.route-pin {
+  cursor: grab;
+}
+
+.route-pin::after {
+  content: "";
+  position: absolute;
+  inset: -2px -9px;
+}
+
 .maplibregl-ctrl-bottom-right {
   padding-bottom: env(safe-area-inset-bottom);
   padding-right: env(safe-area-inset-right);
