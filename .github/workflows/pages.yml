@@ -61,6 +61,8 @@ jobs:
       - uses: astral-sh/setup-uv@v10.4.0
       - id: sheds
         continue-on-error: true
+        # A stalled Socrata fetch fails the step (so no sheds) instead of hanging the job.
+        timeout-minutes: 20
         working-directory: pipeline
         run: uv run --frozen python shed_build.py ../public/data/walk ../public/data/sheds
       - run: bun run typecheck
