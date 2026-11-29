@@ -427,7 +427,12 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
       }
     }
   }
-  const treeHits = index.treeTree === null ? [] : index.treeTree.search(minX, minY, maxX, maxY);
+  // In the order of `treeShadows`, not the R-tree's, so the product of their light comes out the same,
+  // to the last bit, from an index over just some of the same trees in the same order
+  // (as a route's slice indexes only the trees near the walks it allows).
+  const treeHits = index.treeTree === null
+    ? []
+    : index.treeTree.search(minX, minY, maxX, maxY).sort((p, q) => p - q);
   const treeIntervals: TreeInterval[] = [];
   let light = 1;
   for (const hit of treeHits) {
