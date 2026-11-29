@@ -2,6 +2,7 @@ import * as maplibregl from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
 import { cachedCloudCover, isOvercast, OVERCAST_NOTE } from "./clouds";
 import {
+  ceilToInputStep,
   fromInputValue,
   getDepartureDate,
   getDepartureMs,
@@ -312,6 +313,7 @@ export function addRouting(
     useButton.hidden = true;
     betterMs = null;
     const windowMs = Number(flexSelect.value) * HOUR_MS;
+    const departureMs = getDepartureDate().getTime();
     setStatus(windowMs > 0
       ? `Comparing ${windowMs / DEPARTURE_STEP_MS + 1} times to leave…`
       : "Finding a route…");
@@ -321,7 +323,7 @@ export function addRouting(
       to: destination,
       mode,
       detour: Number(slider.value) / 100,
-      departureMs: getDepartureDate().getTime(),
+      departureMs: windowMs > 0 ? ceilToInputStep(departureMs) : departureMs,
       ...(windowMs > 0 ? { windowMs } : {}),
     };
     worker.postMessage(request);

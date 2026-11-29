@@ -60,6 +60,18 @@ export function fromInputValue(value: string): number | null {
 
 const MS_PER_DAY = 86_400_000;
 
+/** The "Leave" input's `step` (300 s), in milliseconds. */
+export const INPUT_STEP_MS = 300_000;
+
+/**
+ * A time rounded up to the "Leave" input's 5-minute grid, never earlier than `ms`.
+ * A `datetime-local` with `step=300` counts steps from midnight and flags other values as a mismatch,
+ * so a window planned from "now" would otherwise offer a "Use" time the input rejects.
+ */
+export function ceilToInputStep(ms: number): number {
+  return Math.ceil(ms / INPUT_STEP_MS) * INPUT_STEP_MS;
+}
+
 /** "3:05 PM" as "3:05 pm", the form used everywhere in the app (ICU may use a narrow no-break space before it). */
 export function lowercaseMeridiem(text: string): string {
   return text.replace(/\s?([AP])M$/, (_, letter: string) => ` ${letter.toLowerCase()}m`);

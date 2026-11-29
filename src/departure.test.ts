@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  ceilToInputStep,
   formatDepartureLabel,
   fromInputValue,
   getDepartureDate,
@@ -47,6 +48,16 @@ describe("departure state", () => {
     stop();
     setDepartureMs(later);
     expect(listener).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("ceilToInputStep", () => {
+  it("rounds up to the 5-minute grid", () => {
+    const at = (m: number, sec: number): number => new Date(2026, 10, 28, 15, m, sec, 123).getTime();
+    expect(ceilToInputStep(at(7, 42))).toBe(new Date(2026, 10, 28, 15, 10).getTime());
+    expect(ceilToInputStep(at(10, 0)) - at(10, 0)).toBe(299_877);
+    const onGrid = new Date(2026, 10, 28, 15, 10).getTime();
+    expect(ceilToInputStep(onGrid)).toBe(onGrid);
   });
 });
 
