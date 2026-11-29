@@ -190,6 +190,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   into GeoJSON MultiPolygon coordinates (snapped to 1 mm first, for robustness).
 - **For routing** (`src/shadowIndex.ts`):
   `createShadowIndex` builds a `flatbush` index of per-building shadows for one sun position,
+  boxed in a frame turned along the shadows, so a low sun's long shadows on a diagonal stay narrow,
   and `shadedFraction(segment, index)` gives the exact fraction of a segment in shadow.
   A segment inside a building footprint counts as shaded (arcades, passages).
   With trees, the index also holds each tree's shadow and opacity in a second `flatbush`,

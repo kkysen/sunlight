@@ -30,7 +30,12 @@ export interface ShadowIndex {
   readonly allShade: boolean;
   readonly projection: LocalProjection;
   readonly shadows: readonly BuildingShadow[];
-  /** Static R-tree over the shadows' bounding boxes; absent when there are no shadows. */
+  /** Unit vector along the shadows, away from the sun: the first axis of the frame `tree` uses. */
+  readonly along: readonly [x: number, y: number];
+  /**
+   * Static R-tree over the shadows' bounding boxes in a frame turned to `along` (see `frameIndex`);
+   * absent when there are no shadows.
+   */
   readonly tree: Flatbush | null;
   /** Tree shadows, which block only part of the sun. */
   readonly treeShadows: readonly TreeShadow[];
@@ -62,6 +67,40 @@ function shedShadow(polygon: ShedPolygon, projection: LocalProjection): Building
   return { pieces: [{ rings, ...box }], ...box };
 }
 
+/**
+ * Static R-tree over the shadows' bounding boxes in the frame whose first axis runs along the shadows
+ * (`along`) and whose second runs across them.
+ * A building's shadow there is a box no wider than the building,
+ * where its box in local meters, with a low sun on a diagonal, covers whole blocks
+ * and so passes hundreds of swept walls to every segment query.
+ */
+function frameIndex(shadows: readonly BuildingShadow[], along: readonly [number, number]): Flatbush | null {
+  if (shadows.length === 0) {
+    return null;
+  }
+  const [ux, uy] = along;
+  const index = new Flatbush(shadows.length);
+  for (const shadow of shadows) {
+    let minU = Infinity;
+    let minV = Infinity;
+    let maxU = -Infinity;
+    let maxV = -Infinity;
+    for (const piece of shadow.pieces) {
+      for (const [x, y] of piece.rings[0] ?? []) {
+        const u = x * ux + y * uy;
+        const v = y * ux - x * uy;
+        minU = Math.min(minU, u);
+        minV = Math.min(minV, v);
+        maxU = Math.max(maxU, u);
+        maxV = Math.max(maxV, v);
+      }
+    }
+    index.add(minU, minV, maxU, maxV);
+  }
+  index.finish();
+  return index;
+}
+
 function boxIndex(boxes: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): Flatbush | null {
   if (boxes.length === 0) {
     return null;
@@ -85,7 +124,7 @@ export function createShadowIndex(
     ? createProjection(firstTree.lng, firstTree.lat)
     : projectionFor(buildings, options);
   if (!isSunUp(sun)) {
-    return { allShade: true, projection, shadows: [], tree: null, treeShadows: [], treeTree: null };
+    return { allShade: true, projection, shadows: [], along: [0, 1], tree: null, treeShadows: [], treeTree: null };
   }
   // A shed shades the sidewalk under it the same way a building's shadow does.
   const shadows = [
@@ -95,11 +134,14 @@ export function createShadowIndex(
   const trees = options.trees === undefined
     ? []
     : treeShadows(options.trees.trees, projection, sun, options.trees.date, options.maxShadowLengthM);
+  const bearing = ((sun.azimuthDeg + 180) * Math.PI) / 180;
+  const along: [number, number] = [Math.sin(bearing), Math.cos(bearing)];
   return {
     allShade: false,
     projection,
     shadows,
-    tree: boxIndex(shadows),
+    along,
+    tree: frameIndex(shadows, along),
     treeShadows: trees,
     treeTree: boxIndex(trees.map((shadow) => shadow.piece)),
   };
@@ -136,7 +178,11 @@ function insideRings(x: number, y: number, rings: readonly MetricRing[]): boolea
   return inside;
 }
 
-/** Least distance, in meters, beyond a convex piece's edge at which a segment counts as clear of it. */
+/**
+ * Least distance, in meters, at which a segment counts as clear of a shadow:
+ * far more than float noise and `EDGE_EPSILON`'s slack, so a shadow ruled out that far away
+ * is one the full test would have found no stretch in.
+ */
 const CLEARANCE_M = 1e-3;
 
 /**
@@ -323,7 +369,20 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
   const minY = Math.min(a[1], b[1]);
   const maxX = Math.max(a[0], b[0]);
   const maxY = Math.max(a[1], b[1]);
-  const hits = tree === null ? [] : tree.search(minX, minY, maxX, maxY);
+  // The R-tree finds the shadows whose boxes in its frame come within `CLEARANCE_M` of the segment's.
+  // The rest lie farther than that from it, so they would add no stretch.
+  // The building stretches are merged, so the order the R-tree finds them in doesn't matter.
+  const [ux, uy] = index.along;
+  const au = a[0] * ux + a[1] * uy;
+  const av = a[1] * ux - a[0] * uy;
+  const bu = b[0] * ux + b[1] * uy;
+  const bv = b[1] * ux - b[0] * uy;
+  const hits = tree === null ? [] : tree.search(
+    Math.min(au, bu) - CLEARANCE_M,
+    Math.min(av, bv) - CLEARANCE_M,
+    Math.max(au, bu) + CLEARANCE_M,
+    Math.max(av, bv) + CLEARANCE_M,
+  );
   for (const hit of hits) {
     const shadow = index.shadows[hit];
     if (shadow === undefined) {
