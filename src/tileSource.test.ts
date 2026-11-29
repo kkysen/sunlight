@@ -3,10 +3,16 @@ import { encode } from "./testTiles";
 import {
   buildingsForArea,
   buildingsReaching,
+  checkedDecoder,
+  DATA_FAILURE_RETRY_MS,
+  DATA_MISMATCH_RECHECK_MS,
+  DATA_RECHECK_MS,
   loadBuildingData,
   manifestVersion,
   parseManifest,
+  releaseSource,
   TileCache,
+  TileMismatchError,
   tilesReaching,
   type Bounds,
   type ManifestTile,
@@ -162,18 +168,27 @@ describe("TileCache", () => {
   });
 });
 
-describe("loadBuildingData and buildingsForArea", () => {
-  const manifestText = JSON.stringify(manifestJson([fullTile(TX, TY), fullTile(TX, TY + 1)]));
+/** A manifest entry that matches {@link tileBytes}. */
+function servedTile(x: number, y: number): ManifestTile {
+  return { ...fullTile(x, y), bytes: tileBytes(x, y).length };
+}
 
-  function fakeFetch(requested: string[]): (url: string) => Promise<Response> {
-    return (url) => {
+describe("loadBuildingData and buildingsForArea", () => {
+  const manifestText = JSON.stringify(manifestJson([servedTile(TX, TY), servedTile(TX, TY + 1)]));
+
+  function fakeFetch(
+    requested: string[],
+    tile: (x: number, y: number) => Uint8Array<ArrayBuffer> = tileBytes,
+  ): (url: string, init?: RequestInit) => Promise<Response> {
+    return (url, init) => {
       requested.push(url);
       if (url === "/data/manifest.json") {
+        expect(init?.cache).toBe("no-cache");
         return Promise.resolve(new Response(manifestText));
       }
       const match = /^\/data\/15\/(\d+)\/(\d+)\.bin\?v=[0-9a-f]{16}$/.exec(url);
       if (match !== null && match[2] === String(TY)) {
-        return Promise.resolve(new Response(tileBytes(Number(match[1]), Number(match[2]))));
+        return Promise.resolve(new Response(tile(Number(match[1]), Number(match[2]))));
       }
       return Promise.resolve(new Response("not found", { status: 404 }));
     };
@@ -193,10 +208,191 @@ describe("loadBuildingData and buildingsForArea", () => {
     ]);
   });
 
+  it("rejects a tile of another release and reports it", async () => {
+    // A newer release's tile, served under this manifest's `?v=` (Pages ignores the query).
+    const newer = (x: number, y: number): Uint8Array<ArrayBuffer> => encode(x, y, [square(10, 10, 50), square(40, 10, 80)]);
+    let mismatches = 0;
+    const data = await loadBuildingData("/data/", fakeFetch([], newer), undefined, () => {
+      mismatches += 1;
+    });
+    await expect(data.tiles.get(TX, TY)).rejects.toBeInstanceOf(TileMismatchError);
+    expect(mismatches).toBe(1);
+    const result = await buildingsForArea(data, area(0, 0, 100, 900), SOUTH_45);
+    expect(result).toMatchObject({ tiles: 2, failedTiles: 2, buildings: [] });
+  });
+
   it("rejects when there's no manifest", async () => {
     const missing = (): Promise<Response> => Promise.resolve(new Response("", { status: 404 }));
     await expect(loadBuildingData("/data/", missing)).rejects.toThrow(/404/);
     const html = (): Promise<Response> => Promise.resolve(new Response("<!doctype html>"));
     await expect(loadBuildingData("/data/", html)).rejects.toThrow();
+  });
+});
+
+describe("checkedDecoder", () => {
+  const entry = servedTile(TX, TY);
+
+  it("passes a tile that matches its entry", () => {
+    const decode = checkedDecoder([entry], decodeTile, (tile) => tile.buildings.length === 1);
+    expect(decode(tileBytes(TX, TY), TX, TY).buildings).toHaveLength(1);
+  });
+
+  it("rejects a tile whose length, address, or content disagrees, or that isn't listed", () => {
+    let mismatches = 0;
+    const onMismatch = (): void => {
+      mismatches += 1;
+    };
+    const entries = [entry, { ...entry, x: TX + 1 }];
+    const decode = checkedDecoder(entries, decodeTile, (tile) => tile.buildings.length === 2, onMismatch);
+    expect(() => decode(Uint8Array.from([...tileBytes(TX, TY), 0]), TX, TY)).toThrow(/byte length/);
+    expect(() => decode(tileBytes(TX, TY), TX + 1, TY)).toThrow(/address/);
+    expect(() => decode(tileBytes(TX, TY), TX, TY)).toThrow(/content/);
+    expect(() => decode(tileBytes(TX, TY), TX, TY + 5)).toThrow(TileMismatchError);
+    expect(mismatches).toBe(4);
+  });
+});
+
+describe("releaseSource", () => {
+  interface Fake {
+    version: string;
+    id: number;
+    onMismatch: () => void;
+  }
+
+  /** A fake data release behind a clock: `deploy` sets what a load sees, `fail` makes loads reject. */
+  function setup(failureRetryMs?: number): {
+    get: () => Promise<Fake>;
+    loads: () => number;
+    deploy: (version: string) => void;
+    fail: (failing: boolean) => void;
+    at: (ms: number) => void;
+  } {
+    let t = 0;
+    let deployed = "a";
+    let failing = false;
+    let count = 0;
+    const get = releaseSource(
+      (onMismatch): Promise<Fake> => {
+        count += 1;
+        return failing
+          ? Promise.reject(new Error("offline"))
+          : Promise.resolve({ version: deployed, id: count, onMismatch });
+      },
+      { failureRetryMs, now: () => t },
+    );
+    return {
+      get,
+      loads: () => count,
+      deploy: (version) => {
+        deployed = version;
+      },
+      fail: (value) => {
+        failing = value;
+      },
+      at: (ms) => {
+        t = ms;
+      },
+    };
+  }
+
+  it("loads once for concurrent requests and keeps the copy for an hour", async () => {
+    const source = setup();
+    const [first, second] = await Promise.all([source.get(), source.get()]);
+    expect(first).toBe(second);
+    source.at(DATA_RECHECK_MS - 1);
+    expect(await source.get()).toBe(first);
+    expect(source.loads()).toBe(1);
+  });
+
+  it("rechecks after an hour, keeping the copy and its tiles when the release is the same", async () => {
+    const source = setup();
+    const first = await source.get();
+    source.at(DATA_RECHECK_MS);
+    expect(await source.get()).toBe(first);
+    expect(source.loads()).toBe(2);
+    // Confirmed now, so the next recheck is an hour from here.
+    source.at(2 * DATA_RECHECK_MS - 1);
+    await source.get();
+    expect(source.loads()).toBe(2);
+  });
+
+  it("swaps in a new release, leaving the old copy to requests that hold it", async () => {
+    const source = setup();
+    const old = await source.get();
+    source.deploy("b");
+    source.at(DATA_RECHECK_MS);
+    const fresh = await source.get();
+    expect(fresh).toMatchObject({ version: "b", id: 2 });
+    expect(old).toMatchObject({ version: "a", id: 1 });
+  });
+
+  it("rechecks a minute after a tile disagrees, ignoring tiles of a replaced copy", async () => {
+    const source = setup();
+    const old = await source.get();
+    source.deploy("b");
+    old.onMismatch();
+    source.at(DATA_MISMATCH_RECHECK_MS - 1);
+    expect(await source.get()).toBe(old);
+    source.at(DATA_MISMATCH_RECHECK_MS);
+    const fresh = await source.get();
+    expect(fresh.version).toBe("b");
+    old.onMismatch();
+    source.at(2 * DATA_MISMATCH_RECHECK_MS);
+    expect(await source.get()).toBe(fresh);
+    expect(source.loads()).toBe(2);
+  });
+
+  it("keeps the held copy when a recheck fails, and tries again later", async () => {
+    const source = setup();
+    const first = await source.get();
+    source.fail(true);
+    source.at(DATA_RECHECK_MS);
+    expect(await source.get()).toBe(first);
+    source.at(DATA_RECHECK_MS + DATA_FAILURE_RETRY_MS - 1);
+    expect(await source.get()).toBe(first);
+    expect(source.loads()).toBe(2);
+    source.fail(false);
+    source.deploy("b");
+    source.at(DATA_RECHECK_MS + DATA_FAILURE_RETRY_MS);
+    expect((await source.get()).version).toBe("b");
+  });
+
+  it("rejects without a copy, retrying after `failureRetryMs`", async () => {
+    const source = setup(1000);
+    source.fail(true);
+    await expect(source.get()).rejects.toThrow(/offline/);
+    source.fail(false);
+    source.at(999);
+    await expect(source.get()).rejects.toThrow(/offline/);
+    expect(source.loads()).toBe(1);
+    source.at(1000);
+    expect((await source.get()).id).toBe(2);
+  });
+
+  it("gives a new release a fresh tile cache and tile URLs", async () => {
+    let maxHeightM = 100;
+    const requested: string[] = [];
+    const fetchFn = (url: string): Promise<Response> => {
+      requested.push(url);
+      if (url === "/data/manifest.json") {
+        return Promise.resolve(new Response(JSON.stringify(manifestJson([servedTile(TX, TY)], maxHeightM))));
+      }
+      return Promise.resolve(new Response(tileBytes(TX, TY)));
+    };
+    let t = 0;
+    const get = releaseSource(
+      (onMismatch) => loadBuildingData("/data/", fetchFn, undefined, onMismatch),
+      { now: () => t },
+    );
+    const old = await get();
+    await old.tiles.get(TX, TY);
+    maxHeightM = 200;
+    t = DATA_RECHECK_MS;
+    const fresh = await get();
+    expect(fresh.version).not.toBe(old.version);
+    expect(fresh.tiles).not.toBe(old.tiles);
+    expect(fresh.tiles.size).toBe(0);
+    await fresh.tiles.get(TX, TY);
+    expect(requested.at(-1)).toBe(`/data/15/${TX}/${TY}.bin?v=${fresh.version}`);
   });
 });

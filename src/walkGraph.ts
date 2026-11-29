@@ -1,5 +1,6 @@
 import { TILE_UNITS, TILE_ZOOM } from "./tiles";
 import {
+  checkedDecoder,
   fetchManifest,
   TileCache,
   versionedTileFetcher,
@@ -240,8 +241,17 @@ export function addEndpoints(graph: WalkGraph, start: Snap, end: Snap): { start:
   return { start: startId, end: endId };
 }
 
-/** The walking manifest's tiles, as `"x/y"` keys (tiles not listed have no edges). */
-export function parseWalkManifest(json: unknown): Set<string> {
+/** One tile of the walking manifest: what its tile is checked against. */
+export interface WalkManifestTile {
+  x: number;
+  y: number;
+  nodes: number;
+  edges: number;
+  bytes: number;
+}
+
+/** The walking manifest's tiles, keyed `"x/y"` (tiles not listed have no edges). */
+export function parseWalkManifest(json: unknown): Map<string, WalkManifestTile> {
   if (typeof json !== "object" || json === null) {
     throw new Error("walk manifest: not an object");
   }
@@ -253,18 +263,21 @@ export function parseWalkManifest(json: unknown): Set<string> {
   if (!Array.isArray(tiles)) {
     throw new Error("walk manifest: tiles is not a list");
   }
-  const keys = new Set<string>();
+  const entries = new Map<string, WalkManifestTile>();
   for (const tile of tiles as unknown[]) {
     if (typeof tile !== "object" || tile === null) {
       throw new Error("walk manifest: tile is not an object");
     }
-    const { x, y } = tile as Record<string, unknown>;
+    const { x, y, nodes, edges, bytes } = tile as Record<string, unknown>;
     if (typeof x !== "number" || typeof y !== "number") {
       throw new Error("walk manifest: tile without x and y");
     }
-    keys.add(`${x}/${y}`);
+    if (typeof nodes !== "number" || typeof edges !== "number" || typeof bytes !== "number") {
+      throw new Error("walk manifest: tile without nodes, edges, and bytes");
+    }
+    entries.set(`${x}/${y}`, { x, y, nodes, edges, bytes });
   }
-  return keys;
+  return entries;
 }
 
 /**
@@ -275,16 +288,26 @@ export const WALK_TILE_CACHE_CAPACITY = 48;
 
 /** The walking data of one release. */
 export interface WalkData {
-  tiles: Set<string>;
+  tiles: ReadonlyMap<string, WalkManifestTile>;
   version: string;
   cache: TileCache<WalkTile>;
 }
 
 /** Load `<dataUrl>manifest.json` and set up fetching its tiles, like the building data. */
-export async function loadWalkData(dataUrl: string, fetchFn: Fetch = (url) => fetch(url)): Promise<WalkData> {
+export async function loadWalkData(
+  dataUrl: string,
+  fetchFn: Fetch = (url, init) => fetch(url, init),
+  onMismatch?: () => void,
+): Promise<WalkData> {
   const { text, version } = await fetchManifest(dataUrl, fetchFn);
   const tiles = parseWalkManifest(JSON.parse(text));
-  const cache = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), WALK_TILE_CACHE_CAPACITY, decodeWalkTile);
+  const decode = checkedDecoder(
+    [...tiles.values()],
+    decodeWalkTile,
+    (tile, entry) => tile.nodeX.length === entry.nodes && tile.edgeA.length === entry.edges,
+    onMismatch,
+  );
+  const cache = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), WALK_TILE_CACHE_CAPACITY, decode);
   return { tiles, version, cache };
 }
 

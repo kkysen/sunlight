@@ -193,7 +193,7 @@ export class TileCache<T> {
   constructor(
     private readonly fetchTile: TileFetcher,
     readonly capacity: number,
-    private readonly decode: (data: Uint8Array) => T,
+    private readonly decode: (data: Uint8Array, x: number, y: number) => T,
   ) {}
 
   get size(): number {
@@ -209,7 +209,7 @@ export class TileCache<T> {
       this.entries.set(key, cached);
       return cached;
     }
-    const loading = this.fetchTile(x, y).then(this.decode);
+    const loading = this.fetchTile(x, y).then((data) => this.decode(data, x, y));
     loading.catch(() => {
       if (this.entries.get(key) === loading) {
         this.entries.delete(key);
@@ -244,7 +244,63 @@ export interface BuildingData {
 }
 
 /** Minimal `fetch`, so tests can pass a fake. */
-export type Fetch = (url: string) => Promise<Response>;
+export type Fetch = (url: string, init?: RequestInit) => Promise<Response>;
+
+/**
+ * Thrown for a tile that disagrees with its manifest entry, so it isn't used:
+ * it belongs to another data release (see {@link checkedDecoder}).
+ */
+export class TileMismatchError extends Error {
+  override name = "TileMismatchError";
+}
+
+/** What every manifest lists per tile, and so what every tile is checked against. */
+export interface ManifestEntry {
+  x: number;
+  y: number;
+  bytes: number;
+}
+
+/**
+ * Wrap a tile decoder to check each tile against its manifest entry:
+ * its byte length, its own `x` and `y`, and `matches` (e.g. its tree count).
+ * A tile that disagrees throws {@link TileMismatchError} after calling `onMismatch`.
+ *
+ * This catches tiles of a newer release fetched under an older manifest's `?v=`:
+ * GitHub Pages ignores the query and serves whatever is deployed.
+ * The service worker still keeps those bytes under the old URL
+ * (its `CacheFirst` stores them in the background, so a worker can't reliably delete them),
+ * but every later read of them is rejected the same way, and they age out.
+ */
+export function checkedDecoder<T extends { x: number; y: number }, E extends ManifestEntry>(
+  entries: readonly E[],
+  decode: (data: Uint8Array) => T,
+  matches: (tile: T, entry: E) => boolean,
+  onMismatch: () => void = () => undefined,
+): (data: Uint8Array, x: number, y: number) => T {
+  const byKey = new Map(entries.map((entry) => [`${entry.x}/${entry.y}`, entry]));
+  const mismatch = (x: number, y: number, what: string): TileMismatchError => {
+    onMismatch();
+    return new TileMismatchError(`tile ${x}/${y}: ${what} differs from the manifest`);
+  };
+  return (data, x, y) => {
+    const entry = byKey.get(`${x}/${y}`);
+    if (entry === undefined) {
+      throw mismatch(x, y, "presence");
+    }
+    if (data.length !== entry.bytes) {
+      throw mismatch(x, y, "byte length");
+    }
+    const tile = decode(data);
+    if (tile.x !== x || tile.y !== y) {
+      throw mismatch(x, y, "address");
+    }
+    if (!matches(tile, entry)) {
+      throw mismatch(x, y, "content");
+    }
+    return tile;
+  };
+}
 
 /**
  * Load the manifest under `dataUrl` (e.g. `/sunlight/data/buildings/`)
@@ -253,18 +309,26 @@ export type Fetch = (url: string) => Promise<Response>;
  */
 export async function loadBuildingData(
   dataUrl: string,
-  fetchFn: Fetch = (url) => fetch(url),
+  fetchFn: Fetch = (url, init) => fetch(url, init),
   capacity: number = TILE_CACHE_CAPACITY,
+  onMismatch?: () => void,
 ): Promise<BuildingData> {
   const { text, version } = await fetchManifest(dataUrl, fetchFn);
   const manifest = parseManifest(JSON.parse(text));
-  const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decodeTile);
+  // The manifest counts buildings, but a decoded tile has one entry per polygon,
+  // so only the byte length and address are checked.
+  const decode = checkedDecoder(manifest.tiles, decodeTile, () => true, onMismatch);
+  const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decode);
   return { manifest, version, tiles };
 }
 
-/** Fetch `<dataUrl>manifest.json`'s text and its {@link manifestVersion}; rejects when it's missing. */
+/**
+ * Fetch `<dataUrl>manifest.json`'s text and its {@link manifestVersion}; rejects when it's missing.
+ * `no-cache` revalidates the browser's HTTP cache (GitHub Pages allows 10 minutes),
+ * so a recheck soon after a release sees it.
+ */
 export async function fetchManifest(dataUrl: string, fetchFn: Fetch): Promise<{ text: string; version: string }> {
-  const response = await fetchFn(`${dataUrl}manifest.json`);
+  const response = await fetchFn(`${dataUrl}manifest.json`, { cache: "no-cache" });
   if (!response.ok) {
     throw new Error(`manifest: HTTP ${response.status}`);
   }
@@ -309,5 +373,95 @@ export async function buildingsForArea(
     buildings: buildingsReaching(tiles, area, sun, maxShadowLengthM),
     tiles: entries.length,
     failedTiles: entries.length - tiles.length,
+  };
+}
+
+/** How long a worker uses a loaded manifest before checking for a new data release. */
+export const DATA_RECHECK_MS = 60 * 60 * 1000;
+
+/** After a tile disagreed with its manifest, how soon the manifest may be checked again. */
+export const DATA_MISMATCH_RECHECK_MS = 60 * 1000;
+
+/** After a failed recheck, how long the held copy is used before trying again. */
+export const DATA_FAILURE_RETRY_MS = 5 * 60 * 1000;
+
+/** Options for {@link releaseSource}. */
+export interface ReleaseSourceOptions {
+  /** Without a copy, how long after a failed load to wait before trying again (by default, not at all). */
+  failureRetryMs?: number;
+  /** The clock, in ms. */
+  now?: () => number;
+}
+
+/**
+ * A getter for one data release (buildings, trees, or walking) in a long-lived worker.
+ * A deploy that changes only the data release doesn't change the service worker,
+ * so an open app never reloads; this keeps a worker from holding the old release forever.
+ *
+ * The first call loads it, and a failure rejects (and is retried after `failureRetryMs`).
+ * Once the held copy is {@link DATA_RECHECK_MS} old, the next call reloads the manifest and waits for it:
+ * going on with the old copy would fetch uncached tiles under the old `?v=`,
+ * which Pages answers with the new release's bytes.
+ * A tile that disagreed with the held copy's manifest (`load`'s `onMismatch`) makes the next call reload too,
+ * at most once per {@link DATA_MISMATCH_RECHECK_MS}.
+ * A reload with the same version keeps the held copy and its decoded tiles;
+ * a new version replaces it, with a fresh {@link TileCache}.
+ * Requests already holding the old copy finish with it, so no request mixes two releases.
+ * A failed reload keeps the held copy and tries again after {@link DATA_FAILURE_RETRY_MS}.
+ * The app coming to the foreground needs no message of its own: it sends a request, which runs this check.
+ */
+export function releaseSource<T extends { version: string }>(
+  load: (onMismatch: () => void) => Promise<T>,
+  { failureRetryMs = 0, now = (): number => performance.now() }: ReleaseSourceOptions = {},
+): () => Promise<T> {
+  let current: T | null = null;
+  /** When `current` was last loaded or confirmed. */
+  let checkedMs = 0;
+  /** When a tile of `current` disagreed with its manifest, or null. */
+  let mismatchMs: number | null = null;
+  /** When the last load failed, and why, or null. */
+  let failed: { ms: number; error: unknown } | null = null;
+  let inFlight: Promise<void> | null = null;
+
+  const reload = async (): Promise<void> => {
+    const startedMs = now();
+    const loaded: { data: T | null } = { data: null };
+    const onMismatch = (): void => {
+      // A tile of a copy that's been replaced, or never used, says nothing about the current one.
+      if (loaded.data !== null && loaded.data === current) {
+        mismatchMs ??= now();
+      }
+    };
+    try {
+      const data = await load(onMismatch);
+      loaded.data = data;
+      if (current === null || data.version !== current.version) {
+        current = data;
+      }
+      checkedMs = startedMs;
+      mismatchMs = null;
+      failed = null;
+    } catch (error) {
+      failed = { ms: startedMs, error };
+    }
+  };
+
+  return async () => {
+    const nowMs = now();
+    const retryMs = current === null ? failureRetryMs : DATA_FAILURE_RETRY_MS;
+    const waiting = failed !== null && nowMs - failed.ms < retryMs;
+    const due = current === null
+      || nowMs - checkedMs >= DATA_RECHECK_MS
+      || (mismatchMs !== null && nowMs - checkedMs >= DATA_MISMATCH_RECHECK_MS);
+    if (inFlight !== null || (due && !waiting)) {
+      inFlight ??= reload().finally(() => {
+        inFlight = null;
+      });
+      await inFlight;
+    }
+    if (current === null) {
+      throw failed === null ? new Error("data not loaded") : failed.error;
+    }
+    return current;
   };
 }

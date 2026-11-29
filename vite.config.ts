@@ -56,7 +56,8 @@ export default defineConfig({
         runtimeCaching: [
           {
             // Building tiles. Their URLs carry `?v=` and a hash of the manifest,
-            // so a cached tile never goes stale: a new data release fetches new URLs,
+            // so a cached tile never goes stale: a new data release fetches new URLs
+            // (once the workers recheck the manifest, see `releaseSource` in `src/tileSource.ts`),
             // and the old entries age out of the limits below.
             // 300 tiles is about 8 MB at the median tile (25 MB at the densest),
             // far more than a walking area.

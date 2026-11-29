@@ -133,6 +133,21 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   keeping 24 decoded tiles in memory.
   Tile URLs end in `?v=` plus a hash of the manifest,
   so a new data release never mixes with cached old tiles.
+  A deploy that changes only the data release leaves the service worker as it was, so the app doesn't reload;
+  instead each worker (`releaseSource`) checks the building, tree, and walking manifests again
+  on its first request once its copy is an hour old (fetched with `no-cache`, and waited for),
+  and a new version replaces the data and its decoded tiles at once,
+  while a request already running finishes on the old copy.
+  Each tile is checked against its manifest entry (byte length, address, and tree or node and edge counts):
+  a tile from another release, fetched under an old `?v=` before the recheck
+  (GitHub Pages ignores the query, and the manifest's 3 s timeout can serve the cached one),
+  is dropped like a failed tile, and the manifest is checked again within a minute.
+  What remains: the service worker still stores such a tile under the old URL until it ages out
+  (unused, since it fails the same check), and a changed tile of exactly the same length and counts
+  (e.g. one building's height corrected) passes, so one tile of the newer release can show
+  for up to an hour.
+  Rolling `data-release` back to an earlier tag would bring back that tag's version key,
+  so a tile stored under it with the newer release's bytes would stay missing until it ages out.
 - **Shadow layer** (`src/shadowLayer.ts`, `src/shadowWorker.ts`):
   a Web Worker computes `mergedShadow` (drawn shadows capped at 1,000 m),
   keeping only the newest request,

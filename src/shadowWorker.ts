@@ -7,7 +7,7 @@ import {
   type ShadowRequest,
   type ShadowResponse,
 } from "./shadowProtocol";
-import { buildingsForArea, loadBuildingData, type BuildingData } from "./tileSource";
+import { buildingsForArea, loadBuildingData, releaseSource, type BuildingData } from "./tileSource";
 import { mergedTreeShadows, type TreeShade } from "./treeShadow";
 import { loadTreeData, treesForArea, type TreeData } from "./treeTiles";
 
@@ -27,48 +27,23 @@ const DATA_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 /** The street trees, served the same way as `data/trees/`. */
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 
-let data: Promise<BuildingData> | null = null;
-let trees: Promise<TreeData> | null = null;
-/** When the tree data last failed to load, in `performance.now()` ms, or null. */
-let treesFailedAt: number | null = null;
 let latest: ShadowRequest | null = null;
 let running = false;
 
-/** The building data, loaded once; a failure is retried on the next request. */
-function buildingData(): Promise<BuildingData> {
-  if (data === null) {
-    const loading = loadBuildingData(DATA_URL);
-    loading.catch(() => {
-      if (data === loading) {
-        data = null;
-      }
-    });
-    data = loading;
-  }
-  return data;
-}
+/** The building data, rechecked for a new release (see `releaseSource`); a failure is retried on the next request. */
+const buildingData = releaseSource((onMismatch) => loadBuildingData(DATA_URL, undefined, undefined, onMismatch));
 
 /** How long a failed tree data load is remembered before the next request retries it. */
 const TREE_FAILURE_RETRY_MS = 5 * 60 * 1000;
 
-/** The tree data, loaded once; a failure is remembered for {@link TREE_FAILURE_RETRY_MS}, then retried. */
-function treeData(): Promise<TreeData> {
-  if (trees !== null && treesFailedAt !== null && performance.now() - treesFailedAt >= TREE_FAILURE_RETRY_MS) {
-    trees = null;
-    treesFailedAt = null;
-  }
-  if (trees === null) {
-    const loading = loadTreeData(TREES_URL);
-    loading.catch((error: unknown) => {
-      if (trees === loading) {
-        console.warn("tree data failed to load; retrying in 5 minutes", error);
-        treesFailedAt = performance.now();
-      }
-    });
-    trees = loading;
-  }
-  return trees;
-}
+/** The tree data, rechecked like the buildings; a failure is remembered for {@link TREE_FAILURE_RETRY_MS}, then retried. */
+const treeData = releaseSource(
+  (onMismatch) => loadTreeData(TREES_URL, undefined, undefined, onMismatch).catch((error: unknown) => {
+    console.warn("tree data failed to load; retrying in 5 minutes", error);
+    throw error;
+  }),
+  { failureRetryMs: TREE_FAILURE_RETRY_MS },
+);
 
 /** Let queued messages arrive, so a newer request can supersede this one. */
 function yieldToMessages(): Promise<void> {

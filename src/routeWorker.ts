@@ -1,7 +1,7 @@
 import { planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
-import { loadBuildingData, type BuildingData } from "./tileSource";
+import { loadBuildingData, releaseSource, type BuildingData } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData, type WalkData } from "./walkGraph";
 
@@ -18,26 +18,10 @@ const BUILDINGS_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
 
-/** Load once, retrying after a failure on the next request. */
-function once<T>(load: () => Promise<T>): () => Promise<T> {
-  let loading: Promise<T> | null = null;
-  return () => {
-    if (loading === null) {
-      const current = load();
-      current.catch(() => {
-        if (loading === current) {
-          loading = null;
-        }
-      });
-      loading = current;
-    }
-    return loading;
-  };
-}
-
-const walkData = once(() => loadWalkData(WALK_URL));
-const buildingData = once(() => loadBuildingData(BUILDINGS_URL));
-const treeData = once(() => loadTreeData(TREES_URL));
+// Each is rechecked for a new data release (see `releaseSource`), and retried after a failure on the next request.
+const walkData = releaseSource((onMismatch) => loadWalkData(WALK_URL, undefined, onMismatch));
+const buildingData = releaseSource((onMismatch) => loadBuildingData(BUILDINGS_URL, undefined, undefined, onMismatch));
+const treeData = releaseSource((onMismatch) => loadTreeData(TREES_URL, undefined, undefined, onMismatch));
 const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
 
 /**

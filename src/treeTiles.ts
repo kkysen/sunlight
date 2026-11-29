@@ -2,6 +2,7 @@ import { createProjection } from "./projection";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp } from "./shadow";
 import type { SunPosition } from "./sun";
 import {
+  checkedDecoder,
   fetchManifest,
   intersects,
   offsetDegrees,
@@ -82,11 +83,17 @@ export function decodeTreeTile(data: Uint8Array): DecodedTreeTile {
   return { x, y, trees };
 }
 
+/** One tile of the tree manifest: its content bounds, tree count, and size. */
+export interface TreeManifestTile extends TileExtent {
+  trees: number;
+  bytes: number;
+}
+
 /** The parts of the tree manifest the app uses. */
 export interface TreeManifest {
   /** The tallest treetop, in meters, which bounds how far a tree's shadow reaches. */
   maxTopM: number;
-  tiles: TileExtent[];
+  tiles: TreeManifestTile[];
 }
 
 function numberField(record: object, key: string): number {
@@ -112,13 +119,15 @@ export function parseTreeManifest(json: unknown): TreeManifest {
   }
   return {
     maxTopM: numberField(json, "maxTopM"),
-    tiles: tiles.map((tile: unknown): TileExtent => {
+    tiles: tiles.map((tile: unknown): TreeManifestTile => {
       if (typeof tile !== "object" || tile === null) {
         throw new Error("tree manifest: tile is not an object");
       }
       return {
         x: numberField(tile, "x"),
         y: numberField(tile, "y"),
+        trees: numberField(tile, "trees"),
+        bytes: numberField(tile, "bytes"),
         minX: numberField(tile, "minX"),
         minY: numberField(tile, "minY"),
         maxX: numberField(tile, "maxX"),
@@ -128,9 +137,11 @@ export function parseTreeManifest(json: unknown): TreeManifest {
   };
 }
 
-/** The tree data of one release: its manifest and tile cache. */
+/** The tree data of one release: its manifest, version, and tile cache. */
 export interface TreeData {
   manifest: TreeManifest;
+  /** The manifest's hash, appended to tile URLs as `?v=`. */
+  version: string;
   tiles: TileCache<DecodedTreeTile>;
 }
 
@@ -141,13 +152,15 @@ export interface TreeData {
  */
 export async function loadTreeData(
   dataUrl: string,
-  fetchFn: Fetch = (url) => fetch(url),
+  fetchFn: Fetch = (url, init) => fetch(url, init),
   capacity: number = TILE_CACHE_CAPACITY,
+  onMismatch?: () => void,
 ): Promise<TreeData> {
   const { text, version } = await fetchManifest(dataUrl, fetchFn);
   const manifest = parseTreeManifest(JSON.parse(text));
-  const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decodeTreeTile);
-  return { manifest, tiles };
+  const decode = checkedDecoder(manifest.tiles, decodeTreeTile, (tile, entry) => tile.trees.length === entry.trees, onMismatch);
+  const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decode);
+  return { manifest, version, tiles };
 }
 
 /** Trees that can shade an area, and how many of the tiles needed couldn't be loaded. */
