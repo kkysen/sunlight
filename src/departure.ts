@@ -60,16 +60,21 @@ export function fromInputValue(value: string): number | null {
 
 const MS_PER_DAY = 86_400_000;
 
+/** "3:05 PM" as "3:05 pm", the form used everywhere in the app (ICU may use a narrow no-break space before it). */
+export function lowercaseMeridiem(text: string): string {
+  return text.replace(/\s?([AP])M$/, (_, letter: string) => ` ${letter.toLowerCase()}m`);
+}
+
 /**
  * A short local label for a fixed time, e.g. "Sat 3:05 pm",
  * with the month and day added when it's more than 6 days from `now`.
  */
 export function formatDepartureLabel(ms: number, now: number = Date.now()): string {
   const far = Math.abs(ms - now) > 6 * MS_PER_DAY;
-  return new Intl.DateTimeFormat("en-US", {
+  return lowercaseMeridiem(new Intl.DateTimeFormat("en-US", {
     weekday: "short",
     ...(far ? { month: "short", day: "numeric" } : {}),
     hour: "numeric",
     minute: "2-digit",
-  }).format(new Date(ms));
+  }).format(new Date(ms)));
 }

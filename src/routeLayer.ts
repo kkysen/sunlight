@@ -5,6 +5,7 @@ import {
   fromInputValue,
   getDepartureDate,
   getDepartureMs,
+  lowercaseMeridiem,
   onDepartureChange,
   setDepartureMs,
   toInputValue,
@@ -66,9 +67,8 @@ function distanceM(a: [number, number], b: [number, number]): number {
 
 /** A clock time such as "2:10 pm". */
 export function formatClock(ms: number): string {
-  return new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" })
-    .format(new Date(ms))
-    .replace(/\s?([AP])M$/, (_, letter: string) => ` ${letter.toLowerCase()}m`);
+  return lowercaseMeridiem(new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" })
+    .format(new Date(ms)));
 }
 
 /**

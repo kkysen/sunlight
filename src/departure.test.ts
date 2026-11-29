@@ -55,12 +55,11 @@ describe("formatDepartureLabel", () => {
 
   it("shows weekday and time within 6 days", () => {
     const label = formatDepartureLabel(new Date(2026, 10, 28, 15, 5).getTime(), now);
-    expect(label).toMatch(/^Sat,? 3:05\s?PM$/i);
+    expect(label).toBe("Sat 3:05 pm");
   });
 
   it("adds the month and day beyond 6 days", () => {
     const label = formatDepartureLabel(new Date(2026, 11, 10, 9, 30).getTime(), now);
-    expect(label).toContain("Dec");
-    expect(label).toContain("10");
+    expect(label).toBe("Thu, Dec 10, 9:30 am");
   });
 });
