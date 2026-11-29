@@ -87,6 +87,27 @@ which a phone handles in well under a second.
 
 - **Sidewalk sheds:** NYC's scaffolding is real shade.
   Building-permit data may list them; the dataset still needs checking.
-- **Cloud cover:** from Open-Meteo (free, no API key).
-  On an overcast day, say that the route choice barely matters.
 - **Shadow map:** a time slider to see shadows across the map.
+
+## Known small issues
+
+Deferred from reviews; none breaks anything today.
+
+- **Tree manifest refetched:** when the tree manifest fails to load,
+  `src/shadowWorker.ts` fetches it again on every pan or zoom, since a failure isn't cached.
+  Cache the failure for a few minutes, as `src/clouds.ts` does.
+- **Tree shade dropped when zoomed out:** above `MAX_TREES` (6,000) trees in view,
+  tree shade isn't drawn at all, with no note on the map.
+  Say so, or draw the largest crowns only.
+- **Overlapping shade drawn darker:** tree shade under a building's shadow,
+  and overlapping evergreen and deciduous crowns, darken each other on the map.
+  Routing counts them correctly; only the drawing is off.
+  Clip tree shade by building shadows, or draw each kind as one merged layer.
+- **Slower windows with trees:** a "Flexible by" window builds a tree index for every 10-minute slice,
+  about 25 to 30% slower than without trees.
+  Index the trees once per walk and only move their shadows per slice.
+- **Late overcast note:** if a route finishes before the forecast arrives,
+  its status line gets the "sun and shade barely differ" note only at the next re-plan
+  (the sun panel updates right away).
+- **Clouds in route choice:** under overcast skies, "Flexible by" could skip suggesting
+  a later departure that gains only a little sun.
