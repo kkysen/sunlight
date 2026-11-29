@@ -36,10 +36,33 @@ export function sliceAt(distanceM: number): number {
   return Math.floor(distanceM / SLICE_M);
 }
 
-/** How many edge shades were computed (not read from the cache), and the milliseconds that took. */
+/**
+ * How many edge shades were computed (not read from the cache), and the milliseconds that took,
+ * estimated from timing one in every {@link TIMED_EVERY} of them.
+ */
 export interface ShadeStats {
   computed: number;
   ms: number;
+}
+
+/**
+ * Timing every edge shade, two clock reads around work of a few microseconds,
+ * added a large share to the time it measured, so only one in this many is timed.
+ */
+const TIMED_EVERY = 32;
+
+/**
+ * Milliseconds between two clock reads with nothing in between, the median of a few hundred:
+ * a timed edge shade includes that much clock time, which {@link TIMED_EVERY} would multiply.
+ */
+function clockReadMs(): number {
+  const gaps: number[] = [];
+  for (let i = 0; i < 301; i++) {
+    const startMs = performance.now();
+    gaps.push(performance.now() - startMs);
+  }
+  gaps.sort((p, q) => p - q);
+  return gaps[150] ?? 0;
 }
 
 /**
@@ -48,20 +71,24 @@ export interface ShadeStats {
  * `indexes` is read on each call, so it may grow after this is made:
  * a departure window adds the slices for later departures as it reaches them,
  * sharing the cache of the slices already there.
- * `stats`, when given, adds up the work of each shade computed (for timing runs).
+ * `stats`, when given, counts the shades computed and estimates their time (for timing runs).
  */
 export function edgeShadeFromIndexes(
   graph: WalkGraph,
   indexes: readonly ShadowIndex[],
   stats: ShadeStats | null = null,
 ): EdgeShade {
+  const clockMs = stats === null ? 0 : clockReadMs();
   const compute = stats === null
     ? edgeShade
     : (g: WalkGraph, edge: number, index: ShadowIndex): number => {
+      stats.computed += 1;
+      if (stats.computed % TIMED_EVERY !== 0) {
+        return edgeShade(g, edge, index);
+      }
       const startMs = performance.now();
       const value = edgeShade(g, edge, index);
-      stats.ms += performance.now() - startMs;
-      stats.computed += 1;
+      stats.ms += (performance.now() - startMs - clockMs) * TIMED_EVERY;
       return value;
     };
   const cache: Array<Float32Array | undefined> = [];
