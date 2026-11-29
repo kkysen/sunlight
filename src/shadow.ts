@@ -38,6 +38,11 @@ export interface ShadowPiece {
   minY: number;
   maxX: number;
   maxY: number;
+  /**
+   * Set when the piece is a single convex ring: 1 when it winds counterclockwise, -1 when clockwise.
+   * Segment queries use it to rule the piece out early.
+   */
+  convex?: 1 | -1;
 }
 
 /**
@@ -103,7 +108,26 @@ function projectRing(
   return points.length >= 3 ? points : null;
 }
 
-export function makePiece(rings: MetricRing[]): ShadowPiece {
+/**
+ * Least area, in square meters, of a ring marked convex:
+ * a thinner sliver is left unmarked, since float noise could flip the sign of its area.
+ */
+const MIN_CONVEX_AREA_M2 = 1e-6;
+
+/**
+ * The `convex` mark of a convex ring whose signed area (positive when counterclockwise) is `areaM2`,
+ * or none for a ring of almost no area.
+ */
+export function convexWinding(areaM2: number): 1 | -1 | undefined {
+  return areaM2 >= MIN_CONVEX_AREA_M2 ? 1 : areaM2 <= -MIN_CONVEX_AREA_M2 ? -1 : undefined;
+}
+
+/**
+ * A piece with its bounding box.
+ * `convex` marks `rings` as one convex ring (a swept wall, a tree's shadow) with that winding
+ * (see {@link convexWinding}), which queries can rule out faster.
+ */
+export function makePiece(rings: MetricRing[], convex?: 1 | -1): ShadowPiece {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -114,7 +138,7 @@ export function makePiece(rings: MetricRing[]): ShadowPiece {
     maxX = Math.max(maxX, x);
     maxY = Math.max(maxY, y);
   }
-  return { rings, minX, minY, maxX, maxY };
+  return convex === undefined ? { rings, minX, minY, maxX, maxY } : { rings, minX, minY, maxX, maxY, convex };
 }
 
 /**
@@ -157,7 +181,8 @@ export function buildingShadow(
         if (cross === 0) {
           continue;
         }
-        pieces.push(makePiece([[a, b, [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy]]]));
+        // `cross` is the signed area of the parallelogram swept.
+        pieces.push(makePiece([[a, b, [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy]]], convexWinding(cross)));
       }
     }
   }

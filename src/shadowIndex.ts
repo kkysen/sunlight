@@ -136,6 +136,38 @@ function insideRings(x: number, y: number, rings: readonly MetricRing[]): boolea
   return inside;
 }
 
+/** Least distance, in meters, beyond a convex piece's edge at which a segment counts as clear of it. */
+const CLEARANCE_M = 1e-3;
+
+/**
+ * Whether both ends of the segment `a`-`b` lie outside the same edge of a convex ring,
+ * at least {@link CLEARANCE_M} beyond its line, `winding` being the ring's (see `ShadowPiece.convex`).
+ * The ring then lies wholly on the other side of that line, so the segment neither crosses an edge
+ * (not even within the slack of `EDGE_EPSILON`) nor has a stretch inside it,
+ * and {@link pieceIntervals} would find nothing.
+ * With a low sun, a short segment passes the bounding-box test of many long, thin swept walls
+ * that it doesn't touch, and this rules them out far more cheaply than cutting the segment by every edge.
+ */
+function clearOfConvex(a: MetricPoint, b: MetricPoint, ring: MetricRing, winding: 1 | -1): boolean {
+  let previous = ring[ring.length - 1];
+  for (const current of ring) {
+    if (previous !== undefined) {
+      const sx = current[0] - previous[0];
+      const sy = current[1] - previous[1];
+      // A point's side is its distance from the edge's line times the edge's length,
+      // negative outside the edge (to its right when counterclockwise).
+      // `|sx| + |sy|` is at least that length, so the clearance is never less than asked.
+      const tolerance = -CLEARANCE_M * (Math.abs(sx) + Math.abs(sy));
+      if (winding * (sx * (a[1] - previous[1]) - sy * (a[0] - previous[0])) < tolerance
+          && winding * (sx * (b[1] - previous[1]) - sy * (b[0] - previous[0])) < tolerance) {
+        return true;
+      }
+    }
+    previous = current;
+  }
+  return false;
+}
+
 /**
  * Parameter intervals of the segment `a + t * (b - a)`, t in [0, 1], that lie inside the piece.
  * Holes are respected (even-odd over all rings).
@@ -152,6 +184,9 @@ function pieceIntervals(
   const [ax, ay] = a;
   const rx = b[0] - ax;
   const ry = b[1] - ay;
+  if (piece.convex !== undefined && clearOfConvex(a, b, piece.rings[0] ?? [], piece.convex)) {
+    return;
+  }
   // The crossings found, in a buffer reused across calls: this runs millions of times per window.
   const cuts = crossingsBuffer;
   cuts[0] = 0;

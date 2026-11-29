@@ -1,6 +1,7 @@
 import { crownOpacity } from "./leaves";
 import { createProjection, type LocalProjection } from "./projection";
 import {
+  convexWinding,
   DEFAULT_MAX_SHADOW_LENGTH_M,
   isSunUp,
   makePiece,
@@ -70,7 +71,8 @@ export function treeShadowPiece(
     // Counterclockwise: along, then across rotated a quarter turn left of it.
     ring.push([cx + a * ux - b * uy, cy + a * uy + b * ux]);
   }
-  return makePiece([ring]);
+  // Counterclockwise, with an area of three times `along * across`.
+  return makePiece([ring], convexWinding(along * across));
 }
 
 /** Every tree's shadow with its opacity on `date`, or an empty list with the sun down. */
