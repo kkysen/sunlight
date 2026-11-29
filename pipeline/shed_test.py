@@ -103,10 +103,18 @@ class FetchJsonTest(unittest.TestCase):
 
     def test_retries_too_many_requests(self) -> None:
         error = urllib.error.HTTPError("http://x", 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
-        with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen, mock.patch("time.sleep"):
+        with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen, mock.patch("time.sleep") as sleep:
             with self.assertRaises(RuntimeError):
                 fetch_json("http://x", {})
         self.assertEqual(urlopen.call_count, 5)
+        self.assertEqual(sleep.call_count, 4)
+
+    def test_waits_the_retry_after_seconds(self) -> None:
+        error = urllib.error.HTTPError("http://x", 429, "Too Many Requests", {"Retry-After": "42"}, None)  # type: ignore[arg-type]
+        with mock.patch("urllib.request.urlopen", side_effect=error), mock.patch("time.sleep") as sleep:
+            with self.assertRaises(RuntimeError):
+                fetch_json("http://x", {})
+        self.assertEqual(sleep.call_args_list[0], mock.call(42))
 
 
 class PlausibleTest(unittest.TestCase):

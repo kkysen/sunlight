@@ -39,7 +39,8 @@ SIMPLIFY_M = 0.5
 # like `WALK.md`'s test for a sidewalk: a path running into the wall (to a side door) doesn't.
 MAX_ANGLE_DEG = 30.0
 # Fewer than these means a broken query or a bad join, not a quiet day:
-# there were 6,300 distinct BINs with active sheds on 2026-11-28.
+# the active-permit query in this script found 6,300 distinct BINs with active sheds when run on 2026-11-28
+# (recorded in `SHEDS.md`).
 # Failing the build deploys no sheds, which beats deploying a few.
 MIN_BINS = 1000
 MIN_SHEDS = 300
@@ -61,9 +62,14 @@ def fetch_json(url: str, params: dict[str, str]) -> list[dict[str, object]]:
             if 400 <= error.code < 500 and error.code != 429:
                 raise
             print(f"retry {attempt + 1} after {error}", flush=True)
-            time.sleep(5 * (attempt + 1))
+            if attempt == 4:
+                break
+            retry_after = error.headers.get("Retry-After") if error.code == 429 and error.headers else None
+            time.sleep(int(retry_after) if retry_after and retry_after.isdigit() else 5 * (attempt + 1))
         except OSError as error:
             print(f"retry {attempt + 1} after {error}", flush=True)
+            if attempt == 4:
+                break
             time.sleep(5 * (attempt + 1))
     raise RuntimeError(f"failed to fetch {full}")
 
@@ -144,6 +150,8 @@ def side_bands(ring: np.ndarray, width_units: float) -> list[shapely.Polygon]:
     """A band beside each side of a closed ring whose interior is on its left, on the outside.
 
     One per side, in order; an empty polygon for a side of no length.
+    The bands decide which sides are kept;
+    the cover itself comes from the run buffers in `shed_cover`.
     """
     bands = []
     for i in range(len(ring) - 1):
@@ -230,11 +238,11 @@ def shed_cover(
         exterior = np.asarray(shapely.orient_polygons(polygon, exterior_cw=False).exterior.coords)
         is_kept = []
         for i, band in enumerate(side_bands(exterior, width_units)):
-            d = exterior[i + 1] - exterior[i]
-            length = math.hypot(d[0], d[1])
-            if length == 0:
+            if band.is_empty:
                 is_kept.append(False)
                 continue
+            d = exterior[i + 1] - exterior[i]
+            length = math.hypot(d[0], d[1])
             near = line_tree.query(band, predicate="intersects")
             reach = sum(parallel_length(lines[j], band, d / length) for j in near)
             is_kept.append(reach >= min_units)
@@ -245,10 +253,10 @@ def shed_cover(
         # (a band per side would leave a width by width gap there).
         runs = kept_runs(exterior, is_kept)
         if runs is None:
-            pieces.append(shapely.buffer(shapely.Polygon(exterior), width_units, join_style="mitre"))
+            pieces.append(shapely.buffer(shapely.Polygon(exterior), width_units, join_style="mitre", mitre_limit=2.0))
         for run in runs or []:
             # Negative is the right of the line, the outside of a ring with its interior on the left.
-            pieces.append(shapely.buffer(shapely.LineString(run), -width_units, single_sided=True, join_style="mitre"))
+            pieces.append(shapely.buffer(shapely.LineString(run), -width_units, single_sided=True, join_style="mitre", mitre_limit=2.0))
     if not pieces:
         return None, 0
     # The shed is over the sidewalk, not the building.
