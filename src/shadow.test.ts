@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
-import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, shadowOffset, SweptShadow, widenFrameBox } from "./shadow";
+import { buildingShadow, buildingShadows, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, shadowOffset, SweptShadow, widenFrameBox } from "./shadow";
 import type { MultiPolygonCoordinates } from "./shadow";
 import type { MetricPoint } from "./projection";
 import type { SunPosition } from "./sun";
 import { insideRings, pointInShadow, random, SHAPES, SUNS, toBuilding } from "./shadowReference";
+import { createProjection } from "./projection";
 import { projection, rectangle, REF } from "./testBuildings";
 
 const sun = (azimuthDeg: number, altitudeDeg: number): SunPosition => ({ azimuthDeg, altitudeDeg });
@@ -275,6 +276,30 @@ describe("SweptShadow", () => {
   it("sweeps its pieces once", () => {
     const shadow = buildingShadow(rectangle(-5, -5, 5, 5, 10), projection, [3, 7]);
     expect(shadow?.pieces).toBe(shadow?.pieces);
+  });
+});
+
+describe("buildingShadows with a footprint cache", () => {
+  it("casts the same shadows, projecting each footprint once per projection origin", () => {
+    const buildings = [...SHAPES.map(toBuilding), rectangle(-20, -20, 20, 20, 10, [[-5, -5, 5, 5]])];
+    const cache = new Map();
+    const other = createProjection(projection.refLng + 0.001, projection.refLat);
+    for (const p of [projection, other, projection]) {
+      for (const sun of SUNS) {
+        const cached = buildingShadows(buildings, p, sun, DEFAULT_MAX_SHADOW_LENGTH_M, cache) ?? [];
+        const fresh = buildingShadows(buildings, p, sun) ?? [];
+        expect(cached.map((shadow) => shadow.pieces)).toStrictEqual(fresh.map((shadow) => shadow.pieces));
+        expect(cached.map((shadow) => [shadow.minX, shadow.minY, shadow.maxX, shadow.maxY]))
+          .toStrictEqual(fresh.map((shadow) => [shadow.minX, shadow.minY, shadow.maxX, shadow.maxY]));
+      }
+    }
+    expect(cache.size).toBe(2);
+    const [first, second] = [SUNS[0], SUNS[1]];
+    if (first !== undefined && second !== undefined) {
+      const a = buildingShadows(buildings, projection, first, DEFAULT_MAX_SHADOW_LENGTH_M, cache) ?? [];
+      const b = buildingShadows(buildings, projection, second, DEFAULT_MAX_SHADOW_LENGTH_M, cache) ?? [];
+      a.forEach((shadow, i) => expect(shadow.pieces[0]).toBe(b[i]?.pieces[0]));
+    }
   });
 });
 

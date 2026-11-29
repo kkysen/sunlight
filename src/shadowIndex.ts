@@ -9,6 +9,7 @@ import {
   SweptShadow,
   widenFrameBox,
   type BuildingShadow,
+  type FootprintCache,
   type MetricRing,
   type ShadowOptions,
   type ShadowPiece,
@@ -51,6 +52,8 @@ export interface ShadowIndexOptions extends ShadowOptions {
   trees?: { trees: readonly Tree[]; date: Date };
   /** Sidewalk shed bands, in shade whatever the sun does (see `src/sheds.ts`). */
   sheds?: readonly ShedPolygon[];
+  /** Footprints to reuse and keep, for indexing several suns over the same buildings (see `FootprintCache`). */
+  footprints?: FootprintCache;
 }
 
 /** A shed band as a shadow: one piece, the band itself. */
@@ -132,7 +135,7 @@ export function createShadowIndex(
   }
   // A shed shades the sidewalk under it the same way a building's shadow does.
   const shadows = [
-    ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM) ?? []),
+    ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM, options.footprints) ?? []),
     ...(options.sheds ?? []).map((polygon) => shedShadow(polygon, projection)),
   ];
   const trees = options.trees === undefined

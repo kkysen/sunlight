@@ -180,6 +180,24 @@ export function buildingFootprint(building: Building, projection: LocalProjectio
 }
 
 /**
+ * Footprints already projected, kept across the shadows of several suns (a route plan's time slices):
+ * for each projection origin, each building's {@link buildingFootprint}.
+ * Its pieces are then shared by those suns' shadows, and must not be changed.
+ */
+export type FootprintCache = Map<string, Map<Building, ShadowPiece | null>>;
+
+/** The footprints of `cache` for `projection`'s origin, made empty when there are none yet. */
+function footprintsFor(cache: FootprintCache, projection: LocalProjection): Map<Building, ShadowPiece | null> {
+  const key = `${projection.refLng},${projection.refLat}`;
+  let footprints = cache.get(key);
+  if (footprints === undefined) {
+    footprints = new Map();
+    cache.set(key, footprints);
+  }
+  return footprints;
+}
+
+/**
  * Exact shadow of one building on flat ground for the given offset (see {@link shadowOffset}).
  * Returns null when the building has no usable outer ring.
  * With a zero offset the shadow is just the footprint.
@@ -363,19 +381,28 @@ export function projectionFor(buildings: readonly Building[], options: ShadowOpt
   return createProjection((minLng + maxLng) / 2, (minLat + maxLat) / 2);
 }
 
-/** Per-building shadows for every building, or null when the sun is down. */
+/**
+ * Per-building shadows for every building, or null when the sun is down.
+ * With a `cache`, footprints are projected only once for each projection origin.
+ */
 export function buildingShadows(
   buildings: readonly Building[],
   projection: LocalProjection,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+  cache?: FootprintCache,
 ): BuildingShadow[] | null {
   if (!isSunUp(sun)) {
     return null;
   }
+  const footprints = cache === undefined ? null : footprintsFor(cache, projection);
   const shadows: BuildingShadow[] = [];
   for (const building of buildings) {
-    const footprint = buildingFootprint(building, projection);
+    let footprint = footprints?.get(building);
+    if (footprint === undefined) {
+      footprint = buildingFootprint(building, projection);
+      footprints?.set(building, footprint);
+    }
     if (footprint !== null) {
       shadows.push(footprintShadow(footprint, shadowOffset(building.heightM, sun, maxShadowLengthM)));
     }

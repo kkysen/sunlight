@@ -11,7 +11,7 @@ import {
   type RouteChoice,
   type RouteMode,
 } from "./route";
-import { isSunUp } from "./shadow";
+import { isSunUp, type FootprintCache } from "./shadow";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition, type SunPosition } from "./sun";
@@ -251,6 +251,8 @@ export async function planRoute(
   const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
   // The slices read mostly the same tiles, often more than the caches hold: keep them for this plan.
   const planTrees = trees === null ? null : { manifest: trees.manifest, tiles: heldTiles(trees.tiles) };
+  // Most slices find buildings with the same bounding box, so the same projection: project each footprint once.
+  const footprints: FootprintCache = new Map();
   /** The building and tree shadows of one slice, and the sheds. */
   const shadowIndex = async (data: BuildingSource, slice: number): Promise<ShadowIndex> => {
     const sun = sunAt(slice);
@@ -265,6 +267,7 @@ export async function planRoute(
       maxShadowLengthM: MAX_DRAWN_SHADOW_M,
       trees: { trees: foundTrees, date: sliceDate(slice) },
       sheds: foundSheds,
+      footprints,
     });
     t.shadowsMs += performance.now() - shadowsStartMs;
     t.indexes += 1;
