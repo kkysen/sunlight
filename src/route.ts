@@ -90,7 +90,7 @@ function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
     }
     from = to;
   }
-  return total === 0 ? (index.allShade ? 1 : 0) : shaded / total;
+  return total === 0 ? 0 : shaded / total;
 }
 
 /** A walk through the graph. */
