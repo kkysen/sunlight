@@ -70,11 +70,12 @@ which a phone handles in well under a second.
 
 1. **Skeleton:** check the app installing and drawing shadows on a phone.
    (Everything else is built; see [`spec.md`](spec.md).)
-2. **Routing:** check on a phone (built; see [`spec.md`](spec.md)).
-   Then, if worth it: show the shortest route faintly alongside,
-   a start marker on your location, a draggable destination,
-   one building-tile cache shared by both workers,
-   and a slightly wider building area so edges near the walk area's border get every shadow.
+2. **Routing:** check on a phone (built; see [`spec.md`](spec.md)),
+   including dragging the start and destination markers by touch.
+   No shared building-tile cache between the two workers:
+   the service worker already serves the second worker's tile fetches from its cache,
+   and decoding a walk's 15 tiles takes about 22 ms on a desktop
+   (perhaps 100 ms on a phone, once per tile per worker), too little to be worth it.
 3. **Planning ahead:** check on a phone (built; see [`spec.md`](spec.md)).
    Pick a future departure time and date ("leave at").
    Shadows depend only on the time and place,
