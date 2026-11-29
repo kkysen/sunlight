@@ -23,7 +23,7 @@ export const MAX_DRAWN_SHADOW_M = 1000;
 export const MAX_BUILDINGS = 3000;
 
 /**
- * Most trees to union for one view; beyond it, only the building shadows are drawn.
+ * Most trees to union for one view; beyond it, the largest crowns are drawn.
  * Unioning tree shadows takes about 0.1 ms per tree on a desktop (`src/treeShadow.perf.ts`),
  * and a phone-sized view at zoom 15 holds about 1,100 trees in Midtown, 2,500 in Flushing,
  * and 4,700 in Park Slope (with the edge of Prospect Park).
@@ -44,7 +44,7 @@ export type ShadowResponse =
     type: "shadow";
     id: number;
     polygons: MultiPolygonCoordinates;
-    /** Tree shadows, one entry per opacity; empty without tree data or with too many trees. */
+    /** Tree shadows, one entry per opacity; empty without tree data. */
     trees: TreeShade[];
     buildings: number;
     treeCount: number;

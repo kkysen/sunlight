@@ -140,7 +140,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   The panel also says when shadow data is unavailable or some tiles failed to load.
 - **Tree shade:** the same worker loads `data/trees/` (`src/treeTiles.ts`) and unions the shadows
   of the trees that reach the view, one group per opacity (`mergedTreeShadows`),
-  for at most 6,000 trees (a zoom-15 view holds about 1,100 in Midtown and 4,700 in Park Slope).
+  for at most 6,000 trees, the ones with the largest crowns when more are in view
+  (a zoom-15 view holds about 1,100 in Midtown and 4,700 in Park Slope).
   The map draws them under the building shadows, in the same color
   at 0.2 times the share of sun they block (building shadows are at 0.3):
   about 0.19 in full leaf and 0.1 under bare branches, so they're faint from late November to mid-April.
