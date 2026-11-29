@@ -78,7 +78,8 @@ export function formatClock(ms: number): string {
  * "Leave 2:10 pm · 2.5 km · 32 min · 40% sun (at 1:00 pm: 25%)".
  */
 export function describeRoute(response: RouteResponse & { type: "route" }, mode: RouteMode): string {
-  const km = response.lengthM < 1000 ? `${Math.round(response.lengthM / 10) * 10} m`
+  const roundedM = Math.round(response.lengthM / 10) * 10;
+  const km = roundedM < 1000 ? `${roundedM} m`
     : `${(response.lengthM / 1000).toFixed(1)} km`;
   const minutes = `${Math.max(1, Math.round(response.lengthM / WALK_SPEED_MPS / 60))} min`;
   const pct = (target: number, length: number): number => (length === 0 ? 0 : Math.round((100 * target) / length));

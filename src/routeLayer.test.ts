@@ -36,6 +36,11 @@ describe("describeRoute", () => {
     expect(describeRoute(route(), "sun")).toBe("2.5 km · 32 min · 25% sun (shortest: 5%)");
   });
 
+  it("switches to kilometers when meters would round to 1000", () => {
+    expect(describeRoute(route({ lengthM: 994 }), "sun")).toContain("990 m ·");
+    expect(describeRoute(route({ lengthM: 995 }), "sun")).toContain("1.0 km ·");
+  });
+
   it("explains a sun-down route and a missing shadow index", () => {
     expect(describeRoute(route({ lengthOnly: "sunDown" }), "sun")).toContain("sun is down");
     expect(describeRoute(route({ lengthOnly: "noShadowData" }), "sun")).toContain("no shadow data");
