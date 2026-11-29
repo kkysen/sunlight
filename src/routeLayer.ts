@@ -126,6 +126,8 @@ interface ShownRoute {
   mode: RouteMode;
   from: [number, number];
   fromMapCenter: boolean;
+  /** The map center when the route's answer arrived: the only place the forecast is fetched for. */
+  cloudFrom: [number, number];
 }
 
 /**
@@ -277,13 +279,14 @@ export function addRouting(
       mode: plannedMode,
       from,
       fromMapCenter: located === null && customStart === null,
+      cloudFrom: map.getCenter().toArray(),
     });
   }
 
   function renderRouteStatus(route: ShownRoute): void {
     const { response } = route;
     setStatus(describeRoute(response, route.mode)
-      + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now(), route.from)
+      + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now(), route.cloudFrom)
       + (route.fromMapCenter ? " · from the map center" : "")
       + (response.failedTiles > 0 ? " · some map data missing" : ""));
     shownRoute = route;
