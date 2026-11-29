@@ -82,8 +82,14 @@ export function shadowOffset(
     return [0, 0];
   }
   const length = Math.min(heightM / Math.tan((sun.altitudeDeg * Math.PI) / 180), maxShadowLengthM);
+  const [dx, dy] = shadowDirection(sun);
+  return [length * dx, length * dy];
+}
+
+/** Unit vector along the shadows, away from the sun, in meters east and north. */
+export function shadowDirection(sun: SunPosition): MetricPoint {
   const bearing = ((sun.azimuthDeg + 180) * Math.PI) / 180;
-  return [length * Math.sin(bearing), length * Math.cos(bearing)];
+  return [Math.sin(bearing), Math.cos(bearing)];
 }
 
 /** Project a ring, dropping a repeated closing point and consecutive duplicates. */

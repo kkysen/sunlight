@@ -107,6 +107,7 @@ Deferred from reviews; none breaks anything today.
   Indexing the trees once per walk and only moving their shadows per slice
   would change the order tree shade multiplies in along a segment,
   and so the last bits of each departure's score.
+  This is deferred until the user decides whether changing the last bits of each departure's score is acceptable.
   A low sun's long building shadows, not the trees, were what made windows in November slow.
 - **Clouds in route choice:** under overcast skies, "Flexible by" could skip suggesting
   a later departure that gains only a little sun.

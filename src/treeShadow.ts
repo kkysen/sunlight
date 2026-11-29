@@ -5,6 +5,7 @@ import {
   DEFAULT_MAX_SHADOW_LENGTH_M,
   isSunUp,
   makePiece,
+  shadowDirection,
   snap,
   unionAll,
   type MetricRing,
@@ -54,10 +55,8 @@ export function treeShadowPiece(
 ): ShadowPiece {
   const [x, y] = projection.project(tree.lng, tree.lat);
   const cotangent = Math.min(1 / Math.tan((sun.altitudeDeg * Math.PI) / 180), maxShadowLengthM / tree.topM);
-  const bearing = ((sun.azimuthDeg + 180) * Math.PI) / 180;
-  // Unit vectors along the shadow (away from the sun) and across it.
-  const ux = Math.sin(bearing);
-  const uy = Math.cos(bearing);
+  // Unit vector along the shadow (away from the sun).
+  const [ux, uy] = shadowDirection(sun);
   const middle = (tree.baseM + tree.topM) / 2;
   const half = (tree.topM - tree.baseM) / 2;
   const cx = x + ux * middle * cotangent;
@@ -72,7 +71,7 @@ export function treeShadowPiece(
     ring.push([cx + a * ux - b * uy, cy + a * uy + b * ux]);
   }
   // Counterclockwise, with an area of three times `along * across`.
-  return makePiece([ring], convexWinding(along * across));
+  return makePiece([ring], convexWinding(3 * along * across));
 }
 
 /** Every tree's shadow with its opacity on `date`, or an empty list with the sun down. */

@@ -5,6 +5,7 @@ import {
   buildingShadows,
   isSunUp,
   projectionFor,
+  shadowDirection,
   type BuildingShadow,
   type MetricRing,
   type ShadowOptions,
@@ -134,8 +135,7 @@ export function createShadowIndex(
   const trees = options.trees === undefined
     ? []
     : treeShadows(options.trees.trees, projection, sun, options.trees.date, options.maxShadowLengthM);
-  const bearing = ((sun.azimuthDeg + 180) * Math.PI) / 180;
-  const along: [number, number] = [Math.sin(bearing), Math.cos(bearing)];
+  const along = shadowDirection(sun);
   return {
     allShade: false,
     projection,
@@ -182,6 +182,7 @@ function insideRings(x: number, y: number, rings: readonly MetricRing[]): boolea
  * Least distance, in meters, at which a segment counts as clear of a shadow:
  * far more than float noise and `EDGE_EPSILON`'s slack, so a shadow ruled out that far away
  * is one the full test would have found no stretch in.
+ * It is also the float slack the R-tree query adds around the segment's box.
  */
 const CLEARANCE_M = 1e-3;
 
@@ -228,11 +229,11 @@ function pieceIntervals(
   out: Interval[],
 ): void {
   const [ax, ay] = a;
-  const rx = b[0] - ax;
-  const ry = b[1] - ay;
   if (piece.convex !== undefined && clearOfConvex(a, b, piece.rings[0] ?? [], piece.convex)) {
     return;
   }
+  const rx = b[0] - ax;
+  const ry = b[1] - ay;
   // The crossings found, in a buffer reused across calls: this runs millions of times per window.
   const cuts = crossingsBuffer;
   cuts[0] = 0;
@@ -277,7 +278,10 @@ function pieceIntervals(
   }
 }
 
-/** Scratch space for {@link pieceIntervals}: 0, the crossings in order, then 1. */
+/**
+ * Scratch space for {@link pieceIntervals}: 0, the crossings in order, then 1.
+ * It grows to the largest ring's edge count plus 2 and never shrinks, which is fine.
+ */
 const crossingsBuffer: number[] = [];
 
 /** Most intervals {@link mergeIntervals} sorts by insertion, which takes time quadratic in their number. */
@@ -407,10 +411,10 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
     }
     for (const piece of shadow.pieces) {
       if (
-        piece.maxX < Math.min(a[0], b[0]) ||
-        piece.minX > Math.max(a[0], b[0]) ||
-        piece.maxY < Math.min(a[1], b[1]) ||
-        piece.minY > Math.max(a[1], b[1])
+        piece.maxX < minX ||
+        piece.minX > maxX ||
+        piece.maxY < minY ||
+        piece.minY > maxY
       ) {
         continue;
       }
