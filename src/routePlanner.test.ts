@@ -174,4 +174,20 @@ describe("prefetchShadeTiles", () => {
   it("stops at the first sun whose tiles would overflow the cache", () => {
     expect(prefetched(2)).toEqual(["9650/12313", "9651/12313"]);
   });
+
+  it("never evicts a tile an earlier call started, when its area is larger", () => {
+    const fetched: string[] = [];
+    const cache = new TileCache((x, y) => {
+      fetched.push(`${x}/${y}`);
+      return Promise.reject(new Error("offline"));
+    }, 2, decodeTile);
+    const data = { manifest: { maxHeightM: 300, tiles }, version: "v", tiles: cache };
+    const larger = { ...area, west: area.west - 0.001, east: area.east + 0.001 };
+    const started = prefetchShadeTiles(data, null, area, [east]);
+    expect([...started.buildings].sort()).toEqual(["9650/12313", "9651/12313"]);
+    // Alone, the west sun's tile would fit and push one of those two out of the cache.
+    const all = prefetchShadeTiles(data, null, larger, [west, east], started);
+    expect(fetched.sort()).toEqual(["9650/12313", "9651/12313"]);
+    expect([...all.buildings].sort()).toEqual(["9650/12313", "9651/12313"]);
+  });
 });

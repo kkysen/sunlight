@@ -192,7 +192,7 @@ export async function planRoute(
   // The walk is at least as long as the straight line, so this many slices are needed at least.
   const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + detour) * 1.1) / SLICE_M));
   // Fetch the shade tiles while the walking tiles load, rather than after.
-  prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
+  const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
   const { graph, failedTiles } = await walkGraphForArea(walk, area);
   const start = snapToGraph(graph, ...from);
   const end = snapToGraph(graph, ...to);
@@ -223,7 +223,7 @@ export async function planRoute(
   // Enough slices for the longest route allowed, with some slack.
   const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
   // Every slice's tiles at once, rather than a round of requests for each slice the sun moves into new ones.
-  prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices));
+  prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
   if (windowMs > 0 && buildings !== null) {
     if (await checkpoint()) {
       return null;
@@ -306,10 +306,20 @@ export async function planRoute(
   };
 }
 
+/** The keys (`x/y`) of the tiles a prefetch started, for each tile cache it filled. */
+export interface StartedTiles {
+  buildings: ReadonlySet<string>;
+  trees: ReadonlySet<string>;
+}
+
+const NO_TILES: StartedTiles = { buildings: new Set(), trees: new Set() };
+
 /**
  * Start fetching the building and tree tiles whose shadows reach `area` under any of `suns`, all at once,
  * so the slices' shadow indexes find them loaded or in flight.
  * Only as many as each tile cache holds, earliest sun first, so none pushes out a tile a slice still needs.
+ * `seed` is what an earlier call on the same caches started: it counts toward the capacity,
+ * so the calls together never exceed it, and the result includes it.
  * Failures are left to the slices' own loads, which count them.
  */
 export function prefetchShadeTiles(
@@ -317,14 +327,15 @@ export function prefetchShadeTiles(
   trees: TreeData | null,
   area: Bounds,
   suns: readonly SunPosition[],
-): void {
+  seed: StartedTiles = NO_TILES,
+): StartedTiles {
   if (buildings === null) {
-    return;
+    return seed;
   }
-  prefetchTiles(buildings.tiles, buildings.manifest, area, suns);
-  if (trees !== null) {
-    prefetchTiles(trees.tiles, { maxHeightM: trees.manifest.maxTopM, tiles: trees.manifest.tiles }, area, suns);
-  }
+  return {
+    buildings: prefetchTiles(buildings.tiles, buildings.manifest, area, suns, seed.buildings),
+    trees: trees === null ? seed.trees : prefetchTiles(trees.tiles, { maxHeightM: trees.manifest.maxTopM, tiles: trees.manifest.tiles }, area, suns, seed.trees),
+  };
 }
 
 function prefetchTiles<T>(
@@ -332,21 +343,25 @@ function prefetchTiles<T>(
   manifest: { maxHeightM: number; tiles: readonly TileExtent[] },
   area: Bounds,
   suns: readonly SunPosition[],
-): void {
+  seed: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const started = new Set(seed);
   const wanted = new Map<string, TileExtent>();
   for (const sun of suns) {
     const reaching = tilesReaching(manifest, area, sun, MAX_DRAWN_SHADOW_M);
-    const added = reaching.filter((tile) => !wanted.has(`${tile.x}/${tile.y}`));
-    if (wanted.size + added.length > cache.capacity) {
+    const added = reaching.filter((tile) => !started.has(`${tile.x}/${tile.y}`));
+    if (started.size + added.length > cache.capacity) {
       break;
     }
     for (const tile of added) {
+      started.add(`${tile.x}/${tile.y}`);
       wanted.set(`${tile.x}/${tile.y}`, tile);
     }
   }
   for (const tile of wanted.values()) {
     cache.get(tile.x, tile.y).catch(() => undefined);
   }
+  return started;
 }
 
 /** Share of a route in the mode's target, from 0 to 1. */
