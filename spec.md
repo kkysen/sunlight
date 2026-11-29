@@ -23,7 +23,7 @@ using MapLibre GL JS.
   from `suncalc`.
   `src/sunPanel.ts` shows it for the map center, e.g. "Sun: 187° S, 28° up",
   "<1° up" under 1 degree,
-  or "Sun is down" once its top edge has set (center below -0.27 degrees),
+  or "Sun is down" once its center is at or below the horizon (the same check shadows and routing use),
   updating every minute and whenever the map moves.
   When a departure time is chosen (see Routing), it describes that time instead,
   with a label before it, e.g. "Sat 3:05 pm · Sun: 187° S, 28° up"

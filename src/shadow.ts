@@ -1,7 +1,7 @@
 import { union } from "polygon-clipping";
 import type { Building } from "./buildings";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
-import type { SunPosition } from "./sun";
+import { isSunUp, type SunPosition } from "./sun";
 
 /** A ring of local-meter points, not closed (the last point is not a repeat of the first). */
 export type MetricRing = MetricPoint[];
@@ -62,10 +62,8 @@ export type MergedShadow =
   | { allShade: true }
   | { allShade: false; polygons: MultiPolygonCoordinates };
 
-/** Whether the sun is above the horizon, so buildings cast shadows at all. */
-export function isSunUp(sun: SunPosition): boolean {
-  return sun.altitudeDeg > 0;
-}
+/** Whether the sun is above the horizon, so buildings cast shadows at all (defined in `src/sun.ts`). */
+export { isSunUp };
 
 /**
  * Where the top of a building's shadow lands relative to its footprint, in local meters.

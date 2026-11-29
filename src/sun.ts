@@ -30,12 +30,17 @@ export function compassPoint(bearingDeg: number): string {
   return COMPASS_POINTS[index] ?? "N";
 }
 
-/** Altitude of the sun's center when its top edge touches the horizon. */
-const SUN_DOWN_BELOW_DEG = -0.27;
+/**
+ * Whether the sun's center is above the horizon.
+ * Shadows, routing, and the sun panel all use this one check, so they agree on "sun is down".
+ */
+export function isSunUp(sun: SunPosition): boolean {
+  return sun.altitudeDeg > 0;
+}
 
 /** Human-readable summary, e.g. "Sun: 187° S, 28° up", or "Sun is down". */
 export function describeSun(sun: SunPosition): string {
-  if (sun.altitudeDeg < SUN_DOWN_BELOW_DEG) {
+  if (!isSunUp(sun)) {
     return "Sun is down";
   }
   const azimuth = Math.round(sun.azimuthDeg) % 360;

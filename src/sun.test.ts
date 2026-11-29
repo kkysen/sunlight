@@ -32,8 +32,9 @@ describe("describeSun", () => {
     );
   });
 
-  it("says the sun is down once its top edge is below the horizon", () => {
-    expect(describeSun({ azimuthDeg: 10, altitudeDeg: -0.28 })).toBe("Sun is down");
+  it("says the sun is down once its center is at or below the horizon, as shadows and routing do", () => {
+    expect(describeSun({ azimuthDeg: 10, altitudeDeg: 0 })).toBe("Sun is down");
+    expect(describeSun({ azimuthDeg: 10, altitudeDeg: -0.2 })).toBe("Sun is down");
     expect(describeSun({ azimuthDeg: 10, altitudeDeg: -20 })).toBe("Sun is down");
   });
 
@@ -41,7 +42,7 @@ describe("describeSun", () => {
     expect(describeSun({ azimuthDeg: 250, altitudeDeg: 0.5 })).toBe(
       "Sun: 250° WSW, <1° up",
     );
-    expect(describeSun({ azimuthDeg: 250, altitudeDeg: -0.2 })).toBe(
+    expect(describeSun({ azimuthDeg: 250, altitudeDeg: 0.01 })).toBe(
       "Sun: 250° WSW, <1° up",
     );
     expect(describeSun({ azimuthDeg: 250, altitudeDeg: 1 })).toBe(

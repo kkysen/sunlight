@@ -181,12 +181,15 @@ export async function planRoute(
   const centerLng = (area.west + area.east) / 2;
   const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
   const sunAt = (slice: number): SunPosition => sunPosition(sliceDate(slice), centerLat, centerLng);
+  // The panel's instant: a single departure is "sun is down" by the sun at the departure itself,
+  // not at the middle of its first slice (5 minutes later).
+  const sunUpAtDeparture = isSunUp(sunPosition(new Date(departureMs), centerLat, centerLng));
   /**
    * The suns of the first `slices` slices of the walk, and of every later departure in the window;
    * none for a single departure with the sun down, which is routed by length only.
    */
   const sunsFor = (slices: number): SunPosition[] =>
-    windowMs === 0 && !isSunUp(sunAt(0))
+    windowMs === 0 && !sunUpAtDeparture
       ? []
       : Array.from({ length: slices + Math.floor(windowMs / (SLICE_S * 1000)) }, (_, slice) => sunAt(slice));
   // The walk is at least as long as the straight line, so this many slices are needed at least.
@@ -216,7 +219,7 @@ export async function planRoute(
       sheds: foundSheds,
     });
   };
-  const lengthOnly = buildings === null ? "noShadowData" : isSunUp(sunAt(0)) ? null : "sunDown";
+  const lengthOnly = buildings === null ? "noShadowData" : sunUpAtDeparture ? null : "sunDown";
   const shortest = findRoute(graph, ends.start, ends.end, mode, 0, () => 0);
   if (shortest === null) {
     return { type: "none", reason: "No walking route found" };
