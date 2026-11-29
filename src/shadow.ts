@@ -159,17 +159,11 @@ function wallPiece(a: MetricPoint, b: MetricPoint, c: MetricPoint, d: MetricPoin
 }
 
 /**
- * Exact shadow of one building on flat ground for the given offset (see {@link shadowOffset}).
- * Returns null when the building has no usable outer ring.
- * With a zero offset the shadow is just the footprint.
- * The footprint is always its first piece: ground inside a building counts as shaded
- * (arcades, passages), except in a hole such as a courtyard.
+ * A building's footprint in local meters, as the first piece of its shadow,
+ * or null when the building has no usable outer ring.
+ * It depends only on the projection, not on the sun.
  */
-export function buildingShadow(
-  building: Building,
-  projection: LocalProjection,
-  offset: MetricPoint,
-): BuildingShadow | null {
+export function buildingFootprint(building: Building, projection: LocalProjection): ShadowPiece | null {
   const [outerSource, ...holeSources] = building.rings;
   const outer = outerSource === undefined ? null : projectRing(outerSource, projection);
   if (outer === null) {
@@ -182,9 +176,144 @@ export function buildingShadow(
       rings.push(hole);
     }
   }
+  return makePiece(rings);
+}
 
-  const pieces: ShadowPiece[] = [makePiece(rings)];
-  const [dx, dy] = offset;
+/**
+ * Exact shadow of one building on flat ground for the given offset (see {@link shadowOffset}).
+ * Returns null when the building has no usable outer ring.
+ * With a zero offset the shadow is just the footprint.
+ * The footprint is always its first piece: ground inside a building counts as shaded
+ * (arcades, passages), except in a hole such as a courtyard.
+ */
+export function buildingShadow(
+  building: Building,
+  projection: LocalProjection,
+  offset: MetricPoint,
+): BuildingShadow | null {
+  const footprint = buildingFootprint(building, projection);
+  return footprint === null ? null : footprintShadow(footprint, offset);
+}
+
+/** {@link buildingShadow} of a building whose footprint is already projected. */
+function footprintShadow(footprint: ShadowPiece, offset: MetricPoint): BuildingShadow {
+  return new SweptShadow(footprint, offset[0], offset[1]);
+}
+
+/** Whether the edge from `ring[i]` to `ring[j]` sweeps any area along the offset `(dx, dy)`. */
+function sweeps(ring: MetricRing, i: number, j: number, dx: number, dy: number): boolean {
+  const a = ring[i] as MetricPoint;
+  const b = ring[j] as MetricPoint;
+  return (b[0] - a[0]) * dy - (b[1] - a[1]) * dx !== 0;
+}
+
+/**
+ * A building's shadow whose walls are swept only once its pieces are first asked for:
+ * a route plan's segments come near well under half the shadows of most of its slices,
+ * so most are never swept, which saves both the work and the memory.
+ * Its box, and its box in a turned frame ({@link SweptShadow.frameBox}), are worked out without sweeping,
+ * from the same corners the pieces have, so they come out the same to the bit.
+ */
+export class SweptShadow implements BuildingShadow {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  /** The pieces, once swept. */
+  private swept: ShadowPiece[] | null = null;
+
+  constructor(
+    private readonly footprint: ShadowPiece,
+    private readonly dx: number,
+    private readonly dy: number,
+  ) {
+    let minX = footprint.minX;
+    let minY = footprint.minY;
+    let maxX = footprint.maxX;
+    let maxY = footprint.maxY;
+    if (dx !== 0 || dy !== 0) {
+      for (const ring of footprint.rings) {
+        const n = ring.length;
+        // A corner is on a wall when either edge meeting there sweeps any area.
+        let before = n > 0 && sweeps(ring, n - 1, 0, dx, dy);
+        for (let i = 0; i < n; i++) {
+          const after = sweeps(ring, i, i + 1 === n ? 0 : i + 1, dx, dy);
+          if (before || after) {
+            const point = ring[i] as MetricPoint;
+            const x = point[0];
+            const y = point[1];
+            const movedX = x + dx;
+            const movedY = y + dy;
+            minX = Math.min(minX, x, movedX);
+            minY = Math.min(minY, y, movedY);
+            maxX = Math.max(maxX, x, movedX);
+            maxY = Math.max(maxY, y, movedY);
+          }
+          before = after;
+        }
+      }
+    }
+    this.minX = minX;
+    this.minY = minY;
+    this.maxX = maxX;
+    this.maxY = maxY;
+  }
+
+  /** The footprint, then the quadrilateral swept by each footprint edge, ring by ring. */
+  get pieces(): ShadowPiece[] {
+    this.swept ??= sweptPieces(this.footprint, this.dx, this.dy);
+    return this.swept;
+  }
+
+  /**
+   * Widen `box` (least u, least v, greatest u, greatest v) to take in every piece's outer ring
+   * in the frame whose first axis is `(ux, uy)`: a point `(x, y)` is at `u = x * ux + y * uy`, `v = y * ux - x * uy`.
+   */
+  frameBox(ux: number, uy: number, box: Float64Array): void {
+    const { dx, dy } = this;
+    const rings = this.footprint.rings;
+    const outer = rings[0] ?? [];
+    for (let i = 0; i < outer.length; i++) {
+      const point = outer[i] as MetricPoint;
+      widenFrameBox(box, point[0], point[1], ux, uy);
+    }
+    if (dx === 0 && dy === 0) {
+      return;
+    }
+    for (let r = 0; r < rings.length; r++) {
+      const ring = rings[r] as MetricRing;
+      const n = ring.length;
+      let before = n > 0 && sweeps(ring, n - 1, 0, dx, dy);
+      for (let i = 0; i < n; i++) {
+        const after = sweeps(ring, i, i + 1 === n ? 0 : i + 1, dx, dy);
+        if (before || after) {
+          const point = ring[i] as MetricPoint;
+          // The outer ring's corners are in the footprint already.
+          if (r > 0) {
+            widenFrameBox(box, point[0], point[1], ux, uy);
+          }
+          widenFrameBox(box, point[0] + dx, point[1] + dy, ux, uy);
+        }
+        before = after;
+      }
+    }
+  }
+}
+
+/** Widen a frame box (see {@link SweptShadow.frameBox}) to take in the point `(x, y)`. */
+export function widenFrameBox(box: Float64Array, x: number, y: number, ux: number, uy: number): void {
+  const u = x * ux + y * uy;
+  const v = y * ux - x * uy;
+  box[0] = Math.min(box[0] as number, u);
+  box[1] = Math.min(box[1] as number, v);
+  box[2] = Math.max(box[2] as number, u);
+  box[3] = Math.max(box[3] as number, v);
+}
+
+/** The pieces of a building's shadow: its footprint and every wall swept along the offset `(dx, dy)`. */
+function sweptPieces(footprint: ShadowPiece, dx: number, dy: number): ShadowPiece[] {
+  const { rings } = footprint;
+  const pieces: ShadowPiece[] = [footprint];
   if (dx !== 0 || dy !== 0) {
     for (const ring of rings) {
       // Each corner moved by the offset, made once and shared by the two walls meeting there.
@@ -208,18 +337,7 @@ export function buildingShadow(
       }
     }
   }
-
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (const piece of pieces) {
-    minX = Math.min(minX, piece.minX);
-    minY = Math.min(minY, piece.minY);
-    maxX = Math.max(maxX, piece.maxX);
-    maxY = Math.max(maxY, piece.maxY);
-  }
-  return { pieces, minX, minY, maxX, maxY };
+  return pieces;
 }
 
 /** Projection centered on the buildings' bounding box, unless the options pin a reference. */
@@ -257,13 +375,9 @@ export function buildingShadows(
   }
   const shadows: BuildingShadow[] = [];
   for (const building of buildings) {
-    const shadow = buildingShadow(
-      building,
-      projection,
-      shadowOffset(building.heightM, sun, maxShadowLengthM),
-    );
-    if (shadow !== null) {
-      shadows.push(shadow);
+    const footprint = buildingFootprint(building, projection);
+    if (footprint !== null) {
+      shadows.push(footprintShadow(footprint, shadowOffset(building.heightM, sun, maxShadowLengthM)));
     }
   }
   return shadows;

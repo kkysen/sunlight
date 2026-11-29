@@ -6,6 +6,8 @@ import {
   isSunUp,
   projectionFor,
   shadowDirection,
+  SweptShadow,
+  widenFrameBox,
   type BuildingShadow,
   type MetricRing,
   type ShadowOptions,
@@ -81,22 +83,23 @@ function frameIndex(shadows: readonly BuildingShadow[], along: readonly [number,
   }
   const [ux, uy] = along;
   const index = new Flatbush(shadows.length);
+  const box = new Float64Array(4);
   for (const shadow of shadows) {
-    let minU = Infinity;
-    let minV = Infinity;
-    let maxU = -Infinity;
-    let maxV = -Infinity;
-    for (const piece of shadow.pieces) {
-      for (const [x, y] of piece.rings[0] ?? []) {
-        const u = x * ux + y * uy;
-        const v = y * ux - x * uy;
-        minU = Math.min(minU, u);
-        minV = Math.min(minV, v);
-        maxU = Math.max(maxU, u);
-        maxV = Math.max(maxV, v);
+    box[0] = Infinity;
+    box[1] = Infinity;
+    box[2] = -Infinity;
+    box[3] = -Infinity;
+    if (shadow instanceof SweptShadow) {
+      // Without sweeping its walls, which most queries never need.
+      shadow.frameBox(ux, uy, box);
+    } else {
+      for (const piece of shadow.pieces) {
+        for (const [x, y] of piece.rings[0] ?? []) {
+          widenFrameBox(box, x, y, ux, uy);
+        }
       }
     }
-    index.add(minU, minV, maxU, maxV);
+    index.add(box[0] as number, box[1] as number, box[2] as number, box[3] as number);
   }
   index.finish();
   return index;

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
-import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, shadowOffset } from "./shadow";
+import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, shadowOffset, SweptShadow, widenFrameBox } from "./shadow";
 import type { MultiPolygonCoordinates } from "./shadow";
+import type { MetricPoint } from "./projection";
 import type { SunPosition } from "./sun";
 import { insideRings, pointInShadow, random, SHAPES, SUNS, toBuilding } from "./shadowReference";
 import { projection, rectangle, REF } from "./testBuildings";
@@ -218,6 +219,62 @@ describe("buildingShadow", () => {
     // Two of the four edges run north-south, parallel to a due-north offset.
     const shadow = buildingShadow(rectangle(-5, -5, 5, 5, 10), projection, [0, 10]);
     expect(shadow?.pieces).toHaveLength(1 + 2);
+  });
+});
+
+describe("SweptShadow", () => {
+  /** Buildings with holes, and offsets along their edges, besides the reference shapes and suns. */
+  const cases: Array<[Building, MetricPoint]> = [
+    ...SHAPES.flatMap((shape) => SUNS.map((sun): [Building, MetricPoint] => [toBuilding(shape), shadowOffset(shape.heightM, sun)])),
+    ...([[0, 10], [10, 0], [3, 7], [-4, -9], [0, 0]] as MetricPoint[]).flatMap((offset): Array<[Building, MetricPoint]> => [
+      [rectangle(-5, -5, 5, 5, 10), offset],
+      [rectangle(-20, -20, 20, 20, 10, [[-5, -5, 5, 5], [8, 8, 12, 15]]), offset],
+      // A hole reaching past the outer ring, as bad data can have.
+      [rectangle(-20, -20, 20, 20, 10, [[10, 10, 30, 30]]), offset],
+      [rectangle(-20, -20, 20, 20, 10, [[-30, -30, -10, -10]]), offset],
+    ]),
+  ];
+
+  it("boxes itself, before sweeping, as its pieces box", () => {
+    for (const [building, offset] of cases) {
+      const shadow = buildingShadow(building, projection, offset);
+      expect(shadow).toBeInstanceOf(SweptShadow);
+      const box = shadow === null ? [] : [shadow.minX, shadow.minY, shadow.maxX, shadow.maxY];
+      const pieces = shadow?.pieces ?? [];
+      const expected = [
+        Math.min(...pieces.map((piece) => piece.minX)),
+        Math.min(...pieces.map((piece) => piece.minY)),
+        Math.max(...pieces.map((piece) => piece.maxX)),
+        Math.max(...pieces.map((piece) => piece.maxY)),
+      ];
+      box.forEach((value, i) => expect(value).toBe(expected[i]));
+    }
+  });
+
+  it("boxes itself in a turned frame, before sweeping, as its pieces' outer rings box", () => {
+    for (const [building, offset] of cases) {
+      for (const angle of [0, 0.3, 1, 2.5, 4, 5.9]) {
+        const [ux, uy] = [Math.sin(angle), Math.cos(angle)];
+        const shadow = buildingShadow(building, projection, offset);
+        if (!(shadow instanceof SweptShadow)) {
+          throw new Error("expected a swept shadow");
+        }
+        const box = Float64Array.of(Infinity, Infinity, -Infinity, -Infinity);
+        shadow.frameBox(ux, uy, box);
+        const expected = Float64Array.of(Infinity, Infinity, -Infinity, -Infinity);
+        for (const piece of shadow.pieces) {
+          for (const [x, y] of piece.rings[0] ?? []) {
+            widenFrameBox(expected, x, y, ux, uy);
+          }
+        }
+        box.forEach((value, i) => expect(value).toBe(expected[i]));
+      }
+    }
+  });
+
+  it("sweeps its pieces once", () => {
+    const shadow = buildingShadow(rectangle(-5, -5, 5, 5, 10), projection, [3, 7]);
+    expect(shadow?.pieces).toBe(shadow?.pieces);
   });
 });
 
