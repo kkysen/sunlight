@@ -146,6 +146,26 @@ def sidewalk_lines(walk_dir: Path, tiles: set[tuple[int, int]]) -> list[shapely.
     return lines
 
 
+def tiles_around(bounds: tuple[float, float, float, float], pad: float) -> set[tuple[int, int]]:
+    """Zoom-15 tiles within `pad` world units of the bounds `(minx, miny, maxx, maxy)`."""
+    minx, miny, maxx, maxy = bounds
+    return {
+        (tx, ty)
+        for tx in range(int((minx - pad) // tf.TILE_UNITS), int((maxx + pad) // tf.TILE_UNITS) + 1)
+        for ty in range(int((miny - pad) // tf.TILE_UNITS), int((maxy + pad) // tf.TILE_UNITS) + 1)
+    }
+
+
+def read_max_overhang_m(walk_dir: Path) -> float:
+    """How far a walk edge can reach past its tile, from `<walk_dir>/manifest.json`."""
+    path = walk_dir / "manifest.json"
+    try:
+        manifest = json.loads(path.read_text())
+        return float(manifest["maxOverhangM"])
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise SystemExit(f"{path} has no usable `maxOverhangM`: {error!r}") from error
+
+
 def side_bands(ring: np.ndarray, width_units: float) -> list[shapely.Polygon]:
     """A band beside each side of a closed ring whose interior is on its left, on the outside.
 
@@ -277,8 +297,10 @@ def main() -> None:
     found = footprints(bins)
     print(f"{len(found)} of them have footprints", flush=True)
 
-    # Enough for finding the walking tiles near each building.
+    # Enough for finding the walking tiles near each building:
+    # the shed band, plus how far an edge can hang over its tile, plus 1 m of slack.
     width_units = args.width_m / tf.meters_per_unit(40.7)
+    pad = width_units + (read_max_overhang_m(args.walk_dir) + 1.0) / tf.meters_per_unit(40.7)
     # Footprints per BIN, in world units (x east, y south).
     shapes: dict[int, shapely.MultiPolygon] = {}
     tiles: set[tuple[int, int]] = set()
@@ -295,11 +317,7 @@ def main() -> None:
         if shape is None or shape.is_empty:
             continue
         shapes[b] = shape
-        minx, miny, maxx, maxy = shape.bounds
-        pad = width_units * 2
-        for tx in range(int((minx - pad) // tf.TILE_UNITS), int((maxx + pad) // tf.TILE_UNITS) + 1):
-            for ty in range(int((miny - pad) // tf.TILE_UNITS), int((maxy + pad) // tf.TILE_UNITS) + 1):
-                tiles.add((tx, ty))
+        tiles |= tiles_around(shape.bounds, pad)
 
     lines = sidewalk_lines(args.walk_dir, tiles)
     print(f"{len(lines)} sidewalk edges in {len(tiles)} tiles", flush=True)

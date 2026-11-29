@@ -1,12 +1,25 @@
 """Tests of matching a shed's building to the sidewalks it covers: `uv run python -m unittest shed_test`."""
 
+import json
+import tempfile
+from pathlib import Path
 import unittest
 import urllib.error
 from unittest import mock
 
 import shapely
 
-from shed_build import MIN_BINS, MIN_SHEDS, active_shed_bins, fetch_json, require_plausible, shed_cover
+import tileformat as tf
+from shed_build import (
+    MIN_BINS,
+    MIN_SHEDS,
+    active_shed_bins,
+    fetch_json,
+    read_max_overhang_m,
+    require_plausible,
+    shed_cover,
+    tiles_around,
+)
 
 # Plain meters as world units, to keep the numbers readable.
 MPU = 1.0
@@ -83,6 +96,27 @@ class ShedCoverTest(unittest.TestCase):
         found, sides = cover(self.building, [stub])
         self.assertIsNone(found)
         self.assertEqual(sides, 0)
+
+
+class WalkTilesTest(unittest.TestCase):
+    def test_reads_tiles_an_overhanging_edge_may_be_stored_in(self) -> None:
+        # A building 15 m inside tile (3, 4); an edge 20 m over the border is stored in tile (2, 4).
+        mpu = tf.meters_per_unit(40.7)
+        x = 3 * tf.TILE_UNITS + 15 / mpu
+        y = 4 * tf.TILE_UNITS + tf.TILE_UNITS / 2
+        bounds = (x, y, x + 10 / mpu, y + 10 / mpu)
+        pad = (5.0 + 25.0 + 1.0) / mpu
+        self.assertIn((2, 4), tiles_around(bounds, pad))
+        self.assertNotIn((2, 4), tiles_around(bounds, 10 / mpu))
+
+    def test_max_overhang_comes_from_the_manifest(self) -> None:
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "manifest.json").write_text(json.dumps({"maxOverhangM": 25}))
+            self.assertEqual(read_max_overhang_m(Path(d)), 25.0)
+
+    def test_missing_manifest_fails(self) -> None:
+        with tempfile.TemporaryDirectory() as d, self.assertRaises(SystemExit):
+            read_max_overhang_m(Path(d))
 
 
 class FetchJsonTest(unittest.TestCase):
