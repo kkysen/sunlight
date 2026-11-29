@@ -42,7 +42,11 @@ const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, no
 
 /**
  * Start every load together, so the first route waits for one round of requests instead of four in a row.
- * The worker starts with the map, so this runs before the first tap; a failure is retried on a request.
+ * The worker starts with the map, so this runs before the first tap:
+ * every page load fetches the walk, building, and tree manifests (about 330 KB)
+ * and `sheds.json` (about 1 MB, 270 KB gzipped), even without a route, so the first route doesn't wait.
+ * The walk, building, and tree loads retry on the next request after a failure;
+ * the sheds retry on their own timer (`SHED_FAILURE_RETRY_MS`).
  */
 function startLoading(): {
   walk: Promise<WalkData>;

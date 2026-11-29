@@ -24,7 +24,7 @@ import {
 } from "./tileSource";
 import { gridToLat, gridToLng } from "./tiles";
 import { shedsForArea, type ShedData } from "./sheds";
-import { treesForArea, type TreeData } from "./treeTiles";
+import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
@@ -192,6 +192,7 @@ export async function planRoute(
   // The walk is at least as long as the straight line, so this many slices are needed at least.
   const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + detour) * 1.1) / SLICE_M));
   // Fetch the shade tiles while the walking tiles load, rather than after.
+  // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
   const { graph, failedTiles } = await walkGraphForArea(walk, area);
   const start = snapToGraph(graph, ...from);
@@ -323,6 +324,7 @@ const NO_TILES: StartedTiles = { buildings: new Set(), trees: new Set() };
  * Only as many as each tile cache holds, earliest sun first, so none pushes out a tile a slice still needs.
  * `seed` is what an earlier call on the same caches started: it counts toward the capacity,
  * so the calls together never exceed it, and the result includes it.
+ * A request superseded while it loads may already have prefetched tiles, for later departures too.
  * Failures are left to the slices' own loads, which count them.
  */
 export function prefetchShadeTiles(
@@ -337,7 +339,7 @@ export function prefetchShadeTiles(
   }
   return {
     buildings: prefetchTiles(buildings.tiles, buildings.manifest, area, suns, seed.buildings),
-    trees: trees === null ? seed.trees : prefetchTiles(trees.tiles, { maxHeightM: trees.manifest.maxTopM, tiles: trees.manifest.tiles }, area, suns, seed.trees),
+    trees: trees === null ? seed.trees : prefetchTiles(trees.tiles, treeReachManifest(trees), area, suns, seed.trees),
   };
 }
 
@@ -354,6 +356,7 @@ function prefetchTiles<T>(
     const reaching = tilesReaching(manifest, area, sun, MAX_DRAWN_SHADOW_M);
     const added = reaching.filter((tile) => !started.has(`${tile.x}/${tile.y}`));
     if (started.size + added.length > cache.capacity) {
+      // Stop, not skip, so the kept suns are the earliest.
       break;
     }
     for (const tile of added) {

@@ -156,6 +156,11 @@ export interface AreaTrees {
   failedTiles: number;
 }
 
+/** The tree manifest as {@link tilesReaching} takes it: trees' tops stand in for the buildings' heights. */
+export function treeReachManifest(trees: TreeData): { maxHeightM: number; tiles: readonly TileExtent[] } {
+  return { maxHeightM: trees.manifest.maxTopM, tiles: trees.manifest.tiles };
+}
+
 /** Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it. */
 export async function treesForArea(
   data: TreeData,
@@ -166,8 +171,7 @@ export async function treesForArea(
   if (!isSunUp(sun)) {
     return { trees: [], failedTiles: 0 };
   }
-  const entries = tilesReaching({ maxHeightM: data.manifest.maxTopM, tiles: data.manifest.tiles }, area, sun,
-    maxShadowLengthM);
+  const entries = tilesReaching(treeReachManifest(data), area, sun, maxShadowLengthM);
   const results = await Promise.allSettled(entries.map((entry) => data.tiles.get(entry.x, entry.y)));
   const lat = (area.south + area.north) / 2;
   const tanAltitude = Math.tan((sun.altitudeDeg * Math.PI) / 180);
