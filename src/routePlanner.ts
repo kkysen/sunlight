@@ -15,6 +15,7 @@ import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition } from "./sun";
 import { buildingsForArea, type BuildingData, type Bounds } from "./tileSource";
+import { gridToLat, gridToLng } from "./tiles";
 import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
@@ -105,6 +106,38 @@ export function walkArea(from: [number, number], to: [number, number]): Bounds {
   };
 }
 
+/**
+ * `area` grown to cover every edge of `graph`, for loading the buildings that shade it.
+ * The graph keeps an edge by its midpoint, so a long edge near the border pokes out of `area`,
+ * and its outer part needs the buildings whose shadows reach it too.
+ */
+export function edgeArea(graph: WalkGraph, area: Bounds): Bounds {
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const geometry of graph.edgeGeometry) {
+    for (let i = 0; i + 1 < geometry.length; i += 2) {
+      const X = geometry[i] ?? 0;
+      const Y = geometry[i + 1] ?? 0;
+      minX = Math.min(minX, X);
+      maxX = Math.max(maxX, X);
+      minY = Math.min(minY, Y);
+      maxY = Math.max(maxY, Y);
+    }
+  }
+  if (minX > maxX) {
+    return area;
+  }
+  // Grid Y grows southward.
+  return {
+    west: Math.min(area.west, gridToLng(minX)),
+    south: Math.min(area.south, gridToLat(maxY)),
+    east: Math.max(area.east, gridToLng(maxX)),
+    north: Math.max(area.north, gridToLat(minY)),
+  };
+}
+
 function straightDistanceM(from: [number, number], to: [number, number]): number {
   const lat = (from[1] + to[1]) / 2;
   const dx = (to[0] - from[0]) * 111_320 * Math.cos((lat * Math.PI) / 180);
@@ -136,6 +169,7 @@ export async function planRoute(
     return { type: "none", reason: "No walkable way nearby" };
   }
   const ends = addEndpoints(graph, start, end);
+  const shadeArea = edgeArea(graph, area);
   const centerLat = (area.south + area.north) / 2;
   const centerLng = (area.west + area.east) / 2;
   const sunAt = (slice: number): ReturnType<typeof sunPosition> =>
@@ -162,7 +196,7 @@ export async function planRoute(
         return createShadowIndex([], sun, { reference: { lng: centerLng, lat: centerLat } });
       }
       const indexStartMs = performance.now();
-      const found = await buildingsForArea(buildings, area, sun, MAX_DRAWN_SHADOW_M);
+      const found = await buildingsForArea(buildings, shadeArea, sun, MAX_DRAWN_SHADOW_M);
       const index = createShadowIndex(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
       indexMs += performance.now() - indexStartMs;
       return index;
@@ -201,7 +235,7 @@ export async function planRoute(
     const indexes: ShadowIndex[] = [];
     for (let slice = 0; slice < slices; slice++) {
       const sun = sunAt(slice);
-      const found = await buildingsForArea(buildings, area, sun, MAX_DRAWN_SHADOW_M);
+      const found = await buildingsForArea(buildings, shadeArea, sun, MAX_DRAWN_SHADOW_M);
       indexes.push(createShadowIndex(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M }));
     }
     shade = edgeShadeFromIndexes(graph, indexes);

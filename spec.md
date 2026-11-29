@@ -59,6 +59,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   changing it replans the route, and re-times the sun and shadows too).
   Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
   with one shadow index per 10 minutes of walking (at most 12).
+  Each index has every building whose shadow (up to 1000 m) reaches an edge of the graph,
+  including the parts of edges near the border that poke out of the margin.
   Covered, tunnel, and indoor edges count as shaded.
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
   then bisects `w` (at most 6 A* runs in all),
