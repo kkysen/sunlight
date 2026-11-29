@@ -146,6 +146,19 @@ export function makePiece(rings: MetricRing[], convex?: 1 | -1): ShadowPiece {
 }
 
 /**
+ * {@link makePiece} of the one ring `[a, b, c, d]`, a swept wall,
+ * with its box taken straight from the four corners rather than by walking the ring.
+ */
+function wallPiece(a: MetricPoint, b: MetricPoint, c: MetricPoint, d: MetricPoint, convex: 1 | -1 | undefined): ShadowPiece {
+  const rings = [[a, b, c, d]];
+  const minX = Math.min(a[0], b[0], c[0], d[0]);
+  const minY = Math.min(a[1], b[1], c[1], d[1]);
+  const maxX = Math.max(a[0], b[0], c[0], d[0]);
+  const maxY = Math.max(a[1], b[1], c[1], d[1]);
+  return convex === undefined ? { rings, minX, minY, maxX, maxY } : { rings, minX, minY, maxX, maxY, convex };
+}
+
+/**
  * Exact shadow of one building on flat ground for the given offset (see {@link shadowOffset}).
  * Returns null when the building has no usable outer ring.
  * With a zero offset the shadow is just the footprint.
@@ -174,10 +187,15 @@ export function buildingShadow(
   const [dx, dy] = offset;
   if (dx !== 0 || dy !== 0) {
     for (const ring of rings) {
+      // Each corner moved by the offset, made once and shared by the two walls meeting there.
+      const moved = ring.map(([x, y]): MetricPoint => [x + dx, y + dy]);
       for (let i = 0; i < ring.length; i++) {
+        const next = (i + 1) % ring.length;
         const a = ring[i];
-        const b = ring[(i + 1) % ring.length];
-        if (a === undefined || b === undefined) {
+        const b = ring[next];
+        const movedA = moved[i];
+        const movedB = moved[next];
+        if (a === undefined || b === undefined || movedA === undefined || movedB === undefined) {
           continue;
         }
         // An edge parallel to the offset sweeps no area.
@@ -186,7 +204,7 @@ export function buildingShadow(
           continue;
         }
         // `cross` is the signed area of the parallelogram swept.
-        pieces.push(makePiece([[a, b, [b[0] + dx, b[1] + dy], [a[0] + dx, a[1] + dy]]], convexWinding(cross)));
+        pieces.push(wallPiece(a, b, movedB, movedA, convexWinding(cross)));
       }
     }
   }

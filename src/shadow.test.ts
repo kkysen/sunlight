@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
-import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, mergedShadow, shadowOffset } from "./shadow";
+import { buildingShadow, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, shadowOffset } from "./shadow";
 import type { MultiPolygonCoordinates } from "./shadow";
 import type { SunPosition } from "./sun";
 import { insideRings, pointInShadow, random, SHAPES, SUNS, toBuilding } from "./shadowReference";
@@ -194,6 +194,24 @@ describe("buildingShadow", () => {
     const open: Building = { ...closed, rings: [(closed.rings[0] ?? []).slice(0, 4)] };
     expect(buildingShadow(open, projection, [3, 10])?.pieces).toHaveLength(5);
     expect(buildingShadow(closed, projection, [3, 10])?.pieces).toHaveLength(5);
+  });
+
+  it("boxes each wall as makePiece does, and shares each moved corner between its two walls", () => {
+    for (const shape of SHAPES) {
+      for (const sun of SUNS) {
+        const shadow = buildingShadow(toBuilding(shape), projection, shadowOffset(shape.heightM, sun));
+        const pieces = shadow?.pieces ?? [];
+        for (const piece of pieces) {
+          expect(piece).toStrictEqual(makePiece(piece.rings, piece.convex));
+        }
+        // With no wall parallel to the offset, wall i's moved start is wall i - 1's moved end.
+        const walls = pieces.slice(1, 1 + (shape.rings[0]?.length ?? 0));
+        walls.forEach((wall, i) => {
+          const previous = walls[(i + walls.length - 1) % walls.length];
+          expect(wall.rings[0]?.[3]).toBe(previous?.rings[0]?.[2]);
+        });
+      }
+    }
   });
 
   it("skips edges parallel to the offset", () => {
