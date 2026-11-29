@@ -262,8 +262,8 @@ describe("checkedDecoder", () => {
   const entry = servedTile(TX, TY);
 
   it("passes a tile that matches its entry", () => {
-    const decode = checkedDecoder([entry], decodeTile, (tile) => tile.buildings.length === 1);
-    expect(decode(tileBytes(TX, TY), TX, TY).buildings).toHaveLength(1);
+    const decode = checkedDecoder([entry], decodeTile, (tile) => tile.count === 1);
+    expect(decode(tileBytes(TX, TY), TX, TY).count).toBe(1);
   });
 
   it("rejects a tile whose length, address, or content disagrees, or that isn't listed", () => {
@@ -272,7 +272,7 @@ describe("checkedDecoder", () => {
       mismatches += 1;
     };
     const entries = [entry, { ...entry, x: TX + 1 }];
-    const decode = checkedDecoder(entries, decodeTile, (tile) => tile.buildings.length === 2, onMismatch);
+    const decode = checkedDecoder(entries, decodeTile, (tile) => tile.count === 2, onMismatch);
     expect(() => decode(Uint8Array.from([...tileBytes(TX, TY), 0]), TX, TY)).toThrow(/byte length/);
     expect(() => decode(tileBytes(TX, TY), TX + 1, TY)).toThrow(/address/);
     expect(() => decode(tileBytes(TX, TY), TX, TY)).toThrow(/content/);

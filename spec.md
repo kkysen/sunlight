@@ -127,7 +127,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 ### On the map
 
 - **Tiles** (`src/tiles.ts`, `src/tileSource.ts`):
-  `decodeTile` decodes `SLB1` tiles into `Building`s.
+  `decodeTile` decodes `SLB1` tiles into flat typed arrays, read through `TileBuilding` views
+  (about 370 KB for one of the densest tiles, 65 KB on disk).
   The app loads `data/buildings/manifest.json`,
   then only the tiles and buildings whose shadows can reach the view (padded 10%),
   keeping 24 decoded tiles in memory.

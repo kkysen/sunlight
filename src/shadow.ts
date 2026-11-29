@@ -2,6 +2,7 @@ import { union } from "polygon-clipping";
 import type { Building } from "./buildings";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import { isSunUp, type SunPosition } from "./sun";
+import { TileBuilding, type DecodedTile } from "./tiles";
 
 /** A ring of local-meter points, not closed (the last point is not a repeat of the first). */
 export type MetricRing = MetricPoint[];
@@ -90,19 +91,16 @@ export function shadowDirection(sun: SunPosition): MetricPoint {
   return [Math.sin(bearing), Math.cos(bearing)];
 }
 
-/** Project a ring, dropping a repeated closing point and consecutive duplicates. */
-function projectRing(
-  ring: Array<[number, number]>,
-  projection: LocalProjection,
-): MetricRing | null {
-  const points: MetricRing = [];
-  for (const [lng, lat] of ring) {
-    const point = projection.project(lng, lat);
-    const previous = points[points.length - 1];
-    if (previous === undefined || previous[0] !== point[0] || previous[1] !== point[1]) {
-      points.push(point);
-    }
+/** Add `point` to `points` unless it repeats the last one. */
+function pushDistinct(points: MetricRing, point: MetricPoint): void {
+  const previous = points[points.length - 1];
+  if (previous === undefined || previous[0] !== point[0] || previous[1] !== point[1]) {
+    points.push(point);
   }
+}
+
+/** `points` without a repeated closing point, or null when fewer than 3 are left. */
+function closedRing(points: MetricRing): MetricRing | null {
   const first = points[0];
   const last = points[points.length - 1];
   if (points.length > 1 && first !== undefined && last !== undefined
@@ -110,6 +108,28 @@ function projectRing(
     points.pop();
   }
   return points.length >= 3 ? points : null;
+}
+
+/** Project a ring, dropping a repeated closing point and consecutive duplicates. */
+function projectRing(
+  ring: Array<[number, number]>,
+  projection: LocalProjection,
+): MetricRing | null {
+  const points: MetricRing = [];
+  for (const [lng, lat] of ring) {
+    pushDistinct(points, projection.project(lng, lat));
+  }
+  return closedRing(points);
+}
+
+/** {@link projectRing} of ring `r` of a decoded tile, read from the tile's arrays. */
+function projectTileRing(building: TileBuilding, r: number, projection: LocalProjection): MetricRing | null {
+  const { pointStarts, coords } = building.tile;
+  const points: MetricRing = [];
+  for (let p = pointStarts[r] ?? 0; p < (pointStarts[r + 1] ?? 0); p++) {
+    pushDistinct(points, projection.project(coords[2 * p] ?? 0, coords[2 * p + 1] ?? 0));
+  }
+  return closedRing(points);
 }
 
 /**
@@ -164,6 +184,9 @@ function wallPiece(a: MetricPoint, b: MetricPoint, c: MetricPoint, d: MetricPoin
  * It depends only on the projection, not on the sun.
  */
 export function buildingFootprint(building: Building, projection: LocalProjection): ShadowPiece | null {
+  if (building instanceof TileBuilding) {
+    return tileBuildingFootprint(building, projection);
+  }
   const [outerSource, ...holeSources] = building.rings;
   const outer = outerSource === undefined ? null : projectRing(outerSource, projection);
   if (outer === null) {
@@ -179,21 +202,50 @@ export function buildingFootprint(building: Building, projection: LocalProjectio
   return makePiece(rings);
 }
 
+/** {@link buildingFootprint} of a building of a decoded tile, read from the tile's arrays. */
+function tileBuildingFootprint(building: TileBuilding, projection: LocalProjection): ShadowPiece | null {
+  const { ringStarts } = building.tile;
+  const first = ringStarts[building.index] ?? 0;
+  const end = ringStarts[building.index + 1] ?? 0;
+  const outer = first < end ? projectTileRing(building, first, projection) : null;
+  if (outer === null) {
+    return null;
+  }
+  const rings: MetricRing[] = [outer];
+  for (let r = first + 1; r < end; r++) {
+    const hole = projectTileRing(building, r, projection);
+    if (hole !== null) {
+      rings.push(hole);
+    }
+  }
+  return makePiece(rings);
+}
+
 /**
  * Footprints already projected, kept across the shadows of several suns (a route plan's time slices):
  * for each projection origin, each building's {@link buildingFootprint}.
  * Its pieces are then shared by those suns' shadows, and must not be changed.
  */
-export type FootprintCache = Map<string, Map<Building, ShadowPiece | null>>;
+export type FootprintCache = Map<string, OriginFootprints>;
+
+/**
+ * One projection origin's footprints in a {@link FootprintCache}.
+ * A tile's buildings are keyed by their tile and index, since a tile makes a new `TileBuilding` each time it's read;
+ * any other building is keyed by the object itself.
+ */
+interface OriginFootprints {
+  tiles: Map<DecodedTile, Array<ShadowPiece | null | undefined>>;
+  others: Map<Building, ShadowPiece | null>;
+}
 
 /** The footprints of `cache` for `projection`'s origin, made empty when there are none yet. */
-function footprintsFor(cache: FootprintCache, projection: LocalProjection): Map<Building, ShadowPiece | null> {
+function footprintsFor(cache: FootprintCache, projection: LocalProjection): OriginFootprints {
   // `-0` and `0` give the same key, though `lng - (-0)` and `lng - 0` differ in sign when `lng` is `-0`:
   // that only matters at longitude 0, far from this data.
   const key = `${projection.refLng},${projection.refLat}`;
   let footprints = cache.get(key);
   if (footprints === undefined) {
-    footprints = new Map();
+    footprints = { tiles: new Map(), others: new Map() };
     cache.set(key, footprints);
   }
   return footprints;
@@ -373,12 +425,26 @@ export function projectionFor(buildings: readonly Building[], options: ShadowOpt
   let minLat = Infinity;
   let maxLng = -Infinity;
   let maxLat = -Infinity;
+  const extend = (lng: number, lat: number): void => {
+    minLng = Math.min(minLng, lng);
+    minLat = Math.min(minLat, lat);
+    maxLng = Math.max(maxLng, lng);
+    maxLat = Math.max(maxLat, lat);
+  };
   for (const building of buildings) {
+    if (building instanceof TileBuilding) {
+      // The outer ring's points, read from the tile's arrays.
+      const { ringStarts, pointStarts, coords } = building.tile;
+      const first = ringStarts[building.index] ?? 0;
+      if (first < (ringStarts[building.index + 1] ?? 0)) {
+        for (let p = pointStarts[first] ?? 0; p < (pointStarts[first + 1] ?? 0); p++) {
+          extend(coords[2 * p] ?? 0, coords[2 * p + 1] ?? 0);
+        }
+      }
+      continue;
+    }
     for (const [lng, lat] of building.rings[0] ?? []) {
-      minLng = Math.min(minLng, lng);
-      minLat = Math.min(minLat, lat);
-      maxLng = Math.max(maxLng, lng);
-      maxLat = Math.max(maxLat, lat);
+      extend(lng, lat);
     }
   }
   if (minLng > maxLng) {
@@ -403,11 +469,34 @@ export function buildingShadows(
   }
   const footprints = cache === undefined ? null : footprintsFor(cache, projection);
   const shadows: BuildingShadow[] = [];
+  // A tile's buildings come together, so the last tile's footprints are kept at hand.
+  let lastTile: DecodedTile | null = null;
+  let lastTileFootprints: Array<ShadowPiece | null | undefined> = [];
   for (const building of buildings) {
-    let footprint = footprints?.get(building);
-    if (footprint === undefined) {
+    let footprint: ShadowPiece | null | undefined;
+    if (footprints === null) {
       footprint = buildingFootprint(building, projection);
-      footprints?.set(building, footprint);
+    } else if (building instanceof TileBuilding) {
+      if (building.tile !== lastTile) {
+        lastTile = building.tile;
+        let tileFootprints = footprints.tiles.get(lastTile);
+        if (tileFootprints === undefined) {
+          tileFootprints = new Array<ShadowPiece | null | undefined>(lastTile.count);
+          footprints.tiles.set(lastTile, tileFootprints);
+        }
+        lastTileFootprints = tileFootprints;
+      }
+      footprint = lastTileFootprints[building.index];
+      if (footprint === undefined) {
+        footprint = buildingFootprint(building, projection);
+        lastTileFootprints[building.index] = footprint;
+      }
+    } else {
+      footprint = footprints.others.get(building);
+      if (footprint === undefined) {
+        footprint = buildingFootprint(building, projection);
+        footprints.others.set(building, footprint);
+      }
     }
     if (footprint !== null) {
       shadows.push(footprintShadow(footprint, shadowOffset(building.heightM, sun, maxShadowLengthM)));

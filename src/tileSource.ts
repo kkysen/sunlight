@@ -177,9 +177,9 @@ export function buildingsReaching(
   const tanAltitude = Math.tan((sun.altitudeDeg * Math.PI) / 180);
   const [unitLng, unitLat] = offsetDegrees(1, { ...sun, altitudeDeg: 45 }, Infinity, lat);
   for (const tile of tiles) {
-    const { bounds } = tile;
-    tile.buildings.forEach((building, i) => {
-      const length = Math.min(building.heightM / tanAltitude, maxShadowLengthM);
+    const { bounds, heights } = tile;
+    for (let i = 0; i < heights.length; i++) {
+      const length = Math.min((heights[i] ?? 0) / tanAltitude, maxShadowLengthM);
       const box: Bounds = {
         west: bounds[4 * i] ?? 0,
         south: bounds[4 * i + 1] ?? 0,
@@ -187,9 +187,9 @@ export function buildingsReaching(
         north: bounds[4 * i + 3] ?? 0,
       };
       if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)) {
-        result.push(building);
+        result.push(tile.building(i));
       }
-    });
+    }
   }
   return result;
 }

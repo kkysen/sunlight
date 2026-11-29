@@ -7,7 +7,9 @@ import {
   lngToTileX,
   TILE_UNITS,
 } from "./tiles";
+import type { Building } from "./buildings";
 import { readLocal } from "./localTiles";
+import { buildingFootprint, buildingShadows, mergedShadow, projectionFor, type FootprintCache } from "./shadow";
 import { encode, svarint, varint } from "./testTiles";
 
 const TX = 9650;
@@ -33,15 +35,15 @@ describe("varint helpers", () => {
 describe("decodeTile", () => {
   it("decodes the header and an empty tile", () => {
     const tile = decodeTile(encode(TX, TY, []));
-    expect(tile).toMatchObject({ z: 15, x: TX, y: TY, buildings: [] });
+    expect(tile).toMatchObject({ z: 15, x: TX, y: TY, count: 0 });
     expect(tile.bounds.length).toBe(0);
   });
 
   it("decodes a square with exact coordinates and height", () => {
     const ring: Array<[number, number]> = [[100, 200], [100, 300], [200, 300], [200, 200]];
     const tile = decodeTile(encode(TX, TY, [[125, [[ring]]]]));
-    expect(tile.buildings).toHaveLength(1);
-    const [building] = tile.buildings;
+    expect(tile.allBuildings()).toHaveLength(1);
+    const [building] = tile.allBuildings();
     expect(building?.heightM).toBeCloseTo(12.5, 12);
     expect(building?.rings).toEqual([ring.map(([x, y]) => lngLat(x, y))]);
     const [west, north] = lngLat(100, 200);
@@ -59,13 +61,13 @@ describe("decodeTile", () => {
       [1, [[other]]],
     ]));
     // The two-part building becomes two entries of the same height.
-    expect(tile.buildings.map((b) => b.heightM)).toEqual([300, 300, 0.1]);
-    expect(tile.buildings[0]?.rings).toEqual([
+    expect(tile.allBuildings().map((b) => b.heightM)).toEqual([300, 300, 0.1]);
+    expect(tile.allBuildings()[0]?.rings).toEqual([
       outer.map(([x, y]) => lngLat(x, y)),
       hole.map(([x, y]) => lngLat(x, y)),
     ]);
-    expect(tile.buildings[1]?.rings).toEqual([part2.map(([x, y]) => lngLat(x, y))]);
-    expect(tile.buildings[2]?.rings).toEqual([other.map(([x, y]) => lngLat(x, y))]);
+    expect(tile.allBuildings()[1]?.rings).toEqual([part2.map(([x, y]) => lngLat(x, y))]);
+    expect(tile.allBuildings()[2]?.rings).toEqual([other.map(([x, y]) => lngLat(x, y))]);
     // Bounds come from the outer ring only.
     const [west, north] = lngLat(-500, -40);
     const [east, south] = lngLat(70_000, 900);
@@ -76,7 +78,7 @@ describe("decodeTile", () => {
     const big = 2 ** 40 + 3;
     const ring: Array<[number, number]> = [[big, 0], [big + 1, 0], [big + 1, 1]];
     const tile = decodeTile(encode(TX, TY, [[10, [[ring]]]]));
-    expect(tile.buildings[0]?.rings[0]?.[0]).toEqual(lngLat(big, 0));
+    expect(tile.allBuildings()[0]?.rings[0]?.[0]).toEqual(lngLat(big, 0));
   });
 
   it("rejects a bad magic, truncation, and trailing bytes", () => {
@@ -86,6 +88,47 @@ describe("decodeTile", () => {
     expect(() => decodeTile(badMagic)).toThrow(/not an SLB1/);
     expect(() => decodeTile(good.subarray(0, good.length - 1))).toThrow(/truncated/);
     expect(() => decodeTile(Uint8Array.from([...good, 0]))).toThrow(/trailing/);
+  });
+});
+
+describe("TileBuilding", () => {
+  const outer: Array<[number, number]> = [[0, 0], [400, 0], [400, 300], [400, 300], [0, 300], [0, 0]];
+  const hole: Array<[number, number]> = [[100, 100], [200, 100], [200, 200]];
+  const sliver: Array<[number, number]> = [[500, 500], [600, 500], [500, 500]];
+  const bytes = encode(TX, TY, [
+    [125, [[outer, hole, sliver], [[[900, 900], [950, 900], [950, 980]]]]],
+    [40, [[[[2000, 2000], [2000, 2000]]], []]],
+  ]);
+  const tile = decodeTile(bytes);
+
+  it("is a new view each time, whose footprint a cache keeps by tile and index", () => {
+    expect(tile.count).toBe(4);
+    expect(tile.building(1)).not.toBe(tile.building(1));
+    expect(tile.building(1)).toEqual(tile.building(1));
+    expect(() => tile.building(4)).toThrow(RangeError);
+    const cache: FootprintCache = new Map();
+    const projection = projectionFor(tile.allBuildings(), {});
+    const sun = { azimuthDeg: 200, altitudeDeg: 30 };
+    const first = buildingShadows(tile.allBuildings(), projection, sun, undefined, cache);
+    const again = buildingShadows(tile.allBuildings(), projection, sun, undefined, cache);
+    expect(first).toHaveLength(2);
+    expect(again?.map((shadow) => shadow.pieces[0])).toEqual(first?.map((shadow) => shadow.pieces[0]));
+    again?.forEach((shadow, i) => expect(shadow.pieces[0]).toBe(first?.[i]?.pieces[0]));
+    // Another decoding of the same bytes is another tile, with footprints of its own.
+    const otherShadows = buildingShadows(decodeTile(bytes).allBuildings(), projection, sun, undefined, cache);
+    expect(otherShadows?.map((shadow) => shadow.pieces[0])).toEqual(first?.map((shadow) => shadow.pieces[0]));
+    expect(otherShadows?.[0]?.pieces[0]).not.toBe(first?.[0]?.pieces[0]);
+  });
+
+  it("has the same footprints and drawn shadows as plain buildings with its rings", () => {
+    const views = tile.allBuildings();
+    const plain = views.map((b): Building => ({ rings: b.rings, heightM: b.heightM }));
+    const projection = projectionFor(plain, {});
+    expect(projectionFor(views, {}).refLng).toBe(projection.refLng);
+    expect(projectionFor(views, {}).refLat).toBe(projection.refLat);
+    expect(views.map((b) => buildingFootprint(b, projection))).toEqual(plain.map((b) => buildingFootprint(b, projection)));
+    const sun = { azimuthDeg: 200, altitudeDeg: 30 };
+    expect(mergedShadow(views, sun)).toEqual(mergedShadow(plain, sun));
   });
 });
 
@@ -129,7 +172,7 @@ describe("a real tile", () => {
     }
     const tile = decodeTile(bytes);
     expect([tile.z, tile.x, tile.y]).toEqual([15, x, y]);
-    expect(tile.buildings.length).toBeGreaterThanOrEqual(Number(buildings));
+    expect(tile.allBuildings().length).toBeGreaterThanOrEqual(Number(buildings));
     let west = Infinity;
     let south = Infinity;
     for (let i = 0; i < tile.bounds.length; i += 4) {
@@ -139,11 +182,25 @@ describe("a real tile", () => {
     // Manifest bounds cover holes too, but outer rings hold every vertex of their holes.
     expect(west).toBeCloseTo(gridToLng(Number(x) * TILE_UNITS + Number(minX)), 9);
     expect(south).toBeCloseTo(gridToLat(Number(y) * TILE_UNITS + Number(maxY)), 9);
-    for (const building of tile.buildings) {
+    for (const building of tile.allBuildings()) {
       expect(building.heightM).toBeGreaterThan(0);
       for (const ring of building.rings) {
         expect(ring.length).toBeGreaterThanOrEqual(3);
       }
+    }
+  });
+
+  it("draws the same shadows from its buildings as from plain copies (skipped without local tiles)", async (context) => {
+    // Midtown's towers, the first 200 in the tile's order (neighbors, along a Z-order curve).
+    const bytes = await readLocal(`15/${lngToTileX(-73.9855)}/${latToTileY(40.758)}.bin`);
+    if (bytes === null) {
+      context.skip();
+      return;
+    }
+    const views = decodeTile(bytes).allBuildings().slice(0, 200);
+    const plain = views.map((b): Building => ({ rings: b.rings, heightM: b.heightM }));
+    for (const sun of [{ azimuthDeg: 200, altitudeDeg: 30 }, { azimuthDeg: 260, altitudeDeg: 8 }]) {
+      expect(mergedShadow(views, sun, { maxShadowLengthM: 1000 })).toEqual(mergedShadow(plain, sun, { maxShadowLengthM: 1000 }));
     }
   });
 });

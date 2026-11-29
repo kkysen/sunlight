@@ -1,6 +1,6 @@
 /**
  * A building footprint extruded to a height.
- * A future tile decoder produces these.
+ * Decoded tiles give `TileBuilding`s (`src/tiles.ts`), which read their rings and height from the tile's arrays.
  */
 export interface Building {
   /**
