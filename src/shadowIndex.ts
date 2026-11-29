@@ -147,8 +147,6 @@ export function createShadowIndex(
   };
 }
 
-type Interval = [start: number, end: number];
-
 /** Smallest gap between consecutive crossings that is worth testing, as a segment fraction. */
 const MIN_PARAMETER_GAP = 1e-12;
 
@@ -195,7 +193,7 @@ const CLEARANCE_M = 1e-3;
  * With a low sun, a short segment passes the bounding-box test of many long, thin swept walls
  * that it doesn't touch, and this rules them out far more cheaply than cutting the segment by every edge.
  */
-function clearOfConvex(a: MetricPoint, b: MetricPoint, ring: MetricRing, winding: 1 | -1): boolean {
+function clearOfConvex(ax: number, ay: number, bx: number, by: number, ring: MetricRing, winding: 1 | -1): boolean {
   let previous = ring[ring.length - 1];
   for (const current of ring) {
     if (previous !== undefined) {
@@ -205,8 +203,8 @@ function clearOfConvex(a: MetricPoint, b: MetricPoint, ring: MetricRing, winding
       // negative outside the edge (to its right when counterclockwise).
       // `|sx| + |sy|` is at least that length, so the clearance is never less than asked.
       const tolerance = -CLEARANCE_M * (Math.abs(sx) + Math.abs(sy));
-      if (winding * (sx * (a[1] - previous[1]) - sy * (a[0] - previous[0])) < tolerance
-          && winding * (sx * (b[1] - previous[1]) - sy * (b[0] - previous[0])) < tolerance) {
+      if (winding * (sx * (ay - previous[1]) - sy * (ax - previous[0])) < tolerance
+          && winding * (sx * (by - previous[1]) - sy * (bx - previous[0])) < tolerance) {
         return true;
       }
     }
@@ -216,24 +214,47 @@ function clearOfConvex(a: MetricPoint, b: MetricPoint, ring: MetricRing, winding
 }
 
 /**
- * Parameter intervals of the segment `a + t * (b - a)`, t in [0, 1], that lie inside the piece.
+ * Intervals of the segment's parameter, as starts and ends at the same position in two arrays,
+ * the first `count` of which are in use.
+ * Shade queries run hundreds of thousands of times per route, so they reuse a few of these
+ * instead of allocating an array per interval.
+ */
+interface Intervals {
+  starts: number[];
+  ends: number[];
+  count: number;
+}
+
+function intervals(): Intervals {
+  return { starts: [], ends: [], count: 0 };
+}
+
+function addInterval(out: Intervals, start: number, end: number): void {
+  out.starts[out.count] = start;
+  out.ends[out.count] = end;
+  out.count++;
+}
+
+/**
+ * Add to `out` the parameter intervals of the segment `a + t * (b - a)`, t in [0, 1], that lie inside the piece.
  * Holes are respected (even-odd over all rings).
  * The segment is cut at every crossing with a ring edge,
  * and each stretch between crossings is inside or outside as a whole, judged at its midpoint.
  * A stretch running exactly along an edge is a measure-zero tie decided by float noise.
  */
 function pieceIntervals(
-  a: MetricPoint,
-  b: MetricPoint,
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
   piece: ShadowPiece,
-  out: Interval[],
+  out: Intervals,
 ): void {
-  const [ax, ay] = a;
-  if (piece.convex !== undefined && clearOfConvex(a, b, piece.rings[0] ?? [], piece.convex)) {
+  if (piece.convex !== undefined && clearOfConvex(ax, ay, bx, by, piece.rings[0] ?? [], piece.convex)) {
     return;
   }
-  const rx = b[0] - ax;
-  const ry = b[1] - ay;
+  const rx = bx - ax;
+  const ry = by - ay;
   // The crossings found, in a buffer reused across calls: this runs millions of times per window.
   const cuts = crossingsBuffer;
   cuts[0] = 0;
@@ -273,7 +294,7 @@ function pieceIntervals(
     }
     const mid = (start + end) / 2;
     if (insideRings(ax + mid * rx, ay + mid * ry, piece.rings)) {
-      out.push([start, end]);
+      addInterval(out, start, end);
     }
   }
 }
@@ -287,80 +308,139 @@ const crossingsBuffer: number[] = [];
 /** Most intervals {@link mergeIntervals} sorts by insertion, which takes time quadratic in their number. */
 const MAX_INSERTION_SORT = 64;
 
-/** Possibly overlapping intervals merged into disjoint ones, in order. */
-function mergeIntervals(intervals: Interval[]): Interval[] {
+/** Possibly overlapping intervals merged, in place, into disjoint ones in order. */
+function mergeIntervals(found: Intervals): void {
+  const { starts, ends, count } = found;
   // By start: insertion sort is faster than `Array.prototype.sort` for the few a segment usually has.
   // Any order of equal starts merges the same.
-  if (intervals.length > MAX_INSERTION_SORT) {
-    intervals.sort((p, q) => p[0] - q[0]);
+  if (count > MAX_INSERTION_SORT) {
+    const pairs = starts.slice(0, count).map((start, i): [number, number] => [start, ends[i] as number]);
+    pairs.sort((p, q) => p[0] - q[0]);
+    pairs.forEach(([start, end], i) => {
+      starts[i] = start;
+      ends[i] = end;
+    });
   } else {
-    for (let i = 1; i < intervals.length; i++) {
-      const interval = intervals[i] as Interval;
+    for (let i = 1; i < count; i++) {
+      const start = starts[i] as number;
+      const end = ends[i] as number;
       let j = i;
-      while (j > 0 && (intervals[j - 1] as Interval)[0] > interval[0]) {
-        intervals[j] = intervals[j - 1] as Interval;
+      while (j > 0 && (starts[j - 1] as number) > start) {
+        starts[j] = starts[j - 1] as number;
+        ends[j] = ends[j - 1] as number;
         j--;
       }
-      intervals[j] = interval;
+      starts[j] = start;
+      ends[j] = end;
     }
   }
-  const merged: Interval[] = [];
-  let current: Interval | undefined;
-  for (const [start, end] of intervals) {
-    if (current === undefined || start > current[1]) {
-      current = [start, end];
-      merged.push(current);
-    } else if (end > current[1]) {
-      current[1] = end;
+  // Merged intervals are written over the sorted ones, never ahead of the one being read.
+  let merged = 0;
+  for (let i = 0; i < count; i++) {
+    const start = starts[i] as number;
+    const end = ends[i] as number;
+    if (merged === 0 || start > (ends[merged - 1] as number)) {
+      starts[merged] = start;
+      ends[merged] = end;
+      merged++;
+    } else if (end > (ends[merged - 1] as number)) {
+      ends[merged - 1] = end;
     }
   }
-  return merged;
+  found.count = merged;
 }
 
-/** Total length covered by a set of possibly overlapping intervals. */
-function coveredLength(intervals: Interval[]): number {
-  return mergeIntervals(intervals).reduce((total, [start, end]) => total + end - start, 0);
+/** Total length covered by a set of possibly overlapping intervals, which it merges. */
+function coveredLength(found: Intervals): number {
+  mergeIntervals(found);
+  let total = 0;
+  for (let i = 0; i < found.count; i++) {
+    // Summed as `(total + end) - start`, the order this has always added in, so the sum is the same to the bit.
+    total = total + (found.ends[i] as number) - (found.starts[i] as number);
+  }
+  return total;
 }
 
-/** A stretch of the segment under one tree's shadow, and the share of sun that tree blocks. */
-type TreeInterval = [start: number, end: number, opacity: number];
+/** Stretches of the segment under trees' shadows, with the share of sun each tree blocks at the same position. */
+interface TreeIntervals extends Intervals {
+  opacities: number[];
+}
+
+/** Scratch space for {@link combinedShade}: 0, 1, and every interval's ends, sorted. */
+let cutsBuffer = new Float64Array(64);
 
 /**
  * Shade along the segment, as a fraction of its length, from building shadows and tree shadows:
  * a stretch in a building's shadow counts fully, and elsewhere a stretch under trees counts as
  * the share of sun they block together, `1 - product(1 - opacity)`, so shade never adds past 1.
  */
-function combinedShade(buildingIntervals: Interval[], treeIntervals: TreeInterval[]): number {
-  const covered = mergeIntervals(buildingIntervals);
-  const cuts = [0, 1];
-  for (const [start, end] of covered) {
-    cuts.push(start, end);
+function combinedShade(buildingIntervals: Intervals, treeIntervals: TreeIntervals): number {
+  mergeIntervals(buildingIntervals);
+  const covered = buildingIntervals;
+  const size = 2 + 2 * (covered.count + treeIntervals.count);
+  if (cutsBuffer.length < size) {
+    cutsBuffer = new Float64Array(Math.max(size, 2 * cutsBuffer.length));
   }
-  for (const [start, end] of treeIntervals) {
-    cuts.push(start, end);
+  let n = 0;
+  cutsBuffer[n++] = 0;
+  cutsBuffer[n++] = 1;
+  for (let i = 0; i < covered.count; i++) {
+    cutsBuffer[n++] = covered.starts[i] as number;
+    cutsBuffer[n++] = covered.ends[i] as number;
   }
-  cuts.sort((p, q) => p - q);
+  for (let i = 0; i < treeIntervals.count; i++) {
+    cutsBuffer[n++] = treeIntervals.starts[i] as number;
+    cutsBuffer[n++] = treeIntervals.ends[i] as number;
+  }
+  // Numerically, as the comparator sort before did; the cuts hold no NaN or -0 for the orders to differ on.
+  const cuts = cutsBuffer.subarray(0, n).sort();
   let shade = 0;
-  for (let i = 0; i + 1 < cuts.length; i++) {
+  for (let i = 0; i + 1 < n; i++) {
     const start = cuts[i] as number;
     const end = cuts[i + 1] as number;
     if (end - start <= MIN_PARAMETER_GAP) {
       continue;
     }
     const mid = (start + end) / 2;
-    if (covered.some(([s, e]) => s <= mid && mid <= e)) {
+    let inBuilding = false;
+    for (let j = 0; j < covered.count; j++) {
+      if ((covered.starts[j] as number) <= mid && mid <= (covered.ends[j] as number)) {
+        inBuilding = true;
+        break;
+      }
+    }
+    if (inBuilding) {
       shade += end - start;
       continue;
     }
     let light = 1;
-    for (const [s, e, opacity] of treeIntervals) {
-      if (s <= mid && mid <= e) {
-        light *= 1 - opacity;
+    for (let j = 0; j < treeIntervals.count; j++) {
+      if ((treeIntervals.starts[j] as number) <= mid && mid <= (treeIntervals.ends[j] as number)) {
+        light *= 1 - (treeIntervals.opacities[j] as number);
       }
     }
     shade += (end - start) * (1 - light);
   }
   return shade;
+}
+
+/** The stretches {@link shadedFractionBetween} finds, reused across calls. */
+const buildingFound = intervals();
+const treeFound: TreeIntervals = { ...intervals(), opacities: [] };
+
+/** R-tree hits, collected by {@link collectHit} instead of into a new array per query. */
+let hitBuffer = new Uint32Array(64);
+let hitCount = 0;
+
+/** A Flatbush filter that records each hit in {@link hitBuffer} and keeps none in the result array. */
+function collectHit(hit: number): boolean {
+  if (hitCount === hitBuffer.length) {
+    const grown = new Uint32Array(2 * hitBuffer.length);
+    grown.set(hitBuffer);
+    hitBuffer = grown;
+  }
+  hitBuffer[hitCount++] = hit;
+  return false;
 }
 
 /**
@@ -378,34 +458,54 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
   if (index.allShade) {
     return 1;
   }
+  if (index.tree === null && index.treeTree === null) {
+    return 0;
+  }
+  return shadedFractionBetween(
+    index.projection.project(segment.from[0], segment.from[1]),
+    index.projection.project(segment.to[0], segment.to[1]),
+    index,
+  );
+}
+
+/**
+ * {@link shadedFraction} of the segment from `a` to `b`, already in the index's local meters,
+ * so a path of many segments projects each of its points once.
+ */
+export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: ShadowIndex): number {
+  if (index.allShade) {
+    return 1;
+  }
   const tree = index.tree;
   if (tree === null && index.treeTree === null) {
     return 0;
   }
-  const a = index.projection.project(segment.from[0], segment.from[1]);
-  const b = index.projection.project(segment.to[0], segment.to[1]);
-  const intervals: Interval[] = [];
-  const degenerate = a[0] === b[0] && a[1] === b[1];
-  const minX = Math.min(a[0], b[0]);
-  const minY = Math.min(a[1], b[1]);
-  const maxX = Math.max(a[0], b[0]);
-  const maxY = Math.max(a[1], b[1]);
+  const [ax, ay] = a;
+  const [bx, by] = b;
+  const degenerate = ax === bx && ay === by;
+  const minX = Math.min(ax, bx);
+  const minY = Math.min(ay, by);
+  const maxX = Math.max(ax, bx);
+  const maxY = Math.max(ay, by);
   // The R-tree finds the shadows whose boxes in its frame come within `CLEARANCE_M` of the segment's.
   // The rest lie farther than that from it, so they would add no stretch.
   // The building stretches are merged, so the order the R-tree finds them in doesn't matter.
   const [ux, uy] = index.along;
-  const au = a[0] * ux + a[1] * uy;
-  const av = a[1] * ux - a[0] * uy;
-  const bu = b[0] * ux + b[1] * uy;
-  const bv = b[1] * ux - b[0] * uy;
-  const hits = tree === null ? [] : tree.search(
+  const au = ax * ux + ay * uy;
+  const av = ay * ux - ax * uy;
+  const bu = bx * ux + by * uy;
+  const bv = by * ux - bx * uy;
+  hitCount = 0;
+  tree?.search(
     Math.min(au, bu) - CLEARANCE_M,
     Math.min(av, bv) - CLEARANCE_M,
     Math.max(au, bu) + CLEARANCE_M,
     Math.max(av, bv) + CLEARANCE_M,
+    collectHit,
   );
-  for (const hit of hits) {
-    const shadow = index.shadows[hit];
+  buildingFound.count = 0;
+  for (let h = 0; h < hitCount; h++) {
+    const shadow = index.shadows[hitBuffer[h] as number];
     if (shadow === undefined) {
       continue;
     }
@@ -419,21 +519,21 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
         continue;
       }
       if (degenerate) {
-        if (insideRings(a[0], a[1], piece.rings)) {
+        if (insideRings(ax, ay, piece.rings)) {
           return 1;
         }
       } else {
-        pieceIntervals(a, b, piece, intervals);
+        pieceIntervals(ax, ay, bx, by, piece, buildingFound);
       }
     }
   }
   // In the order of `treeShadows`, not the R-tree's, so the product of their light comes out the same,
   // to the last bit, from an index over just some of the same trees in the same order
   // (as a route's slice indexes only the trees near the walks it allows).
-  const treeHits = index.treeTree === null
-    ? []
-    : index.treeTree.search(minX, minY, maxX, maxY).sort((p, q) => p - q);
-  const treeIntervals: TreeInterval[] = [];
+  hitCount = 0;
+  index.treeTree?.search(minX, minY, maxX, maxY, collectHit);
+  const treeHits = hitBuffer.subarray(0, hitCount).sort();
+  treeFound.count = 0;
   let light = 1;
   for (const hit of treeHits) {
     const shadow = index.treeShadows[hit];
@@ -441,14 +541,14 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
       continue;
     }
     if (degenerate) {
-      if (insideRings(a[0], a[1], shadow.piece.rings)) {
+      if (insideRings(ax, ay, shadow.piece.rings)) {
         light *= 1 - shadow.opacity;
       }
     } else {
-      const found: Interval[] = [];
-      pieceIntervals(a, b, shadow.piece, found);
-      for (const [start, end] of found) {
-        treeIntervals.push([start, end, shadow.opacity]);
+      const first = treeFound.count;
+      pieceIntervals(ax, ay, bx, by, shadow.piece, treeFound);
+      for (let i = first; i < treeFound.count; i++) {
+        treeFound.opacities[i] = shadow.opacity;
       }
     }
   }
@@ -456,8 +556,8 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
     return 1 - light;
   }
   // Float noise in the crossing parameters can push the sum a hair past 1.
-  if (treeIntervals.length === 0) {
-    return Math.min(1, coveredLength(intervals));
+  if (treeFound.count === 0) {
+    return Math.min(1, coveredLength(buildingFound));
   }
-  return Math.min(1, combinedShade(intervals, treeIntervals));
+  return Math.min(1, combinedShade(buildingFound, treeFound));
 }

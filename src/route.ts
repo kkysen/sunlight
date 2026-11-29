@@ -1,4 +1,4 @@
-import { shadedFraction, type ShadowIndex } from "./shadowIndex";
+import { shadedFractionBetween, type ShadowIndex } from "./shadowIndex";
 import { gridToLat, gridToLng } from "./tiles";
 import type { WalkGraph } from "./walkGraph";
 import { ALWAYS_SHADED } from "./walkTiles";
@@ -125,14 +125,15 @@ function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
   const geometry = graph.edgeGeometry[edge] ?? [];
   let shaded = 0;
   let total = 0;
-  let from: [number, number] = [gridToLng(geometry[0] ?? 0), gridToLat(geometry[1] ?? 0)];
+  // Each point projected once, though it ends one segment and starts the next.
+  let from = index.projection.project(gridToLng(geometry[0] ?? 0), gridToLat(geometry[1] ?? 0));
   for (let i = 2; i + 1 < geometry.length; i += 2) {
     const X = geometry[i] ?? 0;
     const Y = geometry[i + 1] ?? 0;
-    const to: [number, number] = [gridToLng(X), gridToLat(Y)];
+    const to = index.projection.project(gridToLng(X), gridToLat(Y));
     const units = Math.hypot(X - (geometry[i - 2] ?? 0), Y - (geometry[i - 1] ?? 0));
     if (units > 0) {
-      shaded += units * shadedFraction({ from, to }, index);
+      shaded += units * shadedFractionBetween(from, to, index);
       total += units;
     }
     from = to;
