@@ -504,7 +504,10 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
     collectHit,
   );
   buildingFound.count = 0;
-  for (let h = 0; h < hitCount; h++) {
+  // Once one piece covers the whole segment, the rest can only add stretches inside `[0, 1]`,
+  // which merge into it to the same `[0, 1]`, so they aren't cut.
+  // With a low sun, a sidewalk segment is often wholly inside several overlapping pieces of each building's shadow.
+  shadows: for (let h = 0; h < hitCount; h++) {
     const shadow = index.shadows[hitBuffer[h] as number];
     if (shadow === undefined) {
       continue;
@@ -523,7 +526,14 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
           return 1;
         }
       } else {
+        const first = buildingFound.count;
         pieceIntervals(ax, ay, bx, by, piece, buildingFound);
+        if (buildingFound.count === first + 1 && buildingFound.starts[first] === 0 && buildingFound.ends[first] === 1) {
+          buildingFound.starts[0] = 0;
+          buildingFound.ends[0] = 1;
+          buildingFound.count = 1;
+          break shadows;
+        }
       }
     }
   }
