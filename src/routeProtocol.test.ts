@@ -14,6 +14,7 @@ const route = {
   type: "route",
   id: 1,
   line: [[-73.98, 40.75], [-73.97, 40.76]],
+  shortestLine: [[-73.98, 40.75], [-73.97, 40.76]],
   lengthM: 1200,
   targetM: 600,
   shortestLengthM: 1100,

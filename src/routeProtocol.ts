@@ -56,7 +56,7 @@ export function isRouteResponse(value: unknown): value is RouteResponse {
   }
   switch (record["type"]) {
     case "route":
-      return Array.isArray(record["line"])
+      return Array.isArray(record["line"]) && Array.isArray(record["shortestLine"])
         && ["lengthM", "targetM", "shortestLengthM", "shortestTargetM", "failedTiles", "loadMs", "routeMs"]
           .every((key) => isFiniteNumber(record[key]))
         && isOptionalWindow(record["window"]);

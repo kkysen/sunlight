@@ -71,6 +71,8 @@ export type RoutePlan =
   | {
     type: "route";
     line: Array<[number, number]>;
+    /** The shortest route's line, drawn for comparison; the same as `line` when the route is the shortest. */
+    shortestLine: Array<[number, number]>;
     lengthM: number;
     targetM: number;
     shortestLengthM: number;
@@ -213,6 +215,7 @@ export async function planRoute(
     return {
       type: "route",
       line: routeLine(graph, choice.route),
+      shortestLine: routeLine(graph, choice.shortest),
       lengthM: choice.route.lengthM,
       targetM: choice.route.targetM,
       shortestLengthM: choice.shortest.lengthM,
@@ -252,6 +255,7 @@ export async function planRoute(
   return {
     type: "route",
     line: routeLine(graph, choice.route),
+    shortestLine: routeLine(graph, choice.shortest),
     lengthM: choice.route.lengthM,
     targetM: choice.route.targetM,
     shortestLengthM: choice.shortest.lengthM,

@@ -18,6 +18,9 @@ import { isRouteResponse, type RouteRequest, type RouteResponse } from "./routeP
 
 const SOURCE_ID = "sunlight-route";
 const LAYER_ID = "sunlight-route";
+/** The shortest route, drawn faintly under the chosen one. */
+const SHORTEST_SOURCE_ID = "sunlight-route-shortest";
+const SHORTEST_LAYER_ID = "sunlight-route-shortest";
 const COLORS: Record<RouteMode, string> = { sun: "#e8890c", shade: "#2b59c3" };
 
 /** Largest detour on the slider, and its default, in percent. */
@@ -38,6 +41,11 @@ const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
 export function defaultMode(date: Date): RouteMode {
   const month = date.getMonth() + 1;
   return month >= 5 && month <= 9 ? "shade" : "sun";
+}
+
+/** Whether two lines pass through the same points. */
+export function sameLine(a: Array<[number, number]>, b: Array<[number, number]>): boolean {
+  return a.length === b.length && a.every((point, i) => point[0] === b[i]?.[0] && point[1] === b[i]?.[1]);
 }
 
 function distanceM(a: [number, number], b: [number, number]): number {
@@ -198,6 +206,7 @@ export function addRouting(
   /** The best departure the "Use" button would pick, or null while it's hidden. */
   let betterMs: number | null = null;
   let source: maplibregl.GeoJSONSource | null = null;
+  let shortestSource: maplibregl.GeoJSONSource | null = null;
 
   const destinationMarker = new maplibregl.Marker({ color: "#c0392b" });
   /** Shown only when the start is the map center, so it's clear where the route starts. */
@@ -230,6 +239,7 @@ export function addRouting(
 
   function clearLine(): void {
     source?.setData(EMPTY);
+    shortestSource?.setData(EMPTY);
     useButton.hidden = true;
     betterMs = null;
   }
@@ -275,6 +285,13 @@ export function addRouting(
           geometry: { type: "LineString", coordinates: response.line },
           properties: {},
         });
+        shortestSource?.setData(sameLine(response.line, response.shortestLine)
+          ? EMPTY
+          : {
+            type: "Feature",
+            geometry: { type: "LineString", coordinates: response.shortestLine },
+            properties: {},
+          });
         betterMs = betterDeparture(response);
         useButton.hidden = betterMs === null;
         if (betterMs !== null) {
@@ -382,6 +399,15 @@ export function addRouting(
 
   map.once("load", () => {
     map.addSource(SOURCE_ID, { type: "geojson", data: EMPTY });
+    // Neutral gray and faint, so it reads on the light and dark map styles and under the route.
+    map.addSource(SHORTEST_SOURCE_ID, { type: "geojson", data: EMPTY });
+    map.addLayer({
+      id: SHORTEST_LAYER_ID,
+      type: "line",
+      source: SHORTEST_SOURCE_ID,
+      layout: { "line-join": "round", "line-cap": "round" },
+      paint: { "line-color": "#666", "line-width": 3, "line-opacity": 0.5 },
+    });
     map.addLayer({
       id: LAYER_ID,
       type: "line",
@@ -390,6 +416,7 @@ export function addRouting(
       paint: { "line-color": COLORS[mode], "line-width": 5, "line-opacity": 0.9 },
     });
     source = map.getSource<maplibregl.GeoJSONSource>(SOURCE_ID) ?? null;
+    shortestSource = map.getSource<maplibregl.GeoJSONSource>(SHORTEST_SOURCE_ID) ?? null;
     if (destination !== null) {
       plan();
     }

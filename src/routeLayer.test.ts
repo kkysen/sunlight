@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { betterDeparture, describeRoute, formatClock } from "./routeLayer";
+import { betterDeparture, describeRoute, formatClock, sameLine } from "./routeLayer";
 import type { RouteResponse } from "./routeProtocol";
 
 type RouteOk = RouteResponse & { type: "route" };
@@ -11,6 +11,7 @@ function route(overrides: Partial<RouteOk> = {}): RouteOk {
     id: 1,
     type: "route",
     line: [],
+    shortestLine: [],
     lengthM: 2500,
     targetM: 625,
     shortestLengthM: 2400,
@@ -75,5 +76,13 @@ describe("describeRoute", () => {
     const none = route({ lengthOnly: "noShadowData", window: { departureMs: at(13, 0), departures: [firstDeparture] } });
     expect(describeRoute(none, "sun")).toBe("2.5 km · 32 min · no shadow data, so the shortest route");
     expect(betterDeparture(none)).toBeNull();
+  });
+});
+
+describe("sameLine", () => {
+  it("compares every point", () => {
+    expect(sameLine([[1, 2], [3, 4]], [[1, 2], [3, 4]])).toBe(true);
+    expect(sameLine([[1, 2], [3, 4]], [[1, 2], [3, 5]])).toBe(false);
+    expect(sameLine([[1, 2]], [[1, 2], [3, 4]])).toBe(false);
   });
 });
