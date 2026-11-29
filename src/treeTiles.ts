@@ -15,6 +15,7 @@ import {
   type Fetch,
   type ReachManifest,
   type TileExtent,
+  type TileGetter,
 } from "./tileSource";
 import { gridToLat, gridToLng, Reader, TILE_UNITS, TILE_ZOOM } from "./tiles";
 import { EQUAL_AREA } from "./treeShadow";
@@ -191,14 +192,14 @@ export function treeOvershootM(radiusM: number, lengthM: number): number {
  * The tree manifest as {@link tilesReaching} takes it: trees' tops stand in for the buildings' heights,
  * and each tile's content grows by the largest crown's {@link treeOvershootM}.
  */
-export function treeReachManifest(trees: TreeData): ReachManifest {
+export function treeReachManifest(trees: Pick<TreeData, "manifest">): ReachManifest {
   const { maxTopM, maxRadiusM, tiles } = trees.manifest;
   return { maxHeightM: maxTopM, tiles, slackM: (lengthM) => treeOvershootM(maxRadiusM, lengthM) };
 }
 
 /** Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it. */
 export async function treesForArea(
-  data: TreeData,
+  data: { manifest: TreeManifest; tiles: TileGetter<DecodedTreeTile> },
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,

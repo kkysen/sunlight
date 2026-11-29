@@ -197,6 +197,39 @@ export function buildingsReaching(
 /** Fetches one tile's bytes, or rejects. */
 export type TileFetcher = (x: number, y: number) => Promise<Uint8Array>;
 
+/** What reading decoded tiles needs: a {@link TileCache}, or a {@link heldTiles} over one. */
+export interface TileGetter<T> {
+  get(x: number, y: number): Promise<T>;
+}
+
+/**
+ * Tiles from `source`, each kept once read, for one task that reads the same tiles again and again.
+ * A route's shadow slices each read all the tiles reaching its area, often more than the cache holds,
+ * so through the cache alone each slice would fetch and decode them all again.
+ * Failed reads are not kept, so the next read tries again, as with the cache.
+ * Drop it when the task ends, to free the tiles the cache no longer holds.
+ */
+export function heldTiles<T>(source: TileGetter<T>): TileGetter<T> {
+  const held = new Map<string, Promise<T>>();
+  return {
+    get(x, y) {
+      const key = `${x}/${y}`;
+      const kept = held.get(key);
+      if (kept !== undefined) {
+        return kept;
+      }
+      const loading = source.get(x, y);
+      loading.catch(() => {
+        if (held.get(key) === loading) {
+          held.delete(key);
+        }
+      });
+      held.set(key, loading);
+      return loading;
+    },
+  };
+}
+
 /**
  * A bounded least-recently-used cache of decoded tiles,
  * sharing one fetch between concurrent requests for the same tile.
@@ -362,6 +395,12 @@ export function versionedTileFetcher(dataUrl: string, version: string, fetchFn: 
   };
 }
 
+/** What {@link buildingsForArea} needs: a manifest and its tiles (a {@link BuildingData}, or held tiles over one). */
+export interface BuildingSource {
+  manifest: Manifest;
+  tiles: TileGetter<DecodedTile>;
+}
+
 /** Buildings that can shade an area, and how many of the tiles needed couldn't be loaded. */
 export interface AreaBuildings {
   buildings: Building[];
@@ -371,7 +410,7 @@ export interface AreaBuildings {
 
 /** Fetch (or reuse) every tile reaching `area` and pick the buildings whose shadows reach it. */
 export async function buildingsForArea(
-  data: BuildingData,
+  data: BuildingSource,
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,

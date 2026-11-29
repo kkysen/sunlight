@@ -17,8 +17,10 @@ import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition, type SunPosition } from "./sun";
 import {
   buildingsForArea,
+  heldTiles,
   tilesReaching,
   type BuildingData,
+  type BuildingSource,
   type Bounds,
   type TileCache,
   type TileExtent,
@@ -247,13 +249,15 @@ export async function planRoute(
   const ends = addEndpoints(graph, start, end);
   const shadeArea = edgeArea(graph, area);
   const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
+  // The slices read mostly the same tiles, often more than the caches hold: keep them for this plan.
+  const planTrees = trees === null ? null : { manifest: trees.manifest, tiles: heldTiles(trees.tiles) };
   /** The building and tree shadows of one slice, and the sheds. */
-  const shadowIndex = async (data: BuildingData, slice: number): Promise<ShadowIndex> => {
+  const shadowIndex = async (data: BuildingSource, slice: number): Promise<ShadowIndex> => {
     const sun = sunAt(slice);
     const buildingsStartMs = performance.now();
     const [found, foundTrees] = await Promise.all([
       buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M),
-      trees === null ? [] : treesForArea(trees, shadeArea, sun, MAX_DRAWN_SHADOW_M).then((areaTrees) => areaTrees.trees),
+      planTrees === null ? [] : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M).then((areaTrees) => areaTrees.trees),
     ]);
     const shadowsStartMs = performance.now();
     t.buildingsMs += shadowsStartMs - buildingsStartMs;
@@ -288,6 +292,7 @@ export async function planRoute(
     const stepSlices = 1;
     const departures = Math.floor(windowMs / (stepSlices * SLICE_S * 1000)) + 1;
     const departureAt = (k: number): number => departureMs + k * stepSlices * SLICE_S * 1000;
+    const planBuildings = { manifest: buildings.manifest, tiles: heldTiles(buildings.tiles) };
     let indexMs = 0;
     const indexAt = async (slice: number): Promise<ShadowIndex> => {
       const sun = sunAt(slice);
@@ -296,7 +301,7 @@ export async function planRoute(
         return createShadowIndex([], sun, { reference: { lng: centerLng, lat: centerLat } });
       }
       const indexStartMs = performance.now();
-      const index = await shadowIndex(buildings, slice);
+      const index = await shadowIndex(planBuildings, slice);
       indexMs += performance.now() - indexStartMs;
       return index;
     };
@@ -334,9 +339,10 @@ export async function planRoute(
     if (await checkpoint()) {
       return null;
     }
+    const planBuildings = { manifest: buildings.manifest, tiles: heldTiles(buildings.tiles) };
     const indexes: ShadowIndex[] = [];
     for (let slice = 0; slice < slices; slice++) {
-      indexes.push(await shadowIndex(buildings, slice));
+      indexes.push(await shadowIndex(planBuildings, slice));
     }
     shade = edgeShadeFromIndexes(graph, indexes, stats);
   }

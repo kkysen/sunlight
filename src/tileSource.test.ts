@@ -7,6 +7,7 @@ import {
   DATA_FAILURE_RETRY_MS,
   DATA_MISMATCH_RECHECK_MS,
   DATA_RECHECK_MS,
+  heldTiles,
   loadBuildingData,
   manifestVersion,
   parseManifest,
@@ -165,6 +166,34 @@ describe("TileCache", () => {
     await cache.get(3, 0);
     expect(fetched).toEqual(["1/0", "2/0", "3/0", "3/0", "2/0", "3/0"]);
     expect(cache.size).toBe(2);
+  });
+});
+
+describe("heldTiles", () => {
+  it("keeps every tile read, past the cache's capacity, and retries failures", async () => {
+    const fetched: string[] = [];
+    let failNext = true;
+    const cache = new TileCache((x, y) => {
+      fetched.push(`${x}/${y}`);
+      if (x === 3 && failNext) {
+        failNext = false;
+        return Promise.reject(new Error("offline"));
+      }
+      return Promise.resolve(tileBytes(x, y));
+    }, 1, decodeTile);
+    const held = heldTiles(cache);
+
+    const first = await held.get(1, 0);
+    await held.get(2, 0); // Pushes 1 out of the cache, but not out of `held`.
+    expect(await held.get(1, 0)).toBe(first);
+    await expect(held.get(3, 0)).rejects.toThrow("offline");
+    await held.get(3, 0); // Retried.
+    await held.get(3, 0);
+    await held.get(2, 0);
+    expect(fetched).toEqual(["1/0", "2/0", "3/0", "3/0"]);
+    // The cache itself still holds only one, so a new `heldTiles` reads 1 again.
+    await heldTiles(cache).get(1, 0);
+    expect(fetched).toEqual(["1/0", "2/0", "3/0", "3/0", "1/0"]);
   });
 });
 
