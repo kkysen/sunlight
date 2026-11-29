@@ -1,7 +1,7 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
 import { layerBelow, MIN_SHADOW_ZOOM } from "./shadowLayer";
-import { loadShedData, type ShedData } from "./sheds";
+import { loadShedData, SHED_FAILURE_RETRY_MS, type ShedData } from "./sheds";
 
 /** Sidewalk sheds on the map: a band along the sidewalk in front of each building with one. */
 
@@ -28,8 +28,13 @@ function toGeoJson(data: ShedData): FeatureCollection<Polygon> {
  */
 export function addShedLayer(map: MapLibreMap): void {
   let started = false;
+  let failedMs: number | null = null;
   const load = (): void => {
     if (started || map.getZoom() < MIN_SHADOW_ZOOM) {
+      return;
+    }
+    // After a failure, e.g. offline, the next view retries, but not more than once per wait.
+    if (failedMs !== null && Date.now() - failedMs < SHED_FAILURE_RETRY_MS) {
       return;
     }
     started = true;
@@ -38,6 +43,8 @@ export function addShedLayer(map: MapLibreMap): void {
         map.getSource<GeoJSONSource>(SOURCE_ID)?.setData(toGeoJson(data));
       })
       .catch((error: unknown) => {
+        started = false;
+        failedMs = Date.now();
         console.warn("no sidewalk sheds:", error);
       });
   };
