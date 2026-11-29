@@ -37,6 +37,12 @@ export function createMap(container: HTMLElement): { map: maplibregl.Map; geoloc
     showUserLocation: true,
   });
   map.addControl(geolocate);
+  // The first fix zooms in to you; later ones only re-center, keeping the zoom.
+  // Zooming doesn't stop tracking (only a pan does),
+  // so zooming to the fix's accuracy on every update undid every zoom out.
+  geolocate.once("geolocate", () => {
+    geolocate.options.zoomToUserAccuracy = false;
+  });
   // Start tracking on open, so the app finds you without a tap.
   map.once("load", () => {
     geolocate.trigger();

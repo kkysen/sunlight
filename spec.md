@@ -16,6 +16,7 @@ using MapLibre GL JS.
   Map controls stay clear of the notch and home indicator (safe-area insets).
 - **Location:** MapLibre's `GeolocateControl`, with high accuracy,
   starts tracking you as soon as the map loads.
+  The first fix zooms in to you; later fixes keep the map centered on you at whatever zoom you chose.
 - **Sun** (`src/sun.ts`):
   `sunPosition(date, lat, lng)` gives the sun's azimuth
   (compass degrees, 0 = north, clockwise) and altitude (degrees above the horizon),
