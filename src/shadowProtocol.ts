@@ -47,6 +47,7 @@ export type ShadowResponse =
     /** Tree shadows, one entry per opacity; empty without tree data. */
     trees: TreeShade[];
     buildings: number;
+    /** The trees drawn: at most `MAX_TREES`, the largest crowns when more are in view. */
     treeCount: number;
     failedTiles: number;
     ms: number;

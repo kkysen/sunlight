@@ -59,8 +59,9 @@ function treeData(): Promise<TreeData> {
   }
   if (trees === null) {
     const loading = loadTreeData(TREES_URL);
-    loading.catch(() => {
+    loading.catch((error: unknown) => {
       if (trees === loading) {
+        console.warn("tree data failed to load; retrying in 5 minutes", error);
         treesFailedAt = performance.now();
       }
     });
@@ -98,7 +99,7 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   const start = performance.now();
   const merged = mergedShadow(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
   // Above `MAX_TREES` the largest crowns are drawn: they shade the most ground.
-  // A full sort takes about 20 ms for the 90,000 trees of a whole-borough view.
+  // A full sort takes about 22 ms for 89,000 trees in a 4 km wide view of Park Slope.
   const drawnTrees = foundTrees.trees.length > MAX_TREES
     ? [...foundTrees.trees].sort((a, b) => b.radiusM - a.radiusM).slice(0, MAX_TREES)
     : foundTrees.trees;
@@ -111,7 +112,7 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
     polygons: merged.allShade ? [] : merged.polygons,
     trees: treeShade,
     buildings: found.buildings.length,
-    treeCount: foundTrees.trees.length,
+    treeCount: drawnTrees.length,
     failedTiles: found.failedTiles + foundTrees.failedTiles,
     ms: performance.now() - start,
   };
