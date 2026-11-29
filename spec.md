@@ -149,7 +149,9 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Sidewalk sheds** (`src/shedLayer.ts`): from zoom 15, the map draws each shed's band
   as a faint scaffolding-brown fill (0.3) with a thin edge, above the shadows and under the base map's buildings and labels.
   `data/sheds/sheds.json` loads the first time the map reaches zoom 15,
-  and after a failed load the next view retries, at most once every 5 minutes;
+  and after a failed load the next view retries, at most once every 5 minutes.
+  Like routing, it reloads the file daily for a page left open and drops a copy over two weeks old,
+  so the map shows the sheds that routes count;
   without it (none deployed, offline, or over two weeks old), the map just has no sheds.
 - **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
   serves locally built tiles, and likewise `public/data/walk` for `.scratch/walk/tiles`

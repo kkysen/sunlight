@@ -50,6 +50,8 @@ describe("shedDataSource", () => {
   const dataAt = (fetched: string): ShedData => ({ ...parseShedData(file), fetched });
   const start = Date.parse("2026-11-28T12:00:00Z");
 
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
+
   it("reloads after a day, keeps the old copy when that fails, and drops it past the age limit", async () => {
     let nowMs = start;
     let calls = 0;
@@ -63,11 +65,15 @@ describe("shedDataSource", () => {
     await get();
     expect(calls).toBe(1);
     nowMs += SHED_RELOAD_MS;
+    // The usable copy comes back at once while the reload runs.
+    expect((await get())?.fetched).toBe(first?.fetched);
+    await settle();
     expect((await get())?.fetched).toBe(new Date(nowMs).toISOString());
     expect(calls).toBe(2);
     failing = true;
     nowMs += SHED_RELOAD_MS;
     expect((await get())?.fetched).toBe(new Date(nowMs - SHED_RELOAD_MS).toISOString());
+    await settle();
     expect(calls).toBe(3);
     // The failure is remembered for a few minutes.
     nowMs += SHED_FAILURE_RETRY_MS - 1;
@@ -75,9 +81,17 @@ describe("shedDataSource", () => {
     expect(calls).toBe(3);
     nowMs += 1;
     await get();
+    await settle();
     expect(calls).toBe(4);
     // Past the age limit the old copy is not used.
     nowMs += MAX_SHED_AGE_MS;
+    expect(await get()).toBeNull();
+  });
+
+  it("gives null when the loader throws instead of rejecting", async () => {
+    const get = shedDataSource(() => {
+      throw new Error("bad URL");
+    }, () => start);
     expect(await get()).toBeNull();
   });
 

@@ -130,8 +130,9 @@ export const SHED_FAILURE_RETRY_MS = 5 * 60 * 1000;
  * A getter for the shed data that keeps it fresh for a long-lived page or worker.
  * It reloads once the copy is more than {@link SHED_RELOAD_MS} old, and after a failed load
  * waits {@link SHED_FAILURE_RETRY_MS} before trying again, so a missing file costs one request per wait.
+ * While a usable copy is held, the reload runs in the background and the copy is returned at once.
  * A copy whose `fetched` time is past {@link MAX_SHED_AGE_MS} is dropped, so a failed reload then gives null.
- * Never rejects.
+ * Never rejects, even if `load` throws.
  */
 export function shedDataSource(
   load: (nowMs: number) => Promise<ShedData>,
@@ -153,7 +154,8 @@ export function shedDataSource(
     const fresh = current !== null && nowMs - current.loadedMs < SHED_RELOAD_MS;
     const waiting = failedMs !== null && nowMs - failedMs < SHED_FAILURE_RETRY_MS;
     if (!fresh && !waiting) {
-      inFlight ??= load(nowMs)
+      inFlight ??= Promise.resolve()
+        .then(() => load(nowMs))
         .then((data) => {
           current = { data, loadedMs: nowMs };
           failedMs = null;
@@ -164,7 +166,9 @@ export function shedDataSource(
         .finally(() => {
           inFlight = null;
         });
-      await inFlight;
+      if (usable() === null) {
+        await inFlight;
+      }
     }
     return usable();
   };

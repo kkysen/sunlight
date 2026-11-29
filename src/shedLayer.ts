@@ -1,7 +1,7 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
 import { layerBelow, MIN_SHADOW_ZOOM } from "./shadowLayer";
-import { loadShedData, SHED_FAILURE_RETRY_MS, type ShedData } from "./sheds";
+import { loadShedData, shedDataSource, type ShedData } from "./sheds";
 
 /** Sidewalk sheds on the map: a band along the sidewalk in front of each building with one. */
 
@@ -24,29 +24,30 @@ function toGeoJson(data: ShedData): FeatureCollection<Polygon> {
 
 /**
  * Draw the sheds from zoom 15, like the shadows, loading them the first time the map gets there.
+ * Like routing, the map reloads them daily for a page left open, retries a failed load after a wait,
+ * and drops a copy that grew too old, so the map shows the sheds routes count.
  * Without shed data (none deployed, offline, or too old) the map just has no sheds.
  */
 export function addShedLayer(map: MapLibreMap): void {
-  let started = false;
-  let failedMs: number | null = null;
+  const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
+  let shown: ShedData | null = null;
+  let warned = false;
   const load = (): void => {
-    if (started || map.getZoom() < MIN_SHADOW_ZOOM) {
+    if (map.getZoom() < MIN_SHADOW_ZOOM) {
       return;
     }
-    // After a failure, e.g. offline, the next view retries, but not more than once per wait.
-    if (failedMs !== null && Date.now() - failedMs < SHED_FAILURE_RETRY_MS) {
-      return;
-    }
-    started = true;
-    loadShedData(SHEDS_URL)
-      .then((data) => {
-        map.getSource<GeoJSONSource>(SOURCE_ID)?.setData(toGeoJson(data));
-      })
-      .catch((error: unknown) => {
-        started = false;
-        failedMs = Date.now();
-        console.warn("no sidewalk sheds:", error);
-      });
+    void shedData().then((data) => {
+      if (data === null && !warned) {
+        warned = true;
+        console.warn("no sidewalk sheds");
+      }
+      if (data !== shown) {
+        shown = data;
+        map.getSource<GeoJSONSource>(SOURCE_ID)?.setData(
+          data === null ? { type: "FeatureCollection", features: [] } : toGeoJson(data),
+        );
+      }
+    });
   };
   map.once("load", () => {
     map.addSource(SOURCE_ID, { type: "geojson", data: { type: "FeatureCollection", features: [] } });

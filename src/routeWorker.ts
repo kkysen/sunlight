@@ -61,7 +61,8 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   const buildings: BuildingData | null = await buildingData().catch(() => null);
   // Without tree data, routes count building shade only.
   const trees: TreeData | null = await treeData().catch(() => null);
-  // Without shed data (none built, or offline before it was cached), sheds just don't count.
+  // `shedData` never rejects: without a usable copy (none built, offline, or too old) it gives null,
+  // and sheds just don't count.
   const sheds: ShedData | null = await shedData();
   const plan = await planRoute(walk, buildings, request, superseded, trees, sheds);
   return plan === null ? null : { ...plan, id };
