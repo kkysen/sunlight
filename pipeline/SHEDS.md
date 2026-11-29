@@ -5,7 +5,12 @@ which the app counts as shade at any hour and draws on the map.
 Sheds go up and come down every week,
 so unlike the building, walking, and tree tiles they aren't in the data release:
 the Pages workflow (`.github/workflows/pages.yml`) rebuilds them on every deploy and once a day.
-If a build fails, that deploy has no sheds (the app works without them, and ignores a copy over two weeks old).
+Each good build is also saved as `sheds.json` on the data release (replacing the last one),
+and if a build fails, that deploy ships the saved copy instead.
+With none saved, the deploy has no sheds (the app works without them, and ignores a copy over two weeks old).
+A copy is saved only after typecheck, tests, and the build pass, by a separate job that alone can write to the release.
+When `data-release` moves to a new tag, that release has no `sheds.json` until the next good build,
+so a failed build in that window deploys no sheds.
 GitHub turns a scheduled workflow off after 60 days without activity in the repo;
 re-enable it on the Actions page if sheds stop updating.
 

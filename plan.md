@@ -17,6 +17,8 @@ Once something is built, it moves to [`spec.md`](spec.md).
   The deploy workflow downloads the current release into the site before building.
   Sidewalk sheds, which change weekly, are the exception:
   the workflow builds them from that day's permits, and runs daily for them.
+  A separate job, the only one that can write to the release, saves each good build there as `sheds.json`
+  (after typecheck, tests, and the build pass), to deploy if a later shed build fails.
 - **Caching:**
   - Locally, pipelines keep their downloads and skip re-downloading
     while the source is unchanged, and skip rebuilding while inputs and code are unchanged.

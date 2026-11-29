@@ -20,6 +20,9 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.data.outputs.tag }}
+      sheds: ${{ steps.sheds.outcome }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -55,16 +58,43 @@ jobs:
             tar -xzf "$RUNNER_TEMP/$asset.tar.gz" -C "public/data/$dir"
           done
       # Sidewalk sheds come from today's permits, not the release (`pipeline/SHEDS.md`).
-      # Never from the data cache: a failed fetch deploys no sheds rather than old ones,
-      # and the app works without them.
+      # Never from the data cache. A good build is saved to the data release as `sheds.json`
+      # by the `save-sheds` job (this job only reads, so the code it runs can't write to the repo);
+      # a failed one deploys that last good copy instead (the app ignores one over 14 days old),
+      # and with no saved copy the deploy has no sheds, which the app works without.
       - run: rm -rf public/data/sheds
       - uses: astral-sh/setup-uv@v10.4.0
       - id: sheds
         continue-on-error: true
-        # A stalled Socrata fetch fails the step (so no sheds) instead of hanging the job.
+        # A stalled Socrata fetch fails the step (so the saved copy deploys) instead of hanging the job.
         timeout-minutes: 20
         working-directory: pipeline
         run: uv run --frozen python shed_build.py ../public/data/walk ../public/data/sheds
+      # Handed to `save-sheds`, which runs only after typecheck, tests, and the build pass.
+      - if: steps.sheds.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: sheds
+          path: public/data/sheds/sheds.json
+      - if: steps.sheds.outcome != 'success'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.data.outputs.tag }}
+        run: |
+          # The failed build may have left a partial directory.
+          rm -rf public/data/sheds
+          mkdir -p public/data/sheds
+          if gh release download "$TAG" --pattern sheds.json --dir public/data/sheds; then
+            echo "The shed build failed: deploying the last good sheds.json from release $TAG."
+          # A `save-sheds` that stopped between deleting the old copy and renaming the new one
+          # leaves only `sheds.json.new`.
+          elif gh release download "$TAG" --pattern sheds.json.new --dir public/data/sheds; then
+            mv public/data/sheds/sheds.json.new public/data/sheds/sheds.json
+            echo "The shed build failed: deploying the last good sheds.json.new from release $TAG."
+          else
+            echo "The shed build failed and release $TAG has no sheds.json: deploying without sheds."
+          fi
       - run: bun run typecheck
       - run: bun run test
       - run: bun run build
@@ -72,6 +102,35 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: dist
+
+  # Saves a good `sheds.json` to the data release. The only job with `contents: write`,
+  # and it runs no repo code or dependencies, so a compromised one can't reach the token.
+  # Only on `main` (push or schedule), so a manual run of another branch can't replace the copy.
+  # Not needed by `deploy`, but a failure shows as a failed job (e.g. if releases become immutable).
+  # The new copy goes up under another name first, so a failed upload never removes the saved one.
+  save-sheds:
+    needs: build
+    if: github.ref == 'refs/heads/main' && needs.build.outputs.sheds == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ needs.build.outputs.tag }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: sheds
+      - run: |
+          mv sheds.json sheds.json.new
+          gh release upload "$TAG" sheds.json.new --clobber --repo "$GITHUB_REPOSITORY"
+      - run: |
+          # Not found is fine: the release may have no saved copy yet.
+          gh release delete-asset "$TAG" sheds.json --yes --repo "$GITHUB_REPOSITORY" || echo "No old sheds.json to delete."
+      - run: |
+          id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" -q '.assets[] | select(.name=="sheds.json.new") | .id')"
+          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" -f name=sheds.json
+          echo "Saved the new sheds.json to release $TAG."
 
   deploy:
     needs: build

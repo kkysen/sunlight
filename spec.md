@@ -274,7 +274,8 @@ into bands over the sidewalks in front of those buildings; see [`pipeline/SHEDS.
   permits don't say which sides a shed runs along, so it covers all of them.
   4,773 sheds faced a mapped sidewalk.
 - **Freshness:** sheds change weekly, so they aren't in the data release:
-  CI rebuilds `sheds.json` on every deploy and once a day (see "Deployment").
+  CI rebuilds `sheds.json` on every deploy and once a day (see "Deployment"),
+  and keeps the last good one on the data release as a fallback.
 - **Size:** one file for the city, 1.1 MB (273 KB gzipped).
 
 ## Development
@@ -295,7 +296,9 @@ Before building, it downloads the data release named in `data-release`
 (`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, and `tree-tiles.tar.gz`)
 into `public/data/buildings/`, `public/data/walk/`, and `public/data/trees/`, cached in CI by that tag.
 Then it builds `public/data/sheds/sheds.json` from that day's shed permits (`pipeline/shed_build.py`, with `uv`);
-if that fails, the deploy goes on without sheds.
+on `main`, once typecheck, tests, and the build pass, a separate job (the only one that can write to the release)
+uploads that `sheds.json` to the data release, replacing the last one without a gap.
+If the build fails, the deploy ships that saved copy instead, or no sheds if there is none.
 It also runs every day at 11:23 UTC, so the sheds stay current without a new data release.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.
