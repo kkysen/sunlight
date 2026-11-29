@@ -1,0 +1,71 @@
+import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
+import type { Feature, FeatureCollection, Polygon } from "geojson";
+import { layerBelow, MIN_SHADOW_ZOOM } from "./shadowLayer";
+import { loadShedData, type ShedData } from "./sheds";
+
+/** Sidewalk sheds on the map: a band along the sidewalk in front of each building with one. */
+
+const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
+const SOURCE_ID = "sunlight-sheds";
+const FILL_LAYER_ID = "sunlight-sheds";
+const LINE_LAYER_ID = "sunlight-sheds-edge";
+/** Scaffolding brown, apart from the shadows' blue-gray and the route's colors. */
+const SHED_COLOR = "#9a6a2f";
+
+function toGeoJson(data: ShedData): FeatureCollection<Polygon> {
+  const features: Array<Feature<Polygon>> = data.polygons.map((polygon) => ({
+    type: "Feature",
+    properties: {},
+    // GeoJSON rings are closed.
+    geometry: { type: "Polygon", coordinates: polygon.map((ring) => [...ring, ring[0] ?? [0, 0]]) },
+  }));
+  return { type: "FeatureCollection", features };
+}
+
+/**
+ * Draw the sheds from zoom 15, like the shadows, loading them the first time the map gets there.
+ * Without shed data (none deployed, offline, or too old) the map just has no sheds.
+ */
+export function addShedLayer(map: MapLibreMap): void {
+  let started = false;
+  const load = (): void => {
+    if (started || map.getZoom() < MIN_SHADOW_ZOOM) {
+      return;
+    }
+    started = true;
+    loadShedData(SHEDS_URL)
+      .then((data) => {
+        map.getSource<GeoJSONSource>(SOURCE_ID)?.setData(toGeoJson(data));
+      })
+      .catch((error: unknown) => {
+        console.warn("no sidewalk sheds:", error);
+      });
+  };
+  map.once("load", () => {
+    map.addSource(SOURCE_ID, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
+    // Above the shadows (added before this), under the base map's buildings and labels.
+    const below = layerBelow(map);
+    map.addLayer(
+      {
+        id: FILL_LAYER_ID,
+        type: "fill",
+        source: SOURCE_ID,
+        minzoom: MIN_SHADOW_ZOOM,
+        paint: { "fill-color": SHED_COLOR, "fill-opacity": 0.3 },
+      },
+      below,
+    );
+    map.addLayer(
+      {
+        id: LINE_LAYER_ID,
+        type: "line",
+        source: SOURCE_ID,
+        minzoom: MIN_SHADOW_ZOOM,
+        paint: { "line-color": SHED_COLOR, "line-opacity": 0.6, "line-width": 1 },
+      },
+      below,
+    );
+    load();
+    map.on("moveend", load);
+  });
+}

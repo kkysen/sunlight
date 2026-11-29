@@ -4,6 +4,7 @@ import { formatDepartureLabel, getDepartureDate, getDepartureMs, onDepartureChan
 import { createMap } from "./map";
 import { addRouting } from "./routeLayer";
 import { addShadowLayer } from "./shadowLayer";
+import { addShedLayer } from "./shedLayer";
 import { sunPosition } from "./sun";
 import { addSunPanel } from "./sunPanel";
 import "./style.css";
@@ -21,6 +22,7 @@ const sunPanel = addSunPanel(panels);
 const shadows = addShadowLayer(map, (note) => {
   sunPanel.setNote(note);
 });
+addShedLayer(map);
 
 const SUN_UPDATE_INTERVAL_MS = 60_000;
 

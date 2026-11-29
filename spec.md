@@ -144,9 +144,14 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   about 0.19 in full leaf and 0.1 under bare branches, so they're faint from late November to mid-April.
   The shadows follow the "Leave" date's leaves as well as its sun.
   Without tree data, only building shadows are drawn.
+- **Sidewalk sheds** (`src/shedLayer.ts`): from zoom 15, the map draws each shed's band
+  as a faint scaffolding-brown fill (0.3) with a thin edge, above the shadows and under the base map's buildings and labels.
+  `data/sheds/sheds.json` loads the first time the map reaches zoom 15;
+  without it (none deployed, offline, or over two weeks old), the map just has no sheds.
 - **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
   serves locally built tiles, and likewise `public/data/walk` for `.scratch/walk/tiles`
   and `public/data/trees` for `.scratch/trees/tiles`
+  and `public/data/sheds` for `.scratch/sheds/out`
   (`public/data/` is gitignored).
 
 ### Geometry

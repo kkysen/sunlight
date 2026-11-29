@@ -54,7 +54,7 @@ function paddedBounds(map: MapLibreMap): Bounds {
 }
 
 /** Under the base map's buildings and labels, above its land, water, and roads. */
-function layerBelow(map: MapLibreMap): string | undefined {
+export function layerBelow(map: MapLibreMap): string | undefined {
   if (map.getLayer("building") !== undefined) {
     return "building";
   }
