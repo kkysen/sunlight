@@ -1,10 +1,12 @@
 """Tests of matching a shed's building to the sidewalks it covers: `uv run python -m unittest shed_test`."""
 
 import unittest
+import urllib.error
+from unittest import mock
 
 import shapely
 
-from shed_build import shed_cover
+from shed_build import fetch_json, shed_cover
 
 # Plain meters as world units, to keep the numbers readable.
 MPU = 1.0
@@ -46,6 +48,22 @@ class ShedCoverTest(unittest.TestCase):
         found, sides = cover(self.building, [stub])
         self.assertIsNone(found)
         self.assertEqual(sides, 0)
+
+
+class FetchJsonTest(unittest.TestCase):
+    def test_does_not_retry_a_client_error(self) -> None:
+        error = urllib.error.HTTPError("http://x", 400, "Bad Request", {}, None)  # type: ignore[arg-type]
+        with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen:
+            with self.assertRaises(urllib.error.HTTPError):
+                fetch_json("http://x", {})
+        self.assertEqual(urlopen.call_count, 1)
+
+    def test_retries_too_many_requests(self) -> None:
+        error = urllib.error.HTTPError("http://x", 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
+        with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen, mock.patch("time.sleep"):
+            with self.assertRaises(RuntimeError):
+                fetch_json("http://x", {})
+        self.assertEqual(urlopen.call_count, 5)
 
 
 if __name__ == "__main__":

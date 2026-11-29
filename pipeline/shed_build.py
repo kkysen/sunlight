@@ -11,6 +11,7 @@ import argparse
 import json
 import math
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
@@ -44,6 +45,12 @@ def fetch_json(url: str, params: dict[str, str]) -> list[dict[str, object]]:
                 rows = json.loads(response.read().decode("utf-8"))
                 assert isinstance(rows, list)
                 return rows
+        except urllib.error.HTTPError as error:
+            # A rejected request (bad query, gone dataset) won't pass on a retry; only 429 is worth waiting out.
+            if 400 <= error.code < 500 and error.code != 429:
+                raise
+            print(f"retry {attempt + 1} after {error}", flush=True)
+            time.sleep(5 * (attempt + 1))
         except OSError as error:
             print(f"retry {attempt + 1} after {error}", flush=True)
             time.sleep(5 * (attempt + 1))
