@@ -91,11 +91,16 @@ class ShedCoverTest(unittest.TestCase):
         self.assertEqual(sides, 1)
 
     def test_needs_a_real_stretch_of_sidewalk(self) -> None:
-        # Only 2 m of path reaches into the band: a stub to a door, not a sidewalk along the wall.
-        stub = shapely.LineString([(10, -3), (10, -10)])
-        found, sides = cover(self.building, [stub])
+        # Only 2 m of path along the wall: too short to be a sidewalk.
+        short = shapely.LineString([(5, -3), (7, -3)])
+        found, sides = cover(self.building, [short])
         self.assertIsNone(found)
         self.assertEqual(sides, 0)
+        # Just over the minimum counts.
+        long_enough = shapely.LineString([(5, -3), (8.5, -3)])
+        found, sides = cover(self.building, [long_enough])
+        self.assertIsNotNone(found)
+        self.assertEqual(sides, 1)
 
 
 class WalkTilesTest(unittest.TestCase):
