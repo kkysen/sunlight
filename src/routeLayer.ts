@@ -402,7 +402,12 @@ export function addRouting(
 
   map.on("click", (event) => {
     // A tap on a marker is for the marker.
-    if (event.originalEvent.target instanceof Element && event.originalEvent.target.closest(".maplibregl-marker") !== null) {
+    // Only our own markers: the location control's accuracy circle is a marker too.
+    const target = event.originalEvent.target;
+    if (
+      target instanceof Node
+      && (destinationMarker.getElement().contains(target) || originMarker.getElement().contains(target))
+    ) {
       return;
     }
     destination = event.lngLat.toArray();
