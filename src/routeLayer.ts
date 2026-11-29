@@ -120,6 +120,14 @@ export function betterDeparture(response: RouteResponse & { type: "route" }): nu
   return window.departureMs === first.departureMs ? null : window.departureMs;
 }
 
+/** A route's status line inputs, fixed when it was planned, so a later pan or mode change doesn't alter it. */
+interface ShownRoute {
+  response: RouteResponse & { type: "route" };
+  mode: RouteMode;
+  from: [number, number];
+  fromMapCenter: boolean;
+}
+
 /**
  * Add the route panel, the route layer, and its worker.
  * `geolocate` is the map's location control, whose fixes are the route's start.
@@ -217,7 +225,9 @@ export function addRouting(
   /** The best departure the "Use" button would pick, or null while it's hidden. */
   let betterMs: number | null = null;
   /** The route the status line describes, or null when it says something else. */
-  let shownRoute: (RouteResponse & { type: "route" }) | null = null;
+  let shownRoute: ShownRoute | null = null;
+  /** The mode of the latest request, which a route response was planned with. */
+  let plannedMode: RouteMode = mode;
   let source: maplibregl.GeoJSONSource | null = null;
   let shortestSource: maplibregl.GeoJSONSource | null = null;
   /** Where the start marker was dropped, or null while the start follows your location. */
@@ -250,9 +260,8 @@ export function addRouting(
   }
 
   /** " · sun and shade barely differ" when the cached forecast says the departure hour is overcast. */
-  function overcastSuffix(departureMs: number): string {
-    const center = map.getCenter();
-    const clouds = cachedCloudCover(center.lat, center.lng, departureMs);
+  function overcastSuffix(departureMs: number, from: [number, number]): string {
+    const clouds = cachedCloudCover(from[1], from[0], departureMs);
     return clouds !== null && isOvercast(clouds) ? ` · ${OVERCAST_NOTE}` : "";
   }
 
@@ -262,11 +271,22 @@ export function addRouting(
   }
 
   function showRouteStatus(response: RouteResponse & { type: "route" }): void {
-    setStatus(describeRoute(response, mode)
-      + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now())
-      + (located === null && customStart === null ? " · from the map center" : "")
+    const from = plannedFrom ?? map.getCenter().toArray();
+    renderRouteStatus({
+      response,
+      mode: plannedMode,
+      from,
+      fromMapCenter: located === null && customStart === null,
+    });
+  }
+
+  function renderRouteStatus(route: ShownRoute): void {
+    const { response } = route;
+    setStatus(describeRoute(response, route.mode)
+      + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now(), route.from)
+      + (route.fromMapCenter ? " · from the map center" : "")
       + (response.failedTiles > 0 ? " · some map data missing" : ""));
-    shownRoute = response;
+    shownRoute = route;
   }
 
   function clearLine(): void {
@@ -285,6 +305,7 @@ export function addRouting(
     const from = customStart ?? located ?? plannedFrom ?? map.getCenter().toArray();
     originMarker.setLngLat(from).addTo(map);
     plannedFrom = from;
+    plannedMode = mode;
     useButton.hidden = true;
     betterMs = null;
     const windowMs = Number(flexSelect.value) * HOUR_MS;
@@ -504,7 +525,7 @@ export function addRouting(
     /** Redo the route's status line, without re-planning: the cloud forecast may have landed since. */
     refreshStatus: () => {
       if (shownRoute !== null) {
-        showRouteStatus(shownRoute);
+        renderRouteStatus(shownRoute);
       }
     },
   };
