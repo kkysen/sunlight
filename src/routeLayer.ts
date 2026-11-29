@@ -12,7 +12,7 @@ import {
   toInputValue,
 } from "./departure";
 import { WALK_SPEED_MPS, type RouteMode } from "./route";
-import { isRouteResponse, type RouteRequest, type RouteResponse } from "./routeProtocol";
+import { isRouteResponse, type RouteCancel, type RouteRequest, type RouteResponse } from "./routeProtocol";
 
 /**
  * Walking routes on the map: tap to set a destination, pick Sun or Shade and how far to detour,
@@ -456,6 +456,9 @@ export function addRouting(
 
   clearButton.addEventListener("click", () => {
     currentId += 1;
+    // Stop a window plan that's still running; its answer would be ignored anyway.
+    const cancel: RouteCancel = { type: "cancel" };
+    worker.postMessage(cancel);
     destination = null;
     followLocation();
     destinationMarker.remove();

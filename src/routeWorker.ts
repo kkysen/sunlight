@@ -1,5 +1,5 @@
 import { planRoute } from "./routePlanner";
-import { isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
+import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
 import { loadBuildingData, type BuildingData } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
@@ -69,11 +69,13 @@ void startLoading().walk.catch(() => undefined);
 
 let latest: RouteRequest | null = null;
 let running = false;
+/** Set by a cancel message while a request runs, so it aborts at its next check and posts nothing. */
+let cancelled = false;
 
 /** Let queued messages arrive, then say whether a newer request superseded this one. */
 async function superseded(): Promise<boolean> {
   await new Promise((resolve) => setTimeout(resolve, 0));
-  return latest !== null;
+  return latest !== null || cancelled;
 }
 
 async function handle(request: RouteRequest): Promise<RouteResponse | null> {
@@ -108,7 +110,9 @@ async function run(): Promise<void> {
       } catch (error) {
         response = { type: "error", id: request.id, message: String(error) };
       }
-      if (response !== null) {
+      const wasCancelled = cancelled;
+      cancelled = false;
+      if (response !== null && !wasCancelled) {
         self.postMessage(response);
       }
     }
@@ -118,6 +122,11 @@ async function run(): Promise<void> {
 }
 
 self.addEventListener("message", (event: MessageEvent<unknown>) => {
+  if (isRouteCancel(event.data)) {
+    latest = null;
+    cancelled = running;
+    return;
+  }
   if (isRouteRequest(event.data)) {
     latest = event.data;
     void run();

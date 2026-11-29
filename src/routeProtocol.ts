@@ -4,6 +4,15 @@ import type { RoutePlan, RoutePlanRequest } from "./routePlanner";
 
 export type RouteRequest = RoutePlanRequest & { id: number };
 
+/** Tells the worker to drop any pending or running request, e.g. when the route is cleared. */
+export interface RouteCancel {
+  type: "cancel";
+}
+
+export function isRouteCancel(value: unknown): value is RouteCancel {
+  return isRecord(value) && value["type"] === "cancel";
+}
+
 export type RouteResponse =
   | (RoutePlan & { id: number })
   /** No walking data: no data release with it yet, or offline before it was ever cached. */

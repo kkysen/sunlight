@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isRouteRequest, isRouteResponse } from "./routeProtocol";
+import { isRouteCancel, isRouteRequest, isRouteResponse } from "./routeProtocol";
 
 const request = {
   id: 1,
@@ -32,6 +32,15 @@ const window = {
     { departureMs: 1_780_000_600_000, targetFraction: 0.5 },
   ],
 };
+
+describe("isRouteCancel", () => {
+  it("accepts only the cancel message, not a request", () => {
+    expect(isRouteCancel({ type: "cancel" })).toBe(true);
+    expect(isRouteCancel(request)).toBe(false);
+    expect(isRouteCancel(null)).toBe(false);
+    expect(isRouteCancel({ type: "route" })).toBe(false);
+  });
+});
 
 describe("isRouteRequest", () => {
   it("accepts a request without a window or with any window that isn't negative", () => {
