@@ -420,6 +420,10 @@ export function addRouting(
     originMarker.getElement().classList.add("following");
     if (located === null) {
       originMarker.remove();
+      if (destination !== null) {
+        // No fix yet: replan from the map center rather than leave the route from the dropped start.
+        plan();
+      }
     } else {
       originMarker.setLngLat(located).addTo(map);
     }
