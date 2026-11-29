@@ -129,7 +129,7 @@ jobs:
           gh release delete-asset "$TAG" sheds.json --yes --repo "$GITHUB_REPOSITORY" || echo "No old sheds.json to delete."
       - run: |
           id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$TAG" -q '.assets[] | select(.name=="sheds.json.new") | .id')"
-          gh api -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" -f name=sheds.json
+          gh api --silent -X PATCH "repos/$GITHUB_REPOSITORY/releases/assets/$id" -f name=sheds.json
           echo "Saved the new sheds.json to release $TAG."
 
   deploy:
