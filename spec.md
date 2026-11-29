@@ -132,6 +132,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   The app loads `data/buildings/manifest.json`,
   then only the tiles and buildings whose shadows can reach the view (padded 10%),
   keeping 24 decoded tiles in memory.
+  The route worker keeps 64 of each kind, enough for all the tiles a 5 km route's shade reaches.
   Tile URLs end in `?v=` plus a hash of the manifest,
   so a new data release never mixes with cached old tiles.
   A deploy that changes only the data release leaves the service worker as it was, so the app doesn't reload;

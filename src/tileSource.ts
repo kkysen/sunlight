@@ -294,12 +294,20 @@ export class TileCache<T> {
 }
 
 /**
- * Decoded tiles kept in memory.
- * A dense tile decodes to roughly 1 to 2 MB of JavaScript arrays,
+ * Decoded tiles kept in memory for the map's shadows.
+ * A dense building tile decodes to about 370 KB of typed arrays and a dense tree tile to about 140 KB,
  * and a phone-sized view with its shadow margin needs up to about 12 tiles (Midtown at zoom 15),
- * so this keeps two views' worth without holding tens of megabytes on a phone.
+ * so this keeps two views' worth.
  */
 export const TILE_CACHE_CAPACITY = 24;
+
+/**
+ * Decoded tiles of each kind kept in memory for routes.
+ * A 5 km route's shade reaches about 48 building tiles and 42 tree tiles,
+ * so this keeps all of one, with room to spare, for the next route nearby:
+ * at most about 24 MB of building tiles and 9 MB of tree tiles.
+ */
+export const ROUTE_TILE_CACHE_CAPACITY = 64;
 
 /** The building data of one release: its manifest, version, and tile cache. */
 export interface BuildingData {

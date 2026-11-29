@@ -1,7 +1,7 @@
 import { planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
-import { loadBuildingData, releaseSource, type BuildingData } from "./tileSource";
+import { loadBuildingData, releaseSource, ROUTE_TILE_CACHE_CAPACITY, type BuildingData } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData, type WalkData } from "./walkGraph";
 
@@ -20,8 +20,10 @@ const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
 
 // Each is rechecked for a new data release (see `releaseSource`), and retried after a failure on the next request.
 const walkData = releaseSource((onMismatch) => loadWalkData(WALK_URL, undefined, onMismatch));
-const buildingData = releaseSource((onMismatch) => loadBuildingData(BUILDINGS_URL, undefined, undefined, onMismatch));
-const treeData = releaseSource((onMismatch) => loadTreeData(TREES_URL, undefined, undefined, onMismatch));
+const buildingData = releaseSource((onMismatch) =>
+  loadBuildingData(BUILDINGS_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
+);
+const treeData = releaseSource((onMismatch) => loadTreeData(TREES_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch));
 const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
 
 /**
