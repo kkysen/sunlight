@@ -160,17 +160,24 @@ const EDGE_EPSILON = 1e-9;
 /** Even-odd point-in-polygon over all rings (outer ring and holes). */
 function insideRings(x: number, y: number, rings: readonly MetricRing[]): boolean {
   let inside = false;
-  for (const ring of rings) {
-    let previous = ring[ring.length - 1];
-    for (const current of ring) {
-      if (previous !== undefined) {
-        const [x0, y0] = previous;
-        const [x1, y1] = current;
-        if (y0 > y !== y1 > y && x < ((x1 - x0) * (y - y0)) / (y1 - y0) + x0) {
-          inside = !inside;
-        }
+  // Indexed loops rather than `for...of` and destructuring: this runs tens of millions of times per window.
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r] as MetricRing;
+    const last = ring[ring.length - 1];
+    if (last === undefined) {
+      continue;
+    }
+    let x0 = last[0];
+    let y0 = last[1];
+    for (let i = 0; i < ring.length; i++) {
+      const current = ring[i] as MetricPoint;
+      const x1 = current[0];
+      const y1 = current[1];
+      if (y0 > y !== y1 > y && x < ((x1 - x0) * (y - y0)) / (y1 - y0) + x0) {
+        inside = !inside;
       }
-      previous = current;
+      x0 = x1;
+      y0 = y1;
     }
   }
   return inside;
@@ -194,21 +201,28 @@ const CLEARANCE_M = 1e-3;
  * that it doesn't touch, and this rules them out far more cheaply than cutting the segment by every edge.
  */
 function clearOfConvex(ax: number, ay: number, bx: number, by: number, ring: MetricRing, winding: 1 | -1): boolean {
-  let previous = ring[ring.length - 1];
-  for (const current of ring) {
-    if (previous !== undefined) {
-      const sx = current[0] - previous[0];
-      const sy = current[1] - previous[1];
-      // A point's side is its distance from the edge's line times the edge's length,
-      // negative outside the edge (to its right when counterclockwise).
-      // `|sx| + |sy|` is at least that length, so the clearance is never less than asked.
-      const tolerance = -CLEARANCE_M * (Math.abs(sx) + Math.abs(sy));
-      if (winding * (sx * (ay - previous[1]) - sy * (ax - previous[0])) < tolerance
-          && winding * (sx * (by - previous[1]) - sy * (bx - previous[0])) < tolerance) {
-        return true;
-      }
+  const last = ring[ring.length - 1];
+  if (last === undefined) {
+    return false;
+  }
+  let px = last[0];
+  let py = last[1];
+  for (let i = 0; i < ring.length; i++) {
+    const current = ring[i] as MetricPoint;
+    const cx = current[0];
+    const cy = current[1];
+    const sx = cx - px;
+    const sy = cy - py;
+    // A point's side is its distance from the edge's line times the edge's length,
+    // negative outside the edge (to its right when counterclockwise).
+    // `|sx| + |sy|` is at least that length, so the clearance is never less than asked.
+    const tolerance = -CLEARANCE_M * (Math.abs(sx) + Math.abs(sy));
+    if (winding * (sx * (ay - py) - sy * (ax - px)) < tolerance
+        && winding * (sx * (by - py) - sy * (bx - px)) < tolerance) {
+      return true;
     }
-    previous = current;
+    px = cx;
+    py = cy;
   }
   return false;
 }
@@ -259,30 +273,39 @@ function pieceIntervals(
   const cuts = crossingsBuffer;
   cuts[0] = 0;
   let count = 1;
-  for (const ring of piece.rings) {
-    let previous = ring[ring.length - 1];
-    for (const current of ring) {
-      if (previous !== undefined) {
-        const sx = current[0] - previous[0];
-        const sy = current[1] - previous[1];
-        const denominator = rx * sy - ry * sx;
-        if (denominator !== 0) {
-          const qx = previous[0] - ax;
-          const qy = previous[1] - ay;
-          const t = (qx * sy - qy * sx) / denominator;
-          const u = (qx * ry - qy * rx) / denominator;
-          if (t > 0 && t < 1 && u >= -EDGE_EPSILON && u <= 1 + EDGE_EPSILON) {
-            // Insertion sort, since there are only a few: `Array.prototype.sort` dominated the time.
-            let i = count++;
-            while (i > 1 && (cuts[i - 1] as number) > t) {
-              cuts[i] = cuts[i - 1] as number;
-              i--;
-            }
-            cuts[i] = t;
+  const rings = piece.rings;
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r] as MetricRing;
+    const last = ring[ring.length - 1];
+    if (last === undefined) {
+      continue;
+    }
+    let px = last[0];
+    let py = last[1];
+    for (let k = 0; k < ring.length; k++) {
+      const current = ring[k] as MetricPoint;
+      const cx = current[0];
+      const cy = current[1];
+      const sx = cx - px;
+      const sy = cy - py;
+      const denominator = rx * sy - ry * sx;
+      if (denominator !== 0) {
+        const qx = px - ax;
+        const qy = py - ay;
+        const t = (qx * sy - qy * sx) / denominator;
+        const u = (qx * ry - qy * rx) / denominator;
+        if (t > 0 && t < 1 && u >= -EDGE_EPSILON && u <= 1 + EDGE_EPSILON) {
+          // Insertion sort, since there are only a few: `Array.prototype.sort` dominated the time.
+          let i = count++;
+          while (i > 1 && (cuts[i - 1] as number) > t) {
+            cuts[i] = cuts[i - 1] as number;
+            i--;
           }
+          cuts[i] = t;
         }
       }
-      previous = current;
+      px = cx;
+      py = cy;
     }
   }
   cuts[count++] = 1;
