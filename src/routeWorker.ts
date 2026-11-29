@@ -40,6 +40,29 @@ const buildingData = once(() => loadBuildingData(BUILDINGS_URL));
 const treeData = once(() => loadTreeData(TREES_URL));
 const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
 
+/**
+ * Start every load together, so the first route waits for one round of requests instead of four in a row.
+ * The worker starts with the map, so this runs before the first tap; a failure is retried on a request.
+ */
+function startLoading(): {
+  walk: Promise<WalkData>;
+  buildings: Promise<BuildingData | null>;
+  trees: Promise<TreeData | null>;
+  sheds: Promise<ShedData | null>;
+} {
+  return {
+    walk: walkData(),
+    // Without building data the route is still useful, by length only.
+    buildings: buildingData().catch(() => null),
+    // Without tree data, routes count building shade only.
+    trees: treeData().catch(() => null),
+    // `shedData` never rejects: without a usable copy (none built, offline, or too old) it gives null,
+    // and sheds just don't count.
+    sheds: shedData(),
+  };
+}
+void startLoading().walk.catch(() => undefined);
+
 let latest: RouteRequest | null = null;
 let running = false;
 
@@ -51,19 +74,14 @@ async function superseded(): Promise<boolean> {
 
 async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   const { id } = request;
+  const loading = startLoading();
   let walk: WalkData;
   try {
-    walk = await walkData();
+    walk = await loading.walk;
   } catch (error) {
     return { type: "unavailable", id, reason: String(error) };
   }
-  // Without building data the route is still useful, by length only.
-  const buildings: BuildingData | null = await buildingData().catch(() => null);
-  // Without tree data, routes count building shade only.
-  const trees: TreeData | null = await treeData().catch(() => null);
-  // `shedData` never rejects: without a usable copy (none built, offline, or too old) it gives null,
-  // and sheds just don't count.
-  const sheds: ShedData | null = await shedData();
+  const [buildings, trees, sheds] = await Promise.all([loading.buildings, loading.trees, loading.sheds]);
   const plan = await planRoute(walk, buildings, request, superseded, trees, sheds);
   return plan === null ? null : { ...plan, id };
 }
