@@ -226,6 +226,32 @@ function sweeps(ring: MetricRing, i: number, j: number, dx: number, dy: number):
 }
 
 /**
+ * Call `visit(r, x, y)` for each corner `(x, y)` of `rings[r]`, ring by ring in order, that is on a swept wall.
+ * A corner is on a wall when either edge meeting there sweeps any area along the offset `(dx, dy)`.
+ * The one rule for which corners a shadow's box is made of, shared by its box and its frame box.
+ */
+function forEachSweepingCorner(
+  rings: readonly MetricRing[],
+  dx: number,
+  dy: number,
+  visit: (r: number, x: number, y: number) => void,
+): void {
+  for (let r = 0; r < rings.length; r++) {
+    const ring = rings[r] as MetricRing;
+    const n = ring.length;
+    let before = n > 0 && sweeps(ring, n - 1, 0, dx, dy);
+    for (let i = 0; i < n; i++) {
+      const after = sweeps(ring, i, i + 1 === n ? 0 : i + 1, dx, dy);
+      if (before || after) {
+        const point = ring[i] as MetricPoint;
+        visit(r, point[0], point[1]);
+      }
+      before = after;
+    }
+  }
+}
+
+/**
  * A building's shadow whose walls are swept only once its pieces are first asked for:
  * a route plan's segments come near well under half the shadows of most of its slices,
  * so most are never swept, which saves both the work and the memory.
@@ -250,26 +276,14 @@ export class SweptShadow implements BuildingShadow {
     let maxX = footprint.maxX;
     let maxY = footprint.maxY;
     if (dx !== 0 || dy !== 0) {
-      for (const ring of footprint.rings) {
-        const n = ring.length;
-        // A corner is on a wall when either edge meeting there sweeps any area.
-        let before = n > 0 && sweeps(ring, n - 1, 0, dx, dy);
-        for (let i = 0; i < n; i++) {
-          const after = sweeps(ring, i, i + 1 === n ? 0 : i + 1, dx, dy);
-          if (before || after) {
-            const point = ring[i] as MetricPoint;
-            const x = point[0];
-            const y = point[1];
-            const movedX = x + dx;
-            const movedY = y + dy;
-            minX = Math.min(minX, x, movedX);
-            minY = Math.min(minY, y, movedY);
-            maxX = Math.max(maxX, x, movedX);
-            maxY = Math.max(maxY, y, movedY);
-          }
-          before = after;
-        }
-      }
+      forEachSweepingCorner(footprint.rings, dx, dy, (_r, x, y) => {
+        const movedX = x + dx;
+        const movedY = y + dy;
+        minX = Math.min(minX, x, movedX);
+        minY = Math.min(minY, y, movedY);
+        maxX = Math.max(maxX, x, movedX);
+        maxY = Math.max(maxY, y, movedY);
+      });
     }
     this.minX = minX;
     this.minY = minY;
@@ -298,23 +312,13 @@ export class SweptShadow implements BuildingShadow {
     if (dx === 0 && dy === 0) {
       return;
     }
-    for (let r = 0; r < rings.length; r++) {
-      const ring = rings[r] as MetricRing;
-      const n = ring.length;
-      let before = n > 0 && sweeps(ring, n - 1, 0, dx, dy);
-      for (let i = 0; i < n; i++) {
-        const after = sweeps(ring, i, i + 1 === n ? 0 : i + 1, dx, dy);
-        if (before || after) {
-          const point = ring[i] as MetricPoint;
-          // The outer ring's corners are in the footprint already.
-          if (r > 0) {
-            widenFrameBox(box, point[0], point[1], ux, uy);
-          }
-          widenFrameBox(box, point[0] + dx, point[1] + dy, ux, uy);
-        }
-        before = after;
+    forEachSweepingCorner(rings, dx, dy, (r, x, y) => {
+      // The outer ring's corners are in the footprint already.
+      if (r > 0) {
+        widenFrameBox(box, x, y, ux, uy);
       }
-    }
+      widenFrameBox(box, x + dx, y + dy, ux, uy);
+    });
   }
 }
 
@@ -346,11 +350,11 @@ function sweptPieces(footprint: ShadowPiece, dx: number, dy: number): ShadowPiec
           continue;
         }
         // An edge parallel to the offset sweeps no area.
-        const cross = (b[0] - a[0]) * dy - (b[1] - a[1]) * dx;
-        if (cross === 0) {
+        if (!sweeps(ring, i, next, dx, dy)) {
           continue;
         }
         // `cross` is the signed area of the parallelogram swept.
+        const cross = (b[0] - a[0]) * dy - (b[1] - a[1]) * dx;
         pieces.push(wallPiece(a, b, movedB, movedA, convexWinding(cross)));
       }
     }
