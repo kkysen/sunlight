@@ -234,11 +234,12 @@ into a walking graph in the same zoom-15 tiles; see [`pipeline/WALK.md`](pipelin
 - **Walkable:** footways, paths, steps, plazas, and streets (walked along the centerline),
   minus anything closed to pedestrians and motorways.
   A street is dropped where its sidewalks are mapped separately,
-  so routes follow the sidewalks.
-- **Graph:** about 822,000 nodes and 960,000 edges, each at most 50 m,
+  so routes follow the sidewalks,
+  and where that leaves a corner without a mapped crossing, the sidewalks are linked across it.
+- **Graph:** about 843,000 nodes and 1,017,000 edges, each at most 50 m,
   with flags for crossings, sidewalks, covered ways, tunnels, indoor ways, bridges, plazas, and streets.
   Tiles stitch by node coordinates (format `SLW1`).
-- **Size:** 1,107 tiles, 9.3 MB (6.6 MB gzipped).
+- **Size:** 1,107 tiles, 9.6 MB (6.8 MB gzipped).
 - **Check:** `walk_check.py`; each borough is 93% to 99% connected,
   and Staten Island is separate (no walkway on the Verrazzano, ferries excluded).
 - **Caching:** the download is skipped while the extract's MD5 is unchanged,

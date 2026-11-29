@@ -22,6 +22,7 @@ S=../.scratch/walk
 uv run python walk_download.py $S/osm                                      # about 500 MB, cached
 uv run python walk_build.py $S/osm/new-york-latest.osm.pbf $S/tiles $S/debug   # tiles and manifest.json in $S/tiles
 uv run python walk_check.py $S/tiles $S/debug                              # decode, stitch, and check
+uv run python -m unittest walk_test                                        # corner links
 uv run python measure.py $S/tiles                                          # raw and gzip sizes
 ```
 
@@ -157,14 +158,57 @@ pruned of branches that lead only to nodes that had nothing but dropped edges
 (the intersections between doubled streets).
 That puts 2,140 edges back, and every node that has any other edge
 can reach exactly the same nodes as before:
-the component sizes in the [sanity check](#sanity-check) are the same with or without this step,
+the component sizes are the same with or without this step,
 except for the street-only pieces it removes.
 Streets that stay are flagged `street`, so the app can tell a centerline from a path.
+
+### Corner links
+
+With a street gone, its sidewalks join only where a crossing is mapped,
+and many corners have none in OpenStreetMap,
+though in NYC every corner is a legal crosswalk, marked or not.
+Walking from one side of 97th Street to the other at 91st Avenue, in Queens,
+went down to Atlantic Avenue's crosswalk and back up, 530 m in all.
+So `add_corner_links` links sidewalks at each intersection that lost a street,
+either to `drop_doubled_streets` or by tag:
+an OSM node where 3 or more street arms meet
+(a street through it counts 2, one ending at it 1),
+counting the streets dropped by tag (59,828 such intersections).
+
+Around each, the closest point of every ground-level footway, path, pedestrian way, or kept street
+within 20 m is a candidate end
+(a sidewalk is about 7 m from a side street's centerline and 15 m from an avenue's),
+using the edge's end node when within 3 m of it, else splitting the edge there.
+Pairs of candidates are taken shortest first,
+and a pair gets a straight `footway` edge flagged `crossing`
+when the graph's shortest walk between them, counting the links added so far,
+is more than 2 times the straight line plus 20 m.
+Where every crosswalk is mapped, the walk between two corners is at most about 1.5 times the straight line
+(two crosswalks to the opposite corner), plus a few meters where a crosswalk is set back,
+so nothing is added there.
+At 97th Street and 91st Avenue, a T intersection,
+the crosswalk on one side of the stem is missing:
+a 16 m gap was 65 m to 70 m round by the other side,
+which 3 times plus 30 m would have left alone.
+Taking the shortest pairs first links each corner to the ones across the street,
+not diagonally across the intersection.
+A link must not cross a footway, path, or other non-street way other than a crossing,
+which would mean cutting through a block or behind another sidewalk (266 rejected),
+and one end must be on a path, not a street:
+linking two streets' centerlines would put back the dropped street.
+A link longer than `--max-edge-m` is skipped, so no edge is longer than it.
+
+That adds 35,372 links (407 km, a median of 10 m) and splits 20,527 edges.
+Over half join a sidewalk to a kept street's centerline
+(a sidewalk that stops short of a street without separate sidewalks);
+most of the rest cross a street between sidewalks.
+The walk at 97th Street is now 351 m.
+Links are stored with way ID 0 in `edge_ways.json`, named `corner link` in `ways.json`.
 
 ## Graph
 
 A node is any OSM node that's in two or more walkable ways, or at the end of one,
-plus the points added below to split long edges.
+plus the points added below to split long edges and those that end corner links.
 An edge is the stretch of a way between two consecutive nodes,
 with the way's full geometry in between.
 A stretch that two ways share node for node is kept once (2,955 such).
@@ -179,7 +223,7 @@ and an edge's shade fraction describes a stretch shorter than a Manhattan block 
 the app measures the shaded length exactly from the geometry either way.
 Shorter would add nodes and bytes for no gain in the shade itself;
 longer would make the per-edge time and the largest tile overhang coarser.
-After splitting, the median edge is 27 m.
+After splitting, the median edge is 27 m, and 23 m with the corner links.
 
 Each edge has a **kind**, its `highway` (with `_link` removed),
 and **flags** useful for scoring:
@@ -222,7 +266,7 @@ The same as the building tiles: slippy-map (Web Mercator, XYZ) tiles at zoom 15,
 at `tiles/15/<x>/<y>.bin`, with `y` counted from the north,
 about 925 m on a side in NYC.
 A walk's area plus a margin covers the same 4 by 4 to 6 by 6 tiles the buildings do,
-at a median of 6.6 KB gzipped per tile.
+at a median of 6.8 KB gzipped per tile.
 
 ### Which tile an edge is in
 
@@ -379,19 +423,19 @@ From `measure.py` on the 2026-11-28 build (gzip at level 6, as for the building 
 
 | | Raw | Gzip |
 | --- | ---: | ---: |
-| All files (tiles and manifest) | 9.3 MB | 6.6 MB |
-| Tiles only | 9.2 MB | 6.6 MB |
-| Largest tile (`15/9647/12320.bin`, Lower Manhattan, 6,608 edges) | 59.3 KB | 37.4 KB |
-| Median tile (946 edges) | 9.2 KB | 6.6 KB |
-| `manifest.json` | 122 KB | 27 KB |
+| All files (tiles and manifest) | 9.6 MB | 6.8 MB |
+| Tiles only | 9.5 MB | 6.8 MB |
+| Largest tile (`15/9647/12320.bin`, Lower Manhattan, 6,702 edges) | 59.8 KB | 37.6 KB |
+| Median tile (1,005 edges) | 9.6 KB | 6.8 KB |
+| `manifest.json` | 123 KB | 27 KB |
 
 That's 1,107 tiles and 1,108 files,
-821,864 nodes and 960,155 edges (23,061 km of walkable ways),
-about 9.6 bytes per edge.
-Gzip saves about 28%.
+843,207 nodes and 1,016,870 edges (23,468 km of walkable ways),
+about 9.3 bytes per edge.
+Gzip saves about 29%.
 
 Together with the building tiles (27.6 MB raw, 21.9 MB gzip),
-the data is 36.9 MB raw (28.5 MB gzipped) in 2,172 files,
+the data is 37.2 MB raw (28.7 MB gzipped) in 2,172 files,
 under 4% of GitHub Pages' 1 GB limit on a published site,
 with every file under 125 KB
 (limits as listed in [`README.md`](README.md#size), read 2026-11-28).
@@ -409,25 +453,25 @@ Then it stitches all tiles by node coordinates
 and checks that the totals match the manifest's.
 
 On the 2026-11-28 build, all 1,107 tiles decode with no problems.
-The longest edge is 50.01 m (50 m plus rounding) and the median 27.2 m.
+The longest edge is 50.01 m (50 m plus rounding) and the median 22.8 m.
 
 **Components.**
-The tiles have 8,858 connected components when each is taken alone,
-and 3,460 once stitched.
-The largest has 691,601 nodes (84% of all),
-and the second, 110,300 nodes, is Staten Island,
+The tiles have 7,201 connected components when each is taken alone,
+and 2,806 once stitched.
+The largest has 710,986 nodes (84% of all),
+and the second, 115,544 nodes, is Staten Island,
 which has no walking connection to the other boroughs
 (the Verrazzano-Narrows Bridge has no walkway, and ferries aren't walkable).
 The remaining components are small: Governors Island (3,068 nodes, reached by ferry),
-JFK airport's internal paths (1,086), and pieces of a few hundred nodes or less.
+JFK airport's internal paths (1,092), and pieces of a few hundred nodes or less.
 
 | Borough | Nodes | In the citywide largest component | In the borough's own largest component |
 | --- | ---: | ---: | ---: |
-| Manhattan | 90,082 | 94.4% | 93.3% |
-| Brooklyn | 211,112 | 99.0% | 98.9% |
-| Queens | 308,829 | 97.7% | 97.6% |
-| Bronx | 97,327 | 97.9% | 97.9% |
-| Staten Island | 113,700 | 0% | 97.0% |
+| Manhattan | 91,579 | 94.7% | 93.6% |
+| Brooklyn | 215,680 | 99.2% | 99.2% |
+| Queens | 317,470 | 98.2% | 98.1% |
+| Bronx | 99,687 | 98.2% | 98.2% |
+| Staten Island | 117,972 | 0% | 97.9% |
 
 Manhattan's share is lower partly because of Governors Island (3,068 nodes, 3.4% of Manhattan's).
 Without the doubled-street step there were 881,176 nodes and 3,613 components, the largest of 738,110 nodes.
@@ -435,7 +479,10 @@ The step removes 59,312 nodes that had only doubled streets' edges
 (46,509 of them in the largest component, 12,367 on Staten Island)
 and the 153 components made only of such streets;
 by construction, it changes no other node's component,
-and each borough's shares above moved by under 0.3 points.
+and it moved each borough's shares by under 0.3 points.
+Before the corner links, there were 3,460 components, the largest of 691,601 nodes;
+the links join 654 of them to others,
+and raise each borough's shares by up to 0.9 points.
 
 **Manhattan's connections.**
 The edges whose ends are in Manhattan and another borough are all flagged `bridge`
@@ -447,13 +494,13 @@ except for ground-level ways at Marble Hill
 (part of Manhattan on the mainland, joined to the Bronx by streets)
 and on Ellis Island (mostly in New Jersey).
 With every `bridge` and `tunnel` edge removed,
-the component holding most of Manhattan has nodes only in Manhattan (80,985 of them).
+the component holding most of Manhattan has nodes only in Manhattan (82,628 of them).
 
 **Spot checks.**
 
 - City Hall Park to Cadman Plaza: the shortest walk is 2,097 m,
   1,829 m of it on the Brooklyn Bridge Promenade.
-- Battery Park to Grand Army Plaza: 7,019 m, also over the Brooklyn Bridge.
+- Battery Park to Grand Army Plaza: 7,009 m, also over the Brooklyn Bridge.
 - Columbus Circle to Bethesda Terrace: 1,359 m, through Central Park's paths and West Drive.
 - FDR Drive: none of its 131 `motorway` ways are in the graph.
   The 39 kept streets named "FDR Drive" (`primary`, `secondary`, `residential`, and `unclassified`)

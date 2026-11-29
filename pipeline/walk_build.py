@@ -21,6 +21,7 @@ and the same options as last time, unless `--force` is given.
 import argparse
 import collections
 import hashlib
+import heapq
 import json
 import math
 import shutil
@@ -31,6 +32,7 @@ from pathlib import Path
 import numpy as np
 import osmium
 import shapely
+import shapely.ops
 
 import tileformat as tf
 import walkformat as wf
@@ -58,6 +60,7 @@ FOOT_ONLY_IF_ALLOWED = {"cycleway", "bridleway", "motorway", "trunk"}
 NOT_NO = {"no", "false", "0"}
 
 KIND_INDEX = {name: i for i, name in enumerate(wf.KINDS)}
+SEPARATE_SIDEWALKS = "sidewalks mapped separately"
 
 Tags = dict[str, str]
 
@@ -109,7 +112,7 @@ def classify(tags: Tags) -> tuple[int, str]:
         # A sidewalk mapped as its own way stands in for the road on that side;
         # the road is dropped once neither side is left to walk along it.
         if left in ("separate", "no") and right in ("separate", "no") and "separate" in (left, right):
-            return -1, "sidewalks mapped separately"
+            return -1, SEPARATE_SIDEWALKS
         if base in BUSY_ROADS and left == "no" and right == "no" and foot not in FOOT_YES:
             return -1, f"highway={base} with sidewalk=no"
         flags |= wf.FLAG_BIT["street"]
@@ -148,6 +151,8 @@ class Extract:
     dropped_named: dict[int, tuple[str, str, str]] = field(default_factory=dict)
     boundary_lines: dict[int, list[tuple[str, shapely.LineString]]] = field(default_factory=dict)
     missing_locations: int = 0
+    # Streets dropped because their sidewalks are mapped separately, kept to find intersections.
+    separate_streets: list[Way] = field(default_factory=list)
 
 
 def boundary_members(pbf: Path) -> dict[int, list[tuple[int, str]]]:
@@ -199,6 +204,10 @@ def read_extract(pbf: Path) -> Extract:
             ext.dropped[reason] += 1
             if "name" in tags:
                 ext.dropped_named[w.id] = (tags["name"], tags["highway"], reason)
+            if reason == SEPARATE_SIDEWALKS:
+                x, y = tf.lonlat_to_units(coords[:, 0], coords[:, 1])
+                refs = np.array([n.ref for n in w.nodes], dtype=np.int64)
+                ext.separate_streets.append(Way(w.id, -1, refs, np.column_stack([x, y])))
             continue
         x, y = tf.lonlat_to_units(coords[:, 0], coords[:, 1])
         refs = np.array([n.ref for n in w.nodes], dtype=np.int64)
@@ -234,6 +243,8 @@ class Graph:
     nudged: int
     duplicates: int
     max_edge_m: float
+    # OSM node ID -> node index, for the OSM nodes that are graph nodes.
+    osm_index: dict[int, int] = field(default_factory=dict)
 
 
 def meters_per_unit_at(y: np.ndarray) -> np.ndarray:
@@ -344,7 +355,7 @@ def build_graph(ways: list[Way], max_edge_m: float) -> Graph:
             nudged += 1
         taken.add(p)
         q[i] = p
-    return Graph(q, a_list, b_list, kf_list, way_list, poly_list, nudged, duplicates, longest)
+    return Graph(q, a_list, b_list, kf_list, way_list, poly_list, nudged, duplicates, longest, osm_index)
 
 
 # How far a separately mapped sidewalk may be from a street's centerline
@@ -495,6 +506,314 @@ def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
     return len(drop), sum(edge_m[i] for i in drop), len(candidates) - len(drop)
 
 
+def street_degree(g: Graph) -> np.ndarray:
+    """Each node's number of street edges."""
+    kinds = np.array(g.kind_flags, dtype=np.int64)
+    street = np.flatnonzero(kinds & wf.FLAG_BIT["street"])
+    degree = np.zeros(len(g.nodes), dtype=np.int64)
+    np.add.at(degree, np.array(g.a, dtype=np.int64)[street], 1)
+    np.add.at(degree, np.array(g.b, dtype=np.int64)[street], 1)
+    return degree
+
+
+def dropped_intersections(g: Graph, degree_before: np.ndarray, streets: list[Way], separate: list[Way]) -> np.ndarray:
+    """Street intersections that lost a street, as world-unit points, shape (n, 2).
+
+    An intersection is an OSM node where 3 or more street arms meet
+    (a street through it counts 2, one ending at it 1),
+    counting both the streets in the graph (`streets`)
+    and those dropped by tag because their sidewalks are mapped separately (`separate`).
+    It lost a street when one of those is a dropped-by-tag street
+    or `drop_doubled_streets` dropped one of its edges there,
+    which `degree_before`, the nodes' `street_degree` before that step, tells.
+    """
+    degree_after = street_degree(g)
+    arms: collections.Counter[int] = collections.Counter()
+    lost: collections.Counter[int] = collections.Counter()
+    where: dict[int, np.ndarray] = {}
+    for ways, dropped in ((streets, False), (separate, True)):
+        for w in ways:
+            keep = np.concatenate([[True], w.refs[1:] != w.refs[:-1]])
+            refs = w.refs[keep].tolist()
+            xy = w.xy[keep]
+            for k, ref in enumerate(refs):
+                n = 1 if k in (0, len(refs) - 1) else 2
+                arms[ref] += n
+                if dropped:
+                    lost[ref] += n
+                where.setdefault(ref, xy[k])
+    points: list[np.ndarray] = []
+    for ref, n in arms.items():
+        if n < 3:
+            continue
+        i = g.osm_index.get(ref)
+        if lost[ref] > 0 or (i is not None and degree_after[i] < degree_before[i]):
+            points.append(g.nodes[i].astype(np.float64) if i is not None else where[ref])
+    return np.array(points, dtype=np.float64).reshape(-1, 2)
+
+
+# Corner links: where a street was dropped, the sidewalks on either side of it
+# join up only through mapped crossings, and NYC's OpenStreetMap misses many,
+# while every corner is a legal crosswalk.
+# So near each such intersection, sidewalk points that the graph joins only by a long way round
+# get a straight link, flagged `crossing`.
+# Sidewalks (or a kept street) within this distance of the intersection count;
+# a sidewalk is within about 7 m of a side street's centerline and 15 m of an avenue's.
+CORNER_RADIUS_M = 20.0
+# A point this close to an edge's end node uses the node, rather than splitting the edge.
+CORNER_SNAP_M = 3.0
+# Two points are linked when the graph's walk between them is longer than this many times
+# the straight line, plus the slack.
+# Where every crosswalk is mapped, the walk between two corners is at most about 1.5 times
+# the straight line (two crosswalks to the corner diagonally opposite), plus a few meters
+# to crosswalks set back from the corner, so this links nothing there.
+# A crosswalk missing on one side of a T intersection's stem (97th Street at 91st Avenue)
+# is a 16 m gap walked as 65 m to 70 m by way of the other side,
+# which 3 times plus 30 m would miss.
+CORNER_STRETCH = 2.0
+CORNER_SLACK_M = 20.0
+# Split points on one edge closer than this share a node.
+CORNER_MERGE_M = 1.0
+# The `way_ids` entry of a corner link, which isn't an OSM way.
+CORNER_LINK_WAY = 0
+CORNER_LINK_FLAGS = KIND_INDEX["footway"] | wf.FLAG_BIT["crossing"]
+
+
+@dataclass
+class CornerStats:
+    intersections: int = 0
+    links: int = 0
+    links_m: float = 0.0
+    split_edges: int = 0
+    rejected_crossing: int = 0
+
+
+@dataclass
+class Corner:
+    """A candidate end of a corner link: a node, or the `k`th split point on an edge."""
+
+    node: int  # -1 for a point on an edge
+    edge: int  # -1 for a node
+    k: int
+    xy: np.ndarray
+    on_path: bool  # on a footway, path, or pedestrian way rather than only a street
+
+
+def edge_geometry(g: Graph) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each edge's geometry (world units), meters per unit, and length in meters."""
+    counts = np.array([len(p) + 2 for p in g.interior], dtype=np.int64)
+    coords = np.concatenate(
+        [np.vstack([g.nodes[a], p, g.nodes[b]]) for a, b, p in zip(g.a, g.b, g.interior)]
+    ).astype(np.float64)
+    geoms = shapely.linestrings(coords, indices=np.repeat(np.arange(len(counts)), counts))
+    a = np.array(g.a, dtype=np.int64)
+    b = np.array(g.b, dtype=np.int64)
+    scale = meters_per_unit_at((g.nodes[a, 1] + g.nodes[b, 1]) / 2.0)
+    return geoms, scale, shapely.length(geoms) * scale
+
+
+def add_corner_links(g: Graph, centers: np.ndarray, max_edge_m: float = math.inf) -> CornerStats:
+    """Link sidewalks around each of `centers` that the graph joins only by a long way round.
+
+    Near each intersection (within `CORNER_RADIUS_M`),
+    the closest point of every ground-level footway, path, pedestrian way, or kept street
+    (not a crossing, steps, or anything on a bridge, in a tunnel, or indoors) is a candidate,
+    snapped to the edge's end node when within `CORNER_SNAP_M` of it.
+    Pairs of candidates are taken shortest first,
+    and a pair is linked by a straight `footway` edge flagged `crossing`
+    when the graph's shortest walk between them, with the links added so far,
+    is longer than `CORNER_STRETCH` times the straight line plus `CORNER_SLACK_M`,
+    and the link crosses no footway, path, or other non-street way other than a crossing
+    (which would mean it cuts through a block or behind another sidewalk).
+    At least one end must be on a path rather than a street:
+    a link between two streets' centerlines would put back the dropped street.
+    Taking pairs shortest first links each sidewalk to the one across the street
+    rather than to the one diagonally opposite.
+    Edges with a link in their middle are split there.
+    A link longer than `max_edge_m` is skipped, so no edge exceeds it.
+    """
+    stats = CornerStats(intersections=len(centers))
+    if len(centers) == 0 or len(g.a) == 0:
+        return stats
+    kinds = np.array(g.kind_flags, dtype=np.int64)
+    base = kinds & ((1 << wf.KIND_BITS) - 1)
+    elevated = wf.FLAG_BIT["bridge"] | wf.FLAG_BIT["tunnel"] | wf.FLAG_BIT["indoor"]
+    ground = kinds & elevated == 0
+    street = kinds & wf.FLAG_BIT["street"] != 0
+    walk = np.isin(base, [KIND_INDEX[k] for k in ("footway", "path", "pedestrian")])
+    host_idx = np.flatnonzero(ground & ((walk & (kinds & wf.FLAG_BIT["crossing"] == 0)) | street))
+    barrier_idx = np.flatnonzero(ground & ~street & (kinds & wf.FLAG_BIT["crossing"] == 0))
+    geoms, scale, length_m = edge_geometry(g)
+    host_tree = shapely.STRtree(geoms[host_idx])
+    barrier_tree = shapely.STRtree(geoms[barrier_idx])
+
+    n_nodes = len(g.nodes)
+    adjacency: list[list[tuple[int, float]]] = [[] for _ in range(n_nodes)]
+    for a, b, m in zip(g.a, g.b, length_m.tolist()):
+        adjacency[a].append((b, m))
+        adjacency[b].append((a, m))
+
+    def walk_from(seeds: dict[int, float], cutoff: float) -> dict[int, float]:
+        dist: dict[int, float] = {}
+        heap = [(d, n) for n, d in seeds.items()]
+        heapq.heapify(heap)
+        while heap:
+            d, n = heapq.heappop(heap)
+            if n in dist or d > cutoff:
+                continue
+            dist[n] = d
+            for m, w in adjacency[n]:
+                if m not in dist and d + w <= cutoff:
+                    heapq.heappush(heap, (d + w, m))
+        return dist
+
+    # A candidate is a node (`edge` -1) or a point on an edge, `t` units along it.
+    # Points on an edge are shared between intersections when within `CORNER_MERGE_M`.
+    splits: dict[int, list[float]] = collections.defaultdict(list)
+    point_node: dict[tuple[int, int], int] = {}  # (edge, split index) -> node, once linked
+    linked: dict[int, list[int]] = collections.defaultdict(list)  # edge -> split indexes with a node
+    new_xy: list[np.ndarray] = []
+    links: dict[tuple[int, int], float] = {}
+
+    def node_of(edge: int, k: int, xy: np.ndarray) -> int:
+        key = (edge, k)
+        n = point_node.get(key)
+        if n is None:
+            n = point_node[key] = n_nodes + len(new_xy)
+            linked[edge].append(k)
+            new_xy.append(xy)
+            adjacency.append([])
+            t_m = splits[edge][k] * scale[edge]
+            for end, w in ((g.a[edge], t_m), (g.b[edge], float(length_m[edge]) - t_m)):
+                adjacency[n].append((end, w))
+                adjacency[end].append((n, w))
+        return n
+
+    center_scale = meters_per_unit_at(centers[:, 1])
+    center_pts = shapely.points(centers)
+    ci, hj = host_tree.query(center_pts, predicate="dwithin", distance=CORNER_RADIUS_M / center_scale)
+    order = np.argsort(ci, kind="stable")
+    ci = ci[order]
+    edges_near = host_idx[hj[order]]
+    bounds = np.flatnonzero(np.diff(ci)) + 1
+    for group_c, group_e in zip(np.split(ci, bounds), np.split(edges_near, bounds)):
+        if len(group_c) < 2:
+            continue
+        c = int(group_c[0])
+        ts = shapely.line_locate_point(geoms[group_e], center_pts[c])
+        by_key: dict[tuple[int, int, int], Corner] = {}
+        for e, t in zip(group_e.tolist(), ts.tolist()):
+            t_m = t * scale[e]
+            if t_m < CORNER_SNAP_M or float(length_m[e]) - t_m < CORNER_SNAP_M:
+                node = g.a[e] if t_m < CORNER_SNAP_M else g.b[e]
+                cand = Corner(node, -1, -1, g.nodes[node].astype(np.float64), False)
+            else:
+                points = splits[e]
+                k = next((k for k, s in enumerate(points) if abs(s - t) * scale[e] < CORNER_MERGE_M), -1)
+                if k < 0:
+                    k = len(points)
+                    points.append(t)
+                xy = shapely.get_coordinates(shapely.line_interpolate_point(geoms[e], points[k]))[0]
+                cand = Corner(-1, e, k, xy, False)
+            cand = by_key.setdefault((cand.node, cand.edge, cand.k), cand)
+            cand.on_path |= not street[e]
+        cands = list(by_key.values())
+        if len(cands) < 2:
+            continue
+        xy = np.array([cand.xy for cand in cands])
+        straight = np.hypot(*(xy[:, None, :] - xy[None, :, :]).transpose(2, 0, 1)) * center_scale[c]
+        cutoff = CORNER_STRETCH * float(straight.max()) + CORNER_SLACK_M
+
+        def seeds(cand: Corner) -> dict[int, float]:
+            node, e, k = cand.node, cand.edge, cand.k
+            if node >= 0:
+                return {node: 0.0}
+            t_m = splits[e][k] * scale[e]
+            out = {g.a[e]: t_m, g.b[e]: float(length_m[e]) - t_m}
+            # Every split node already on the edge, so two points on it are |t - t'| apart.
+            for k2 in linked[e]:
+                out[point_node[(e, k2)]] = abs(splits[e][k2] - splits[e][k]) * scale[e]
+            return out
+
+        def graph_m(dist: dict[int, float], cand: Corner) -> float:
+            return min((dist.get(n, math.inf) + d for n, d in seeds(cand).items()), default=math.inf)
+
+        reached = [walk_from(seeds(cand), cutoff) for cand in cands]
+        within = np.array([[graph_m(reached[i], cands[j]) for j in range(len(cands))] for i in range(len(cands))])
+        for i, cand_i in enumerate(cands):
+            for j, cand_j in enumerate(cands):
+                if cand_i.edge >= 0 and cand_i.edge == cand_j.edge:
+                    within[i, j] = min(within[i, j], abs(splits[cand_i.edge][cand_i.k] - splits[cand_j.edge][cand_j.k]) * scale[cand_i.edge])
+        pairs = sorted((float(straight[i, j]), i, j) for i in range(len(cands)) for j in range(i + 1, len(cands)))
+        for d, i, j in pairs:
+            if d <= 0.0 or within[i, j] <= CORNER_STRETCH * d + CORNER_SLACK_M:
+                continue
+            if not (cands[i].on_path or cands[j].on_path):
+                continue  # two streets' centerlines: the dropped street's job, not a crossing's
+            if d > max_edge_m:
+                continue
+            segment = shapely.LineString([xy[i], xy[j]])
+            hosts = {cands[i].edge, cands[j].edge}
+            crossed = [int(barrier_idx[k]) for k in barrier_tree.query(segment, predicate="crosses").tolist()]
+            if any(e not in hosts for e in crossed):
+                stats.rejected_crossing += 1
+                continue
+            ends = [cand.node if cand.node >= 0 else node_of(cand.edge, cand.k, cand.xy) for cand in (cands[i], cands[j])]
+            pair = (min(ends), max(ends))
+            if pair not in links:
+                links[pair] = d
+                adjacency[ends[0]].append((ends[1], d))
+                adjacency[ends[1]].append((ends[0], d))
+            within = np.minimum(within, np.minimum(within[:, [i]] + d + within[[j], :], within[:, [j]] + d + within[[i], :]))
+
+    if not links:
+        return stats
+    # Give the new nodes unique coordinates, as `build_graph` does.
+    taken = {(int(x), int(y)) for x, y in g.nodes.tolist()}
+    added = np.rint(np.array(new_xy, dtype=np.float64)).astype(np.int64).reshape(-1, 2)
+    for i in range(len(added)):
+        p = (int(added[i, 0]), int(added[i, 1]))
+        while p in taken:
+            p = (p[0] + 1, p[1])
+            g.nudged += 1
+        taken.add(p)
+        added[i] = p
+    g.nodes = np.vstack([g.nodes, added])
+    by_edge: dict[int, list[tuple[float, int]]] = collections.defaultdict(list)
+    for (e, k), n in point_node.items():
+        by_edge[e].append((splits[e][k], n))
+    for e, cuts in by_edge.items():
+        cuts.sort()
+        line = geoms[e]
+        total = float(shapely.length(line))
+        stops = [(0.0, g.a[e]), *cuts, (total, g.b[e])]
+        for (t0, n0), (t1, n1) in zip(stops[:-1], stops[1:]):
+            piece = shapely.get_coordinates(shapely.ops.substring(line, t0, t1))
+            g.a.append(n0)
+            g.b.append(n1)
+            g.kind_flags.append(g.kind_flags[e])
+            g.way_ids.append(g.way_ids[e])
+            g.interior.append(piece[1:-1])
+    gone = set(by_edge)
+    keep = [i for i in range(len(g.a)) if i not in gone]
+    g.a = [g.a[i] for i in keep]
+    g.b = [g.b[i] for i in keep]
+    g.kind_flags = [g.kind_flags[i] for i in keep]
+    g.way_ids = [g.way_ids[i] for i in keep]
+    g.interior = [g.interior[i] for i in keep]
+    for (n0, n1), d in links.items():
+        g.a.append(n0)
+        g.b.append(n1)
+        g.kind_flags.append(CORNER_LINK_FLAGS)
+        g.way_ids.append(CORNER_LINK_WAY)
+        g.interior.append(np.zeros((0, 2), dtype=np.float64))
+    stats.links = len(links)
+    stats.links_m = sum(links.values())
+    g.max_edge_m = max([g.max_edge_m, *links.values()])
+    stats.split_edges = len(by_edge)
+    return stats
+
+
 def morton(x: int, y: int) -> int:
     key = 0
     for bit in range(17):
@@ -587,10 +906,20 @@ def main() -> None:
     g = build_graph(kept, args.max_edge_m)
     print(f"graph: {len(g.nodes)} nodes, {len(g.a)} edges, {g.nudged} nudges", flush=True)
     edges_before = len(g.a)
+    degree_before = street_degree(g)
     doubled, doubled_m, doubled_kept = drop_doubled_streets(g)
     print(
         f"dropped {doubled} street edges ({doubled_m / 1000:.0f} km) doubled by sidewalks, "
         f"kept {doubled_kept} to stay connected",
+        flush=True,
+    )
+    streets = [w for w in kept if w.kind_flags & wf.FLAG_BIT["street"]]
+    centers = dropped_intersections(g, degree_before, streets, ext.separate_streets)
+    corners = add_corner_links(g, centers, args.max_edge_m)
+    print(
+        f"added {corners.links} corner links ({corners.links_m / 1000:.1f} km) at {corners.intersections} intersections "
+        f"that lost a street, splitting {corners.split_edges} edges; "
+        f"{corners.rejected_crossing} rejected for crossing a path",
         flush=True,
     )
     node_count = len(set(g.a) | set(g.b))
@@ -686,6 +1015,7 @@ def main() -> None:
     args.debug_dir.mkdir(parents=True, exist_ok=True)
     (args.debug_dir / "edge_ways.json").write_text(json.dumps(edge_ways))
     names = {str(w.id): ext.names[w.id] for w in kept}
+    names[str(CORNER_LINK_WAY)] = ("", "corner link")
     (args.debug_dir / "ways.json").write_text(json.dumps(names, ensure_ascii=False))
     dropped = {str(k): v for k, v in ext.dropped_named.items()}
     (args.debug_dir / "dropped.json").write_text(json.dumps(dropped, ensure_ascii=False))
@@ -706,6 +1036,11 @@ def main() -> None:
         "doubledStreetEdgesDropped": doubled,
         "doubledStreetKmDropped": round(doubled_m / 1000, 1),
         "doubledStreetEdgesKeptForConnectivity": doubled_kept,
+        "cornerIntersections": corners.intersections,
+        "cornerLinks": corners.links,
+        "cornerLinkKm": round(corners.links_m / 1000, 1),
+        "cornerLinkSplitEdges": corners.split_edges,
+        "cornerLinksRejectedForCrossing": corners.rejected_crossing,
         "tileNodeEntries": tile_nodes_total,
         # Node entries (counting a node once per tile it's in) plus interior vertices.
         "storedPoints": total_vertices,
