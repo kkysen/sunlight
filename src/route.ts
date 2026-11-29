@@ -122,6 +122,10 @@ function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
   if (index.allShade || ((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
     return 1;
   }
+  // No buildings or trees to cast shade: skip projecting the points.
+  if (index.tree === null && index.treeTree === null) {
+    return 0;
+  }
   const geometry = graph.edgeGeometry[edge] ?? [];
   let shaded = 0;
   let total = 0;
