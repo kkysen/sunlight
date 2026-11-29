@@ -102,6 +102,8 @@ def main() -> None:
             mid = (world[e.a] + world[e.b]) // 2 // tf.TILE_UNITS
             if (int(mid[0]), int(mid[1])) != (tx, ty):
                 problems.append(f"{key}: edge midpoint in tile {mid.tolist()}")
+            if e.b <= e.a:
+                problems.append(f"{key}: edge ends not in order ({e.a}, {e.b})")
             if (e.kind_flags & KIND_MASK) >= len(wf.KINDS) or e.kind_flags >> (wf.KIND_BITS + len(wf.FLAGS)):
                 problems.append(f"{key}: bad kindFlags {e.kind_flags}")
             line = np.vstack([tile.nodes[e.a], e.interior, tile.nodes[e.b]]) + origin
@@ -244,7 +246,11 @@ def main() -> None:
     print(f"FDR Drive ways kept, by highway (its surface service roads): {dict(fdr_kept)}")
     print(f"FDR Drive ways dropped, by reason: {dict(fdr_dropped)}")
     if "motorway" in fdr_kept or "motorway_link" in fdr_kept:
+        problems.append("part of the FDR Drive motorway is in the graph")
         print("  problem: part of the FDR Drive motorway is in the graph")
+
+    if problems:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":
