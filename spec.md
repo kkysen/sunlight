@@ -43,6 +43,10 @@ using MapLibre GL JS.
 
 Tap the map to set a destination; the route starts from your location
 (or the map center without a fix) and is re-planned when you move over 50 m.
+A green start marker shows where the walk starts, and follows your location.
+Drag it to walk from elsewhere: it stays where you drop it, and the route is re-planned.
+The panel's clear button puts the start back on your location.
+The shortest route is drawn faintly under the chosen one when it differs.
 A top-left panel has a Sun/Shade toggle (Sun from October to April by default),
 a detour slider (0% to 30%, default 15%), a clear button,
 a "Leave" time (a `datetime-local` input in 5-minute steps, with a "Now" button shown while a time is chosen),

@@ -164,6 +164,24 @@ body {
   padding-left: env(safe-area-inset-left);
 }
 
+/* The route's start marker: a 44 px square to grab on a phone, around a green dot. */
+.route-start {
+  width: 44px;
+  height: 44px;
+  cursor: grab;
+}
+
+.route-start::before {
+  content: "";
+  position: absolute;
+  inset: 11px;
+  box-sizing: border-box;
+  border-radius: 50%;
+  background: #1e8e3e;
+  border: 3px solid #fff;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.45), 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
 .maplibregl-ctrl-bottom-right {
   padding-bottom: env(safe-area-inset-bottom);
   padding-right: env(safe-area-inset-right);

@@ -13,7 +13,8 @@ import { isRouteResponse, type RouteRequest, type RouteResponse } from "./routeP
 
 /**
  * Walking routes on the map: tap to set a destination, pick Sun or Shade and how far to detour,
- * and the route from your location (or the map center) is computed in `src/routeWorker.ts`.
+ * and the route from your location (or the map center, or wherever you drag the start marker)
+ * is computed in `src/routeWorker.ts`.
  */
 
 const SOURCE_ID = "sunlight-route";
@@ -46,6 +47,14 @@ export function defaultMode(date: Date): RouteMode {
 /** Whether two lines pass through the same points. */
 export function sameLine(a: Array<[number, number]>, b: Array<[number, number]>): boolean {
   return a.length === b.length && a.every((point, i) => point[0] === b[i]?.[0] && point[1] === b[i]?.[1]);
+}
+
+/** The start marker's element: a 44 px square to grab on a phone, around a green dot (see `src/style.css`). */
+function startElement(): HTMLElement {
+  const element = document.createElement("div");
+  element.className = "route-start";
+  element.setAttribute("aria-label", "Start of the walk: drag to move it");
+  return element;
 }
 
 function distanceM(a: [number, number], b: [number, number]): number {
@@ -207,10 +216,12 @@ export function addRouting(
   let betterMs: number | null = null;
   let source: maplibregl.GeoJSONSource | null = null;
   let shortestSource: maplibregl.GeoJSONSource | null = null;
+  /** Where the start marker was dropped, or null while the start follows your location. */
+  let customStart: [number, number] | null = null;
 
   const destinationMarker = new maplibregl.Marker({ color: "#c0392b" });
-  /** Shown only when the start is the map center, so it's clear where the route starts. */
-  const originMarker = new maplibregl.Marker({ color: "#555", scale: 0.7 });
+  /** Always shows where the walk starts: your location, the map center, or where it was dropped. */
+  const originMarker = new maplibregl.Marker({ element: startElement(), draggable: true });
 
   function setMode(value: RouteMode): void {
     mode = value;
@@ -249,15 +260,9 @@ export function addRouting(
     if (destination === null) {
       return;
     }
-    let from: [number, number];
-    if (located !== null) {
-      from = located;
-      originMarker.remove();
-    } else {
-      // No location (denied or not yet found): start from the map center, at the time of the tap.
-      from = plannedFrom ?? map.getCenter().toArray();
-      originMarker.setLngLat(from).addTo(map);
-    }
+    // Without a location (denied or not yet found), start from the map center, at the time of the tap.
+    const from = customStart ?? located ?? plannedFrom ?? map.getCenter().toArray();
+    originMarker.setLngLat(from).addTo(map);
     plannedFrom = from;
     useButton.hidden = true;
     betterMs = null;
@@ -298,7 +303,7 @@ export function addRouting(
           useButton.textContent = `Use ${formatClock(betterMs)}`;
         }
         setStatus(describeRoute(response, mode)
-          + (located === null ? " · from the map center" : "")
+          + (located === null && customStart === null ? " · from the map center" : "")
           + (response.failedTiles > 0 ? " · some map data missing" : ""));
         console.debug(`route: loaded in ${Math.round(response.loadMs)} ms, routed in ${Math.round(response.routeMs)} ms`);
         break;
@@ -366,18 +371,37 @@ export function addRouting(
     currentId += 1;
     destination = null;
     plannedFrom = null;
+    customStart = null;
     destinationMarker.remove();
-    originMarker.remove();
+    // The start goes back to following your location, if there is a fix.
+    if (located === null) {
+      originMarker.remove();
+    } else {
+      originMarker.setLngLat(located);
+    }
     clearLine();
     clearButton.hidden = true;
     setStatus("Tap the map to set a destination");
   });
 
+  originMarker.on("dragend", () => {
+    customStart = originMarker.getLngLat().toArray();
+    plannedFrom = customStart;
+    clearButton.hidden = false;
+    if (destination !== null) {
+      plan();
+    }
+  });
+
   map.on("click", (event) => {
+    // A tap on a marker is for the marker.
+    if (event.originalEvent.target instanceof Element && event.originalEvent.target.closest(".maplibregl-marker") !== null) {
+      return;
+    }
     destination = event.lngLat.toArray();
     destinationMarker.setLngLat(destination).addTo(map);
     clearButton.hidden = false;
-    if (located === null) {
+    if (located === null && customStart === null) {
       // A new tap restarts from the current map center.
       plannedFrom = null;
     }
@@ -386,6 +410,10 @@ export function addRouting(
 
   const onPosition = (position: GeolocationPosition): void => {
     located = [position.coords.longitude, position.coords.latitude];
+    if (customStart !== null) {
+      return;
+    }
+    originMarker.setLngLat(located).addTo(map);
     if (destination !== null && (plannedFrom === null || distanceM(plannedFrom, located) > REPLAN_MOVE_M)) {
       plan();
     }
