@@ -1,4 +1,5 @@
 import { registerSW } from "virtual:pwa-register";
+import { cloudCover, describeClouds } from "./clouds";
 import { formatDepartureLabel, getDepartureDate, getDepartureMs, onDepartureChange } from "./departure";
 import { createMap } from "./map";
 import { addRouting } from "./routeLayer";
@@ -29,6 +30,8 @@ function updateSun(): void {
   const sun = sunPosition(getDepartureDate(), center.lat, center.lng);
   const departure = getDepartureMs();
   sunPanel.show(sun, departure === null ? null : formatDepartureLabel(departure));
+  const clouds = cloudCover(center.lat, center.lng, departure ?? Date.now(), updateSun);
+  sunPanel.setClouds(clouds === null ? null : describeClouds(clouds));
   // No shadow work in the background; catch up when the app comes back.
   if (document.visibilityState === "visible") {
     shadows.update(sun);

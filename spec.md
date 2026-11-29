@@ -29,6 +29,17 @@ using MapLibre GL JS.
   (the month and day are added beyond 6 days away),
   and the shadows follow it too.
   `src/departure.ts` holds that app-wide time: now, or a fixed local time.
+- **Clouds** (`src/clouds.ts`):
+  hourly `cloud_cover` (percent) from Open-Meteo's free forecast API (no key; 1 day back, 16 days ahead),
+  shown as a line in the sun panel for the departure hour, e.g. "Clouds 85%".
+  At 80% or more (overcast skies cut direct sun almost entirely)
+  the line adds "sun and shade barely differ", and the route status line ends with the same note.
+  Only the map center rounded to 0.1 degree (8 to 11 km) is sent, never the exact position.
+  One fetch per rounded cell is cached in memory for an hour, so panning nearby doesn't refetch.
+  If the departure is outside the forecast, or the app is offline or the fetch fails,
+  no cloud line shows (a failure is logged once with `console.warn`, and retried after 5 minutes),
+  and shadows and routing never wait on it.
+  Cloud cover doesn't change which route is chosen or the "Flexible by" comparison.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
   and a service worker that precaches the app shell (never `data/`).

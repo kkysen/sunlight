@@ -1,5 +1,6 @@
 import * as maplibregl from "maplibre-gl";
 import type { FeatureCollection } from "geojson";
+import { cachedCloudCover, isOvercast, OVERCAST_NOTE } from "./clouds";
 import {
   fromInputValue,
   getDepartureDate,
@@ -246,6 +247,13 @@ export function addRouting(
     nowButton.hidden = fixed === null;
   }
 
+  /** " · sun and shade barely differ" when the cached forecast says the departure hour is overcast. */
+  function overcastSuffix(departureMs: number): string {
+    const center = map.getCenter();
+    const clouds = cachedCloudCover(center.lat, center.lng, departureMs);
+    return clouds !== null && isOvercast(clouds) ? ` · ${OVERCAST_NOTE}` : "";
+  }
+
   function setStatus(text: string): void {
     status.textContent = text;
   }
@@ -305,6 +313,7 @@ export function addRouting(
           useButton.textContent = `Use ${formatClock(betterMs)}`;
         }
         setStatus(describeRoute(response, mode)
+          + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now())
           + (located === null && customStart === null ? " · from the map center" : "")
           + (response.failedTiles > 0 ? " · some map data missing" : ""));
         console.debug(`route: loaded in ${Math.round(response.loadMs)} ms, routed in ${Math.round(response.routeMs)} ms`);

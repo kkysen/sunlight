@@ -5,6 +5,8 @@ export interface SunPanel {
   show(sun: SunPosition, label: string | null): void;
   /** Show a short second line (e.g. about the shadows), or hide it with null. */
   setNote(note: string | null): void;
+  /** Show a line about the clouds (e.g. "Clouds 85%"), or hide it with null. */
+  setClouds(text: string | null): void;
 }
 
 /** Overlay showing the sun's position at the map center, and an optional note under it. */
@@ -16,7 +18,10 @@ export function addSunPanel(parent: HTMLElement): SunPanel {
   const noteLine = document.createElement("div");
   noteLine.className = "sun-panel-note";
   noteLine.hidden = true;
-  panel.append(sunLine, noteLine);
+  const cloudLine = document.createElement("div");
+  cloudLine.className = "sun-panel-note";
+  cloudLine.hidden = true;
+  panel.append(sunLine, cloudLine, noteLine);
   parent.appendChild(panel);
 
   return {
@@ -26,6 +31,10 @@ export function addSunPanel(parent: HTMLElement): SunPanel {
     setNote(note) {
       noteLine.textContent = note ?? "";
       noteLine.hidden = note === null;
+    },
+    setClouds(text) {
+      cloudLine.textContent = text ?? "";
+      cloudLine.hidden = text === null;
     },
   };
 }
