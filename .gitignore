@@ -7,4 +7,6 @@ dist/
 #   mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings
 # and likewise for the walking graph, served as `data/walk/`:
 #   ln -s ../../.scratch/walk/tiles public/data/walk
+# and the street trees, served as `data/trees/`:
+#   ln -s ../../.scratch/trees/tiles public/data/trees
 public/data/

@@ -194,6 +194,22 @@ into a walking graph in the same zoom-15 tiles; see [`pipeline/WALK.md`](pipelin
 
 Tiles are published as `walk-tiles.tar.gz` on the same data release.
 
+## Tree data
+
+`pipeline/tree_download.py` and `pipeline/tree_build.py` turn NYC Parks' Forestry Tree Points
+(dataset `hn5i-inap`, the live inventory, updated every two weeks)
+into crowns in the same zoom-15 tiles; see [`pipeline/TREES.md`](pipeline/TREES.md).
+
+- **Trees:** standing trees only (not stumps or dead trees), with a trunk diameter:
+  886,159, mostly street trees plus some in parks, 19,608 of them evergreen.
+- **Crowns:** an ellipsoid from the trunk diameter and species,
+  by the USDA Forest Service's Urban Tree Database equations for street trees measured in Queens
+  (21 species, else the genus's, else a pooled fit): a radius, a base height, and a top height.
+- **Format (`SLT1`):** trunk position, crown radius, base, and vertical extent in decimeters, and evergreen or not.
+- **Size:** 1,007 tiles, 7.2 MB (5.4 MB gzipped), median tile 7.5 KB.
+
+Tiles are published as `tree-tiles.tar.gz` on the same data release.
+
 ## Development
 
 Packages and scripts run with `bun`
@@ -209,7 +225,7 @@ Packages and scripts run with `bun`
 `.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
 Before building, it downloads the data release named in `data-release`
-(`buildings-tiles.tar.gz` and `walk-tiles.tar.gz`)
-into `public/data/buildings/`, cached in CI by that tag.
+(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, and `tree-tiles.tar.gz`)
+into `public/data/buildings/`, `public/data/walk/`, and `public/data/trees/`, cached in CI by that tag.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.

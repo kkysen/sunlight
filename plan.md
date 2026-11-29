@@ -12,7 +12,7 @@ Once something is built, it moves to [`spec.md`](spec.md).
 - **Hosting:** GitHub Pages to start with, for both the app and its data tiles.
   If the data outgrows GitHub Pages' limits,
   move the tiles to other static hosting.
-- **Data releases:** each data build (building and walking tiles) is published
+- **Data releases:** each data build (building, walking, and tree tiles) is published
   as a file on a GitHub release, not committed to the repo.
   The deploy workflow downloads the current release into the site before building.
 - **Caching:**
@@ -85,8 +85,9 @@ which a phone handles in well under a second.
 
 ## Later
 
-- **Street trees:** summer shade only, since bare branches barely block winter sun.
-  The NYC street tree census has their locations and sizes.
+- **Street trees:** tree tiles are built (see [`spec.md`](spec.md), "Tree data");
+  their shade still needs drawing and counting in routes,
+  as partial shade that changes with the season.
 - **Sidewalk sheds:** NYC's scaffolding is real shade.
   Building-permit data may list them; the dataset still needs checking.
 - **Cloud cover:** from Open-Meteo (free, no API key).

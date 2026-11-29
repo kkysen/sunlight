@@ -37,16 +37,19 @@ jobs:
         with:
           path: public/data
           # Bump the suffix when the set of data files downloaded below changes.
-          key: data-${{ steps.data.outputs.tag }}-buildings-walk
+          key: data-${{ steps.data.outputs.tag }}-buildings-walk-trees
       - if: steps.data-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.data.outputs.tag }}
         run: |
-          for name in buildings walk; do
-            gh release download "$TAG" --pattern "$name-tiles.tar.gz" --dir "$RUNNER_TEMP"
-            mkdir -p "public/data/$name"
-            tar -xzf "$RUNNER_TEMP/$name-tiles.tar.gz" -C "public/data/$name"
+          # Each asset, then the directory it unpacks into.
+          for pair in buildings-tiles:buildings walk-tiles:walk tree-tiles:trees; do
+            asset="${pair%%:*}"
+            dir="${pair#*:}"
+            gh release download "$TAG" --pattern "$asset.tar.gz" --dir "$RUNNER_TEMP"
+            mkdir -p "public/data/$dir"
+            tar -xzf "$RUNNER_TEMP/$asset.tar.gz" -C "public/data/$dir"
           done
       - run: bun run typecheck
       - run: bun run test

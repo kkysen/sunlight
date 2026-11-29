@@ -7,6 +7,7 @@ and decodes in the browser to compute shadows.
 
 The walking graph tiles, built from OpenStreetMap with the same tile scheme and coordinates,
 have their own pipeline in this directory, documented in [`WALK.md`](WALK.md).
+So do the street trees' crown tiles, in [`TREES.md`](TREES.md).
 
 ## Running it
 
