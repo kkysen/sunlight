@@ -200,6 +200,8 @@ export type TileFetcher = (x: number, y: number) => Promise<Uint8Array>;
 /** What reading decoded tiles needs: a {@link TileCache}, or a {@link heldTiles} over one. */
 export interface TileGetter<T> {
   get(x: number, y: number): Promise<T>;
+  /** Mark a tile as just used without reading it, if this keeps a recency order. */
+  touch?(x: number, y: number): void;
 }
 
 /**
@@ -207,6 +209,8 @@ export interface TileGetter<T> {
  * A route's shadow slices each read all the tiles reaching its area, often more than the cache holds,
  * so through the cache alone each slice would fetch and decode them all again.
  * Failed reads are not kept, so the next read tries again, as with the cache.
+ * Each read of a kept tile still touches it in `source`,
+ * so the tiles a task keeps using stay the most recently used there, as they would without this.
  * Drop it when the task ends, to free the tiles the cache no longer holds.
  */
 export function heldTiles<T>(source: TileGetter<T>): TileGetter<T> {
@@ -216,6 +220,7 @@ export function heldTiles<T>(source: TileGetter<T>): TileGetter<T> {
       const key = `${x}/${y}`;
       const kept = held.get(key);
       if (kept !== undefined) {
+        source.touch?.(x, y);
         return kept;
       }
       const loading = source.get(x, y);
@@ -252,9 +257,7 @@ export class TileCache<T> {
     const key = `${x}/${y}`;
     const cached = this.entries.get(key);
     if (cached !== undefined) {
-      // Re-insert to mark it most recently used.
-      this.entries.delete(key);
-      this.entries.set(key, cached);
+      this.markUsed(key, cached);
       return cached;
     }
     const loading = this.fetchTile(x, y).then((data) => this.decode(data, x, y));
@@ -272,6 +275,21 @@ export class TileCache<T> {
       this.entries.delete(oldest.value);
     }
     return loading;
+  }
+
+  /** Mark a tile as most recently used, if it's held; a tile already evicted stays out. */
+  touch(x: number, y: number): void {
+    const key = `${x}/${y}`;
+    const cached = this.entries.get(key);
+    if (cached !== undefined) {
+      this.markUsed(key, cached);
+    }
+  }
+
+  private markUsed(key: string, entry: Promise<T>): void {
+    // Re-insert to make it the newest in the map's insertion order.
+    this.entries.delete(key);
+    this.entries.set(key, entry);
   }
 }
 

@@ -195,6 +195,23 @@ describe("heldTiles", () => {
     await heldTiles(cache).get(1, 0);
     expect(fetched).toEqual(["1/0", "2/0", "3/0", "3/0", "1/0"]);
   });
+
+  it("keeps the tiles it reads again the most recently used in the cache", async () => {
+    const fetched: string[] = [];
+    const cache = new TileCache((x, y) => {
+      fetched.push(`${x}/${y}`);
+      return Promise.resolve(tileBytes(x, y));
+    }, 2, decodeTile);
+    const held = heldTiles(cache);
+    await held.get(1, 0);
+    await held.get(2, 0);
+    await held.get(1, 0); // Served from `held`, but 1 is now the most recent in the cache too.
+    await cache.get(3, 0); // So this evicts 2, not 1.
+    await cache.get(1, 0);
+    expect(fetched).toEqual(["1/0", "2/0", "3/0"]);
+    await held.get(2, 0); // A touch of a tile the cache evicted doesn't bring it back.
+    expect(cache.size).toBe(2);
+  });
 });
 
 /** A manifest entry that matches {@link tileBytes}. */
