@@ -115,7 +115,9 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   showing "© OpenStreetMap contributors" linked to its copyright page.
 - **Speed** (desktop, `src/route.perf.ts`): loading plus routing a 2 km Midtown walk in June
   takes about 130 to 180 ms with its tiles loaded (about 40 ms of it for tree shade),
-  and a 2-hour window about 850 to 1,000 ms (about 200 ms of it for tree shade, mostly indexing each slice's trees).
+  and a 2-hour window about 650 to 800 ms (about 190 ms of it for tree shade, mostly indexing each slice's trees).
+  At noon in late November, when shadows are longer, a 2-hour window takes about 800 to 1,200 ms,
+  and from 8 am or 3 pm, with a lower sun, about 1.5 or 2.5 times that.
   Sheds add no measurable time (a 1.7 by 2.8 km box of Midtown holds 725 shed bands);
   reading the city's `sheds.json` once takes 10 to 20 ms.
 

@@ -103,8 +103,11 @@ Deferred from reviews; none breaks anything today.
   and subtracting evergreens from bare crowns about 120 ms, so neither is done;
   a cheaper way would be drawing both kinds into one layer with a per-feature opacity.
 - **Slower windows with trees:** a "Flexible by" window builds a tree index for every 10-minute slice,
-  about 25 to 30% slower than without trees.
-  Index the trees once per walk and only move their shadows per slice.
+  so trees add about 190 ms to a 2-hour window in June (650 to 800 ms in all), most of it indexing.
+  Indexing the trees once per walk and only moving their shadows per slice
+  would change the order tree shade multiplies in along a segment,
+  and so the last bits of each departure's score.
+  A low sun's long building shadows, not the trees, were what made windows in November slow.
 - **Clouds in route choice:** under overcast skies, "Flexible by" could skip suggesting
   a later departure that gains only a little sun.
 - **Sheds read twice:** the map (`src/shedLayer.ts`) and the route worker each fetch and parse
