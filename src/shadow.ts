@@ -188,6 +188,8 @@ export type FootprintCache = Map<string, Map<Building, ShadowPiece | null>>;
 
 /** The footprints of `cache` for `projection`'s origin, made empty when there are none yet. */
 function footprintsFor(cache: FootprintCache, projection: LocalProjection): Map<Building, ShadowPiece | null> {
+  // `-0` and `0` give the same key, though `lng - (-0)` and `lng - 0` differ in sign when `lng` is `-0`:
+  // that only matters at longitude 0, far from this data.
   const key = `${projection.refLng},${projection.refLat}`;
   let footprints = cache.get(key);
   if (footprints === undefined) {

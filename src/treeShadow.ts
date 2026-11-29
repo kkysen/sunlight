@@ -59,6 +59,7 @@ export function treeShadowPiece(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
 ): ShadowPiece {
+  // Only the piece is wanted: the opacity of 0 is a placeholder to build a `CastTreeShadow`, which is then discarded.
   return castTreeShadow(tree, projection, treeSun(sun), maxShadowLengthM, 0).piece;
 }
 
