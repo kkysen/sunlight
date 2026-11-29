@@ -75,6 +75,18 @@ describe("treeShadows", () => {
       });
     }
   });
+
+  it("boxes each shadow, before making its polygon, as the polygon boxes", () => {
+    const projection = createProjection(-73.98, 40.75);
+    const tree: Tree = { lng: -73.9801, lat: 40.7502, radiusM: 5, baseM: 1, topM: 30, evergreen: true };
+    for (const sun of [{ azimuthDeg: 180, altitudeDeg: 45 }, { azimuthDeg: 250, altitudeDeg: 3 }, { azimuthDeg: 95, altitudeDeg: 70 }]) {
+      const [shadow] = treeShadows([tree], projection, sun, new Date("2026-06-15T17:00:00Z"), 100);
+      const box = shadow === undefined ? [] : [shadow.minX, shadow.minY, shadow.maxX, shadow.maxY];
+      const piece = shadow?.piece;
+      expect(box).toStrictEqual([piece?.minX, piece?.minY, piece?.maxX, piece?.maxY]);
+      expect(shadow?.piece).toBe(piece);
+    }
+  });
 });
 
 describe("treesForArea", () => {

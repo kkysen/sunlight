@@ -149,7 +149,8 @@ export function createShadowIndex(
     along,
     tree: frameIndex(shadows, along),
     treeShadows: trees,
-    treeTree: boxIndex(trees.map((shadow) => shadow.piece)),
+    // By the shadows' own boxes, so that no tree's polygon is made until a query reaches it.
+    treeTree: boxIndex(trees),
   };
 }
 

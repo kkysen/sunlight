@@ -38,10 +38,14 @@ export const EQUAL_AREA = Math.sqrt((2 * Math.PI) / (SIDES * Math.sin((2 * Math.
 const COS = Array.from({ length: SIDES }, (_, i) => Math.cos((2 * Math.PI * i) / SIDES));
 const SIN = Array.from({ length: SIDES }, (_, i) => Math.sin((2 * Math.PI * i) / SIDES));
 
-/** A tree's shadow and the share of direct sun it blocks. */
+/** A tree's shadow and the share of direct sun it blocks, with the shadow's box. */
 export interface TreeShadow {
-  piece: ShadowPiece;
-  opacity: number;
+  readonly piece: ShadowPiece;
+  readonly opacity: number;
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
 }
 
 /**
@@ -55,7 +59,7 @@ export function treeShadowPiece(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
 ): ShadowPiece {
-  return castTreeShadow(tree, projection, treeSun(sun), maxShadowLengthM);
+  return castTreeShadow(tree, projection, treeSun(sun), maxShadowLengthM, 0).piece;
 }
 
 /** What every tree's shadow under one sun shares, worked out once for all of them. */
@@ -72,8 +76,8 @@ function treeSun(sun: SunPosition): TreeSun {
   return { ux, uy, cotangent: 1 / Math.tan((sun.altitudeDeg * Math.PI) / 180) };
 }
 
-/** {@link treeShadowPiece}, with the sun's share precomputed. */
-function castTreeShadow(tree: Tree, projection: LocalProjection, sun: TreeSun, maxShadowLengthM: number): ShadowPiece {
+/** A tree's {@link TreeShadow} under a sun whose share is precomputed. */
+function castTreeShadow(tree: Tree, projection: LocalProjection, sun: TreeSun, maxShadowLengthM: number, opacity: number): CastTreeShadow {
   const [x, y] = projection.project(tree.lng, tree.lat);
   const cotangent = Math.min(sun.cotangent, maxShadowLengthM / tree.topM);
   const { ux, uy } = sun;
@@ -83,28 +87,80 @@ function castTreeShadow(tree: Tree, projection: LocalProjection, sun: TreeSun, m
   const cy = y + uy * middle * cotangent;
   const along = Math.hypot(tree.radiusM, half * cotangent) * EQUAL_AREA;
   const across = tree.radiusM * EQUAL_AREA;
-  const ring: MetricRing = [];
-  // The box as `makePiece` finds it, taken while the ring is made.
-  let minX = Infinity;
-  let minY = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  for (let i = 0; i < SIDES; i++) {
-    const a = along * (COS[i] ?? 0);
-    const b = across * (SIN[i] ?? 0);
-    // Counterclockwise: along, then across rotated a quarter turn left of it.
-    const px = cx + a * ux - b * uy;
-    const py = cy + a * uy + b * ux;
-    ring.push([px, py]);
-    minX = Math.min(minX, px);
-    minY = Math.min(minY, py);
-    maxX = Math.max(maxX, px);
-    maxY = Math.max(maxY, py);
+  return new CastTreeShadow(opacity, cx, cy, ux, uy, along, across);
+}
+
+/**
+ * A tree's shadow whose polygon is made only once its piece is first asked for:
+ * a route plan's segments come near well under half the trees of most of its slices.
+ * Its box is worked out from the same corners the polygon has, so it comes out the same to the bit.
+ */
+class CastTreeShadow implements TreeShadow {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+  /** The polygon, once made. */
+  private made: ShadowPiece | null = null;
+
+  constructor(
+    readonly opacity: number,
+    /** Center of the ellipse. */
+    private readonly cx: number,
+    private readonly cy: number,
+    /** Unit vector along the shadows. */
+    private readonly ux: number,
+    private readonly uy: number,
+    /** Half-axes of the polygon, along and across the shadows. */
+    private readonly along: number,
+    private readonly across: number,
+  ) {
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+    for (let i = 0; i < SIDES; i++) {
+      const px = cornerX(cx, ux, uy, along, across, i);
+      const py = cornerY(cy, ux, uy, along, across, i);
+      minX = Math.min(minX, px);
+      minY = Math.min(minY, py);
+      maxX = Math.max(maxX, px);
+      maxY = Math.max(maxY, py);
+    }
+    this.minX = minX;
+    this.minY = minY;
+    this.maxX = maxX;
+    this.maxY = maxY;
   }
-  const rings = [ring];
-  // Counterclockwise, with an area of three times `along * across`.
-  const convex = convexWinding(3 * along * across);
-  return convex === undefined ? { rings, minX, minY, maxX, maxY } : { rings, minX, minY, maxX, maxY, convex };
+
+  /** The polygon, counterclockwise, boxed as `makePiece` boxes it. */
+  get piece(): ShadowPiece {
+    if (this.made === null) {
+      const { cx, cy, ux, uy, along, across } = this;
+      const ring: MetricRing = [];
+      for (let i = 0; i < SIDES; i++) {
+        ring.push([cornerX(cx, ux, uy, along, across, i), cornerY(cy, ux, uy, along, across, i)]);
+      }
+      const rings = [ring];
+      const { minX, minY, maxX, maxY } = this;
+      // Counterclockwise, with an area of three times `along * across`.
+      const convex = convexWinding(3 * along * across);
+      this.made = convex === undefined ? { rings, minX, minY, maxX, maxY } : { rings, minX, minY, maxX, maxY, convex };
+    }
+    return this.made;
+  }
+}
+
+/**
+ * The polygon's `i`th corner, east and north: counterclockwise, along the shadows,
+ * then across them rotated a quarter turn left.
+ */
+function cornerX(cx: number, ux: number, uy: number, along: number, across: number, i: number): number {
+  return cx + along * (COS[i] ?? 0) * ux - across * (SIN[i] ?? 0) * uy;
+}
+
+function cornerY(cy: number, ux: number, uy: number, along: number, across: number, i: number): number {
+  return cy + along * (COS[i] ?? 0) * uy + across * (SIN[i] ?? 0) * ux;
 }
 
 /** Every tree's shadow with its opacity on `date`, or an empty list with the sun down. */
@@ -121,10 +177,7 @@ export function treeShadows(
   const deciduous = crownOpacity(false, date);
   const evergreen = crownOpacity(true, date);
   const shared = treeSun(sun);
-  return trees.map((tree) => ({
-    piece: castTreeShadow(tree, projection, shared, maxShadowLengthM),
-    opacity: tree.evergreen ? evergreen : deciduous,
-  }));
+  return trees.map((tree) => castTreeShadow(tree, projection, shared, maxShadowLengthM, tree.evergreen ? evergreen : deciduous));
 }
 
 /** Unioned tree shadows that block the same share of the sun, for drawing. */
