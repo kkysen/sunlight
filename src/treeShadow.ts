@@ -4,7 +4,6 @@ import {
   convexWinding,
   DEFAULT_MAX_SHADOW_LENGTH_M,
   isSunUp,
-  makePiece,
   shadowDirection,
   snap,
   unionAll,
@@ -56,10 +55,28 @@ export function treeShadowPiece(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
 ): ShadowPiece {
-  const [x, y] = projection.project(tree.lng, tree.lat);
-  const cotangent = Math.min(1 / Math.tan((sun.altitudeDeg * Math.PI) / 180), maxShadowLengthM / tree.topM);
-  // Unit vector along the shadow (away from the sun).
+  return castTreeShadow(tree, projection, treeSun(sun), maxShadowLengthM);
+}
+
+/** What every tree's shadow under one sun shares, worked out once for all of them. */
+interface TreeSun {
+  /** Unit vector along the shadows (away from the sun). */
+  ux: number;
+  uy: number;
+  /** Cotangent of the sun's altitude. */
+  cotangent: number;
+}
+
+function treeSun(sun: SunPosition): TreeSun {
   const [ux, uy] = shadowDirection(sun);
+  return { ux, uy, cotangent: 1 / Math.tan((sun.altitudeDeg * Math.PI) / 180) };
+}
+
+/** {@link treeShadowPiece}, with the sun's share precomputed. */
+function castTreeShadow(tree: Tree, projection: LocalProjection, sun: TreeSun, maxShadowLengthM: number): ShadowPiece {
+  const [x, y] = projection.project(tree.lng, tree.lat);
+  const cotangent = Math.min(sun.cotangent, maxShadowLengthM / tree.topM);
+  const { ux, uy } = sun;
   const middle = (tree.baseM + tree.topM) / 2;
   const half = (tree.topM - tree.baseM) / 2;
   const cx = x + ux * middle * cotangent;
@@ -67,14 +84,27 @@ export function treeShadowPiece(
   const along = Math.hypot(tree.radiusM, half * cotangent) * EQUAL_AREA;
   const across = tree.radiusM * EQUAL_AREA;
   const ring: MetricRing = [];
+  // The box as `makePiece` finds it, taken while the ring is made.
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
   for (let i = 0; i < SIDES; i++) {
     const a = along * (COS[i] ?? 0);
     const b = across * (SIN[i] ?? 0);
     // Counterclockwise: along, then across rotated a quarter turn left of it.
-    ring.push([cx + a * ux - b * uy, cy + a * uy + b * ux]);
+    const px = cx + a * ux - b * uy;
+    const py = cy + a * uy + b * ux;
+    ring.push([px, py]);
+    minX = Math.min(minX, px);
+    minY = Math.min(minY, py);
+    maxX = Math.max(maxX, px);
+    maxY = Math.max(maxY, py);
   }
+  const rings = [ring];
   // Counterclockwise, with an area of three times `along * across`.
-  return makePiece([ring], convexWinding(3 * along * across));
+  const convex = convexWinding(3 * along * across);
+  return convex === undefined ? { rings, minX, minY, maxX, maxY } : { rings, minX, minY, maxX, maxY, convex };
 }
 
 /** Every tree's shadow with its opacity on `date`, or an empty list with the sun down. */
@@ -90,8 +120,9 @@ export function treeShadows(
   }
   const deciduous = crownOpacity(false, date);
   const evergreen = crownOpacity(true, date);
+  const shared = treeSun(sun);
   return trees.map((tree) => ({
-    piece: treeShadowPiece(tree, projection, sun, maxShadowLengthM),
+    piece: castTreeShadow(tree, projection, shared, maxShadowLengthM),
     opacity: tree.evergreen ? evergreen : deciduous,
   }));
 }

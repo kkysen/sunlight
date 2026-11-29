@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import { createProjection } from "./projection";
 import { TileCache } from "./tileSource";
-import { treeShadowPiece } from "./treeShadow";
+import { makePiece } from "./shadow";
+import { treeShadowPiece, treeShadows } from "./treeShadow";
 import { decodeTreeTile, treesForArea, type Tree, type TreeData } from "./treeTiles";
 import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
 import { metersPerUnit } from "./walkGraph";
@@ -51,6 +52,28 @@ describe("tree shadow", () => {
     expect(cx).toBeCloseTo(0, 6);
     expect(cy).toBeCloseTo(5, 6);
     expect(piece.maxX - piece.minX).toBeLessThan(piece.maxY - piece.minY);
+  });
+});
+
+describe("treeShadows", () => {
+  it("casts each tree as treeShadowPiece does, boxed as makePiece does", () => {
+    const projection = createProjection(-73.98, 40.75);
+    const trees: Tree[] = [
+      { lng: -73.98, lat: 40.75, radiusM: 3, baseM: 2, topM: 8, evergreen: false },
+      { lng: -73.9801, lat: 40.7502, radiusM: 5, baseM: 1, topM: 30, evergreen: true },
+      { lng: -73.9799, lat: 40.7499, radiusM: 0, baseM: 0, topM: 4, evergreen: false },
+    ];
+    for (const sun of [{ azimuthDeg: 180, altitudeDeg: 45 }, { azimuthDeg: 250, altitudeDeg: 3 }, { azimuthDeg: 95, altitudeDeg: 70 }]) {
+      const shadows = treeShadows(trees, projection, sun, new Date("2026-06-15T17:00:00Z"), 100);
+      shadows.forEach(({ piece }, i) => {
+        const tree = trees[i];
+        expect(tree).toBeDefined();
+        if (tree !== undefined) {
+          expect(piece).toStrictEqual(treeShadowPiece(tree, projection, sun, 100));
+        }
+        expect(piece).toStrictEqual(makePiece(piece.rings, piece.convex));
+      });
+    }
   });
 });
 
