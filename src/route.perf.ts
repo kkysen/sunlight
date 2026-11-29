@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readLocal } from "./localTiles";
 import { emptyTimings, planRoute, type PlanTimings, type RoutePlan, type RoutePlanRequest } from "./routePlanner";
 import { loadShedData, type ShedData } from "./sheds";
-import { loadBuildingData, type Fetch } from "./tileSource";
+import { loadBuildingData, ROUTE_TILE_CACHE_CAPACITY, type Fetch } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData } from "./walkGraph";
 
@@ -45,8 +45,8 @@ describe("route performance", () => {
         return;
       }
       let walk = await loadWalkData("walk/", localFetch);
-      let buildings = await loadBuildingData("buildings/", localFetch);
-      const loadTrees = (): Promise<TreeData | null> => loadTreeData("trees/", localFetch).catch(() => null);
+      let buildings = await loadBuildingData("buildings/", localFetch, ROUTE_TILE_CACHE_CAPACITY);
+      const loadTrees = (): Promise<TreeData | null> => loadTreeData("trees/", localFetch, ROUTE_TILE_CACHE_CAPACITY).catch(() => null);
       let trees = await loadTrees();
       console.log(trees === null ? "without trees" : "with trees");
       const sheds: ShedData | null = await loadShedData("sheds/", localFetch).catch(() => null);
@@ -99,7 +99,7 @@ describe("route performance", () => {
         }
       }
       walk = await loadWalkData("walk/", localFetch);
-      buildings = await loadBuildingData("buildings/", localFetch);
+      buildings = await loadBuildingData("buildings/", localFetch, ROUTE_TILE_CACHE_CAPACITY);
       trees = await loadTrees();
       await time("2 km, 1 pm, 2-hour window, sun, cold tiles", { ...base, windowMs: 2 * HOUR_MS });
     }, 600_000);
