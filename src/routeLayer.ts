@@ -246,9 +246,6 @@ export function addRouting(
     for (const [key, button] of buttons) {
       button.setAttribute("aria-checked", String(key === value));
     }
-    if (map.getLayer(LAYER_ID) !== undefined) {
-      map.setPaintProperty(LAYER_ID, "line-color", COLORS[mode]);
-    }
   }
 
   function showDetour(): void {
@@ -332,6 +329,10 @@ export function addRouting(
   function show(response: RouteResponse): void {
     switch (response.type) {
       case "route":
+        // The color follows the route's own mode, not the button, which may have changed since.
+        if (map.getLayer(LAYER_ID) !== undefined) {
+          map.setPaintProperty(LAYER_ID, "line-color", COLORS[plannedMode]);
+        }
         source?.setData({
           type: "Feature",
           geometry: { type: "LineString", coordinates: response.line },
