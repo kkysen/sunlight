@@ -223,6 +223,9 @@ export async function planRoute(
   // Enough slices for the longest route allowed, with some slack.
   const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
   // Every slice's tiles at once, rather than a round of requests for each slice the sun moves into new ones.
+  if (buildings !== null && await checkpoint()) {
+    return null;
+  }
   prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
   if (windowMs > 0 && buildings !== null) {
     if (await checkpoint()) {

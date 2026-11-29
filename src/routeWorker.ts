@@ -82,6 +82,9 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
     return { type: "unavailable", id, reason: String(error) };
   }
   const [buildings, trees, sheds] = await Promise.all([loading.buildings, loading.trees, loading.sheds]);
+  if (await superseded()) {
+    return null;
+  }
   const plan = await planRoute(walk, buildings, request, superseded, trees, sheds);
   return plan === null ? null : { ...plan, id };
 }
