@@ -113,14 +113,15 @@ and ferries are out because they're `route=ferry`, not `highway`.
 
 Even then, a way is dropped when:
 
-- `foot=no`, `foot=private`, or `foot=use_sidepath`
+- `foot=no`, `foot=private`, or `foot=use_sidepath` on a path
   (the last means "use the parallel sidewalk", which is mapped separately);
 - `access=no` or `access=private`, unless `foot` allows walking;
 - it's a drive-through (`service=drive-through`);
-- it's a street whose sidewalks are mapped as separate ways on both sides
+- it's a street with `foot=use_sidepath`, or whose sidewalks are mapped as separate ways on both sides
   (`sidewalk=separate`, or `sidewalk:left`, `sidewalk:right`, and `sidewalk:both`
   giving `separate` on one side and `separate` or `no` on the other),
-  since those sidewalks carry the walking instead (29,166 ways);
+  since those sidewalks carry the walking instead (29,936 ways),
+  checked before the `access` and drive-through rules, so such a private road counts here too;
 - it's a `tertiary`, `secondary`, `primary`, or `trunk` road with `sidewalk=no` on both sides,
   where walking in the road isn't an option.
 
@@ -173,7 +174,7 @@ So `add_corner_links` links sidewalks at each intersection that lost a street,
 either to `drop_doubled_streets` or by tag:
 an OSM node where 3 or more street arms meet
 (a street through it counts 2, one ending at it 1),
-counting the streets dropped by tag (59,828 such intersections).
+counting the streets dropped by tag (60,423 such intersections).
 
 Around each, the closest point of every ground-level footway, path, pedestrian way, or kept street
 within 20 m is a candidate end
@@ -198,7 +199,7 @@ and one end must be on a path, not a street:
 linking two streets' centerlines would put back the dropped street.
 A link longer than `--max-edge-m` is skipped, so no edge is longer than it.
 
-That adds 35,372 links (407 km, a median of 10 m) and splits 20,527 edges.
+That adds 35,619 links (409.8 km, a median of 10 m) and splits 20,692 edges.
 Over half join a sidewalk to a kept street's centerline
 (a sidewalk that stops short of a street without separate sidewalks);
 most of the rest cross a street between sidewalks.
@@ -425,12 +426,12 @@ From `measure.py` on the 2026-11-28 build (gzip at level 6, as for the building 
 | --- | ---: | ---: |
 | All files (tiles and manifest) | 9.6 MB | 6.8 MB |
 | Tiles only | 9.5 MB | 6.8 MB |
-| Largest tile (`15/9647/12320.bin`, Lower Manhattan, 6,702 edges) | 59.8 KB | 37.6 KB |
-| Median tile (1,005 edges) | 9.6 KB | 6.8 KB |
+| Largest tile (`15/9647/12320.bin`, Lower Manhattan, 6,710 edges) | 59.9 KB | 37.6 KB |
+| Median tile (1,039 edges) | 9.6 KB | 6.8 KB |
 | `manifest.json` | 123 KB | 27 KB |
 
 That's 1,107 tiles and 1,108 files,
-843,207 nodes and 1,016,870 edges (23,468 km of walkable ways),
+843,377 nodes and 1,017,287 edges (23,471 km of walkable ways),
 about 9.3 bytes per edge.
 Gzip saves about 29%.
 
@@ -456,10 +457,10 @@ On the 2026-11-28 build, all 1,107 tiles decode with no problems.
 The longest edge is 50.01 m (50 m plus rounding) and the median 22.8 m.
 
 **Components.**
-The tiles have 7,201 connected components when each is taken alone,
-and 2,806 once stitched.
-The largest has 710,986 nodes (84% of all),
-and the second, 115,544 nodes, is Staten Island,
+The tiles have 7,185 connected components when each is taken alone,
+and 2,793 once stitched.
+The largest has 711,207 nodes (84% of all),
+and the second, 115,549 nodes, is Staten Island,
 which has no walking connection to the other boroughs
 (the Verrazzano-Narrows Bridge has no walkway, and ferries aren't walkable).
 The remaining components are small: Governors Island (3,068 nodes, reached by ferry),
@@ -467,11 +468,11 @@ JFK airport's internal paths (1,092), and pieces of a few hundred nodes or less.
 
 | Borough | Nodes | In the citywide largest component | In the borough's own largest component |
 | --- | ---: | ---: | ---: |
-| Manhattan | 91,579 | 94.7% | 93.6% |
-| Brooklyn | 215,680 | 99.2% | 99.2% |
-| Queens | 317,470 | 98.2% | 98.1% |
-| Bronx | 99,687 | 98.2% | 98.2% |
-| Staten Island | 117,972 | 0% | 97.9% |
+| Manhattan | 91,633 | 94.7% | 93.6% |
+| Brooklyn | 215,734 | 99.2% | 99.2% |
+| Queens | 317,530 | 98.2% | 98.1% |
+| Bronx | 99,688 | 98.2% | 98.2% |
+| Staten Island | 117,973 | 0% | 97.9% |
 
 Manhattan's share is lower partly because of Governors Island (3,068 nodes, 3.4% of Manhattan's).
 Without the doubled-street step there were 881,176 nodes and 3,613 components, the largest of 738,110 nodes.
@@ -481,7 +482,7 @@ and the 153 components made only of such streets;
 by construction, it changes no other node's component,
 and it moved each borough's shares by under 0.3 points.
 Before the corner links, there were 3,460 components, the largest of 691,601 nodes;
-the links join 654 of them to others,
+the links join 667 of them to others,
 and raise each borough's shares by up to 0.9 points.
 
 **Manhattan's connections.**
@@ -494,7 +495,7 @@ except for ground-level ways at Marble Hill
 (part of Manhattan on the mainland, joined to the Bronx by streets)
 and on Ellis Island (mostly in New Jersey).
 With every `bridge` and `tunnel` edge removed,
-the component holding most of Manhattan has nodes only in Manhattan (82,628 of them).
+the component holding most of Manhattan has nodes only in Manhattan (82,691 of them).
 
 **Spot checks.**
 

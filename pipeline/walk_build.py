@@ -49,7 +49,7 @@ BOROUGH_RELATIONS = {
 NYC_BBOX = (-74.30, 40.45, -73.65, 40.95)
 
 FOOT_YES = {"yes", "designated", "permissive", "official"}
-FOOT_NO = {"no", "private", "use_sidepath"}
+FOOT_NO = {"no", "private"}
 ACCESS_NO = {"no", "private"}
 # Roads that carry traffic: walked along their centerline when they have no separately mapped sidewalk.
 ROADS = {"residential", "unclassified", "service", "tertiary", "secondary", "primary", "trunk", "road", "living_street"}
@@ -98,21 +98,28 @@ def classify(tags: Tags) -> tuple[int, str]:
     foot = tags.get("foot")
     if foot in FOOT_NO:
         return -1, f"foot={foot}"
+    left, right = sidewalk_sides(tags)
+    if base in ROADS and (
+        foot == "use_sidepath"
+        # A sidewalk mapped as its own way stands in for the road on that side;
+        # the road is dropped once neither side is left to walk along it.
+        or (left in ("separate", "no") and right in ("separate", "no") and "separate" in (left, right))
+    ):
+        # Checked before the access and foot rules, so the intersections of
+        # such a road still get corner links through `Extract.separate_streets`.
+        return -1, SEPARATE_SIDEWALKS
+    if foot == "use_sidepath":
+        return -1, f"foot={foot}"
     access = tags.get("access")
     if access in ACCESS_NO and foot not in FOOT_YES:
         return -1, f"access={access}"
     if tags.get("service") == "drive-through":
         return -1, "service=drive-through"
-    left, right = sidewalk_sides(tags)
     has_sidewalk = "yes" in (left, right)
     if base in FOOT_ONLY_IF_ALLOWED and foot not in FOOT_YES and not (base == "trunk" and has_sidewalk):
         return -1, f"highway={base} without foot access"
     flags = 0
     if base in ROADS:
-        # A sidewalk mapped as its own way stands in for the road on that side;
-        # the road is dropped once neither side is left to walk along it.
-        if left in ("separate", "no") and right in ("separate", "no") and "separate" in (left, right):
-            return -1, SEPARATE_SIDEWALKS
         if base in BUSY_ROADS and left == "no" and right == "no" and foot not in FOOT_YES:
             return -1, f"highway={base} with sidewalk=no"
         flags |= wf.FLAG_BIT["street"]

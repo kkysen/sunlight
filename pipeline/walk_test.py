@@ -224,5 +224,22 @@ class DroppedIntersectionTest(unittest.TestCase):
         np.testing.assert_allclose(centers, ORIGIN, atol=1.0)
 
 
+class ClassifyTest(unittest.TestCase):
+    def test_a_trunk_with_separate_sidewalks_and_no_foot_tag_is_dropped_as_separate(self) -> None:
+        tags = {"highway": "trunk", "sidewalk": "separate"}
+        self.assertEqual(wb.classify(tags), (-1, wb.SEPARATE_SIDEWALKS))
+
+    def test_a_road_with_foot_use_sidepath_is_dropped_as_separate(self) -> None:
+        tags = {"highway": "secondary", "foot": "use_sidepath"}
+        self.assertEqual(wb.classify(tags), (-1, wb.SEPARATE_SIDEWALKS))
+
+    def test_a_path_with_foot_use_sidepath_is_dropped_by_its_tag(self) -> None:
+        self.assertEqual(wb.classify({"highway": "cycleway", "foot": "use_sidepath"}), (-1, "foot=use_sidepath"))
+
+    def test_foot_no_still_wins_over_separate_sidewalks(self) -> None:
+        tags = {"highway": "residential", "sidewalk": "separate", "foot": "no"}
+        self.assertEqual(wb.classify(tags), (-1, "foot=no"))
+
+
 if __name__ == "__main__":
     unittest.main()
