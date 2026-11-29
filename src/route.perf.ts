@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
 import { readLocal } from "./localTiles";
 import { planRoute, type RoutePlan, type RoutePlanRequest } from "./routePlanner";
+import { loadShedData, type ShedData } from "./sheds";
 import { loadBuildingData, type Fetch } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData } from "./walkGraph";
 
 /**
- * Serve `buildings/...` from the local building tiles, and `walk/...` and `trees/...`
- * from the local walking and tree tiles (`.scratch/walk/tiles/` and `.scratch/trees/tiles/`,
+ * Serve `buildings/...` from the local building tiles, and `walk/...`, `trees/...`, and `sheds/...`
+ * from the local walking and tree tiles and shed bands
+ * (`.scratch/walk/tiles/`, `.scratch/trees/tiles/`, and `.scratch/sheds/out/`,
  * next to `.scratch/buildings/tiles/`), ignoring `?v=`.
  */
 const localFetch: Fetch = async (url) => {
@@ -16,6 +18,8 @@ const localFetch: Fetch = async (url) => {
     ? await readLocal(`../../walk/tiles/${path.slice("walk/".length)}`)
     : path.startsWith("trees/")
     ? await readLocal(`../../trees/tiles/${path.slice("trees/".length)}`)
+    : path.startsWith("sheds/")
+    ? await readLocal(`../../sheds/out/${path.slice("sheds/".length)}`)
     : await readLocal(path.slice("buildings/".length));
   return bytes === null ? new Response(null, { status: 404 }) : new Response(Uint8Array.from(bytes));
 };
@@ -23,7 +27,7 @@ const localFetch: Fetch = async (url) => {
 const never = (): Promise<boolean> => Promise.resolve(false);
 
 describe("route performance", () => {
-  it("times a 2 km Midtown walk, one departure and a 2-hour window, with tree shade when its tiles are there "
+  it("times a 2 km Midtown walk, one departure and a 2-hour window, with tree and shed shade when their data is there "
     + "(informational, skipped without local tiles)",
     async (context) => {
       if (await readLocal("manifest.json") === null || await readLocal("../../walk/tiles/manifest.json") === null) {
@@ -35,6 +39,8 @@ describe("route performance", () => {
       const loadTrees = (): Promise<TreeData | null> => loadTreeData("trees/", localFetch).catch(() => null);
       let trees = await loadTrees();
       console.log(trees === null ? "without trees" : "with trees");
+      const sheds: ShedData | null = await loadShedData("sheds/", localFetch).catch(() => null);
+      console.log(sheds === null ? "without sheds" : `with ${String(sheds.polygons.length)} shed bands`);
       // Grand Central to Columbus Circle, leaving at 1 pm on a June day.
       const base: RoutePlanRequest = {
         from: [-73.9772, 40.7527],
@@ -46,7 +52,7 @@ describe("route performance", () => {
       const window: RoutePlanRequest = { ...base, windowMs: 2 * 60 * 60 * 1000 };
       const time = async (name: string, request: RoutePlanRequest): Promise<RoutePlan | null> => {
         const start = performance.now();
-        const plan = await planRoute(walk, buildings, request, never, trees);
+        const plan = await planRoute(walk, buildings, request, never, trees, sheds);
         const ms = performance.now() - start;
         const detail = plan?.type === "route"
           ? `${plan.lengthM.toFixed(0)} m, ${(100 * plan.targetM / plan.lengthM).toFixed(0)}% in target, `

@@ -1,5 +1,6 @@
 import { planRoute } from "./routePlanner";
 import { isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
+import { loadShedData, type ShedData } from "./sheds";
 import { loadBuildingData, type BuildingData } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData, type WalkData } from "./walkGraph";
@@ -15,6 +16,7 @@ import { loadWalkData, type WalkData } from "./walkGraph";
 const WALK_URL = `${import.meta.env.BASE_URL}data/walk/`;
 const BUILDINGS_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
+const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
 
 /** Load once, retrying after a failure on the next request. */
 function once<T>(load: () => Promise<T>): () => Promise<T> {
@@ -36,6 +38,7 @@ function once<T>(load: () => Promise<T>): () => Promise<T> {
 const walkData = once(() => loadWalkData(WALK_URL));
 const buildingData = once(() => loadBuildingData(BUILDINGS_URL));
 const treeData = once(() => loadTreeData(TREES_URL));
+const shedData = once(() => loadShedData(SHEDS_URL));
 
 let latest: RouteRequest | null = null;
 let running = false;
@@ -58,7 +61,9 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   const buildings: BuildingData | null = await buildingData().catch(() => null);
   // Without tree data, routes count building shade only.
   const trees: TreeData | null = await treeData().catch(() => null);
-  const plan = await planRoute(walk, buildings, request, superseded, trees);
+  // Without shed data (none built, or offline before it was cached), sheds just don't count.
+  const sheds: ShedData | null = await shedData().catch(() => null);
+  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds);
   return plan === null ? null : { ...plan, id };
 }
 

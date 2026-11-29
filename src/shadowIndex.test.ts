@@ -199,4 +199,19 @@ describe("shadedFraction with trees", () => {
     });
     expect(shadedFraction(segment(-1, 5, 1, 5), inside)).toBeCloseTo(1, 9);
   });
+
+  it("counts a stretch under a sidewalk shed as shaded, whatever the sun does", () => {
+    // A shed band south of the cube, x in [-5, 5], y in [-10, -5], where a south sun leaves no shadow.
+    const corners: Array<[number, number]> = [[-5, -10], [5, -10], [5, -5], [-5, -5]];
+    const band = [corners.map(([x, y]) => projection.unproject(x, y))];
+    const index = createShadowIndex([cube], southSun, { reference: REF, sheds: [band] });
+    // Along y = -8 from x = -5 to 15: under the shed for 10 of 20 m.
+    expect(shadedFraction(segment(-5, -8, 15, -8), index)).toBeCloseTo(0.5, 9);
+    // The building's own shadow still counts, and the shed doesn't reach past its band.
+    expect(shadedFraction(segment(-3, 8, 3, 12), index)).toBeCloseTo(1, 9);
+    expect(shadedFraction(segment(10, 0, 30, 0), index)).toBe(0);
+    // Without the shed, that stretch is in the sun.
+    const bare = createShadowIndex([cube], southSun, { reference: REF });
+    expect(shadedFraction(segment(-5, -8, 15, -8), bare)).toBe(0);
+  });
 });

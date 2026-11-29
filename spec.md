@@ -44,7 +44,7 @@ using MapLibre GL JS.
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
   and a service worker that precaches the app shell (never `data/`).
   At runtime it caches building, walking, and tree tiles (`CacheFirst`, 300 entries each, 90 days),
-  their manifests (`NetworkFirst`, 3 s timeout),
+  their manifests and `data/sheds/sheds.json` (`NetworkFirst`, 3 s timeout),
   OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
   and OpenFreeMap's style, sprites, and fonts (`StaleWhileRevalidate`).
   `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
@@ -82,7 +82,11 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   A stretch in a building's shadow counts as fully shaded;
   elsewhere, a stretch under trees counts as the share of sun they block together on that date,
   `1 - product(1 - opacity)` (see "Leaves" below), so a bare tree in winter half shades it.
-  Covered, tunnel, and indoor edges count as shaded.
+  Covered, tunnel, and indoor edges count as shaded,
+  and so does a stretch under a sidewalk shed (from `data/sheds/`, when it loads, `src/sheds.ts`),
+  by the length of the edge inside the shed's band, at any hour:
+  the bands join each slice's building shadows.
+  A shed file over two weeks old is left out.
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
   then bisects `w` (at most 6 A* runs in all),
   keeping the route with the most sun or shade within the allowed detour.
@@ -110,6 +114,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Speed** (desktop, `src/route.perf.ts`): loading plus routing a 2 km Midtown walk in June
   takes about 130 to 180 ms with its tiles loaded (about 40 ms of it for tree shade),
   and a 2-hour window about 850 to 1,000 ms (about 200 ms of it for tree shade, mostly indexing each slice's trees).
+  Sheds add no measurable time (a 1.7 by 2.8 km box of Midtown holds 725 shed bands);
+  reading the city's `sheds.json` once takes 10 to 20 ms.
 
 ## Shadows
 

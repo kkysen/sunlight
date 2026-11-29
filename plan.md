@@ -87,8 +87,6 @@ which a phone handles in well under a second.
 
 ## Later
 
-- **Sidewalk sheds:** NYC's scaffolding is real shade.
-  Building-permit data may list them; the dataset still needs checking.
 - **Shadow map:** a time slider to see shadows across the map.
 
 ## Known small issues

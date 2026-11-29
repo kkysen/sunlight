@@ -129,6 +129,18 @@ export default defineConfig({
             },
           },
           {
+            // Sidewalk sheds, rebuilt daily: the newest copy, or the last one offline
+            // (which the app ignores once it's two weeks old).
+            urlPattern: /\/data\/sheds\/sheds\.json$/,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "sunlight-sheds",
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 1 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // OpenFreeMap's map tiles, so places seen before work offline.
             // Their paths include the data version (`/planet/<version>/z/x/y.pbf`),
             // so they never change and need no revalidation.

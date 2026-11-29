@@ -16,6 +16,7 @@ import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition } from "./sun";
 import { buildingsForArea, type BuildingData, type Bounds } from "./tileSource";
 import { gridToLat, gridToLng } from "./tiles";
+import { shedsForArea, type ShedData } from "./sheds";
 import { treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
@@ -151,7 +152,8 @@ function straightDistanceM(from: [number, number], to: [number, number]): number
 /**
  * Plan a walk. `buildings` is null when there's no building data (shade can't be scored).
  * `checkpoint` runs between steps; when it resolves true, planning stops and this returns null.
- * `trees` adds street-tree shade when there's tree data (and building data).
+ * `trees` adds street-tree shade when there's tree data (and building data),
+ * and `sheds` the sidewalk sheds, in shade at any hour.
  */
 export async function planRoute(
   walk: WalkData,
@@ -159,6 +161,7 @@ export async function planRoute(
   request: RoutePlanRequest,
   checkpoint: () => Promise<boolean>,
   trees: TreeData | null = null,
+  sheds: ShedData | null = null,
 ): Promise<RoutePlan | null> {
   const { from, to, mode, detour, departureMs } = request;
   const windowMs = Math.min(Math.max(request.windowMs ?? 0, 0), MAX_WINDOW_MS);
@@ -180,7 +183,8 @@ export async function planRoute(
   const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
   const sunAt = (slice: number): ReturnType<typeof sunPosition> =>
     sunPosition(sliceDate(slice), centerLat, centerLng);
-  /** The building and tree shadows of one slice. */
+  const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
+  /** The building and tree shadows of one slice, and the sheds. */
   const shadowIndex = async (data: BuildingData, slice: number): Promise<ShadowIndex> => {
     const sun = sunAt(slice);
     const found = await buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M);
@@ -188,6 +192,7 @@ export async function planRoute(
     return createShadowIndex(found.buildings, sun, {
       maxShadowLengthM: MAX_DRAWN_SHADOW_M,
       trees: { trees: foundTrees, date: sliceDate(slice) },
+      sheds: foundSheds,
     });
   };
   const lengthOnly = buildings === null ? "noShadowData" : isSunUp(sunAt(0)) ? null : "sunDown";

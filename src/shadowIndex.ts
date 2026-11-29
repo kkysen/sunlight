@@ -10,6 +10,7 @@ import {
   type ShadowOptions,
   type ShadowPiece,
 } from "./shadow";
+import type { ShedPolygon } from "./sheds";
 import type { SunPosition } from "./sun";
 import { treeShadows, type TreeShadow } from "./treeShadow";
 import type { Tree } from "./treeTiles";
@@ -40,6 +41,25 @@ export interface ShadowIndex {
 export interface ShadowIndexOptions extends ShadowOptions {
   /** Street trees to add, and the date that sets their leaves. */
   trees?: { trees: readonly Tree[]; date: Date };
+  /** Sidewalk shed bands, in shade whatever the sun does (see `src/sheds.ts`). */
+  sheds?: readonly ShedPolygon[];
+}
+
+/** A shed band as a shadow: one piece, the band itself. */
+function shedShadow(polygon: ShedPolygon, projection: LocalProjection): BuildingShadow {
+  const rings = polygon.map((ring) => ring.map(([lng, lat]) => projection.project(lng, lat)));
+  let minX = Infinity;
+  let minY = Infinity;
+  let maxX = -Infinity;
+  let maxY = -Infinity;
+  for (const [x, y] of rings[0] ?? []) {
+    minX = Math.min(minX, x);
+    minY = Math.min(minY, y);
+    maxX = Math.max(maxX, x);
+    maxY = Math.max(maxY, y);
+  }
+  const box = { minX, minY, maxX, maxY };
+  return { pieces: [{ rings, ...box }], ...box };
 }
 
 function boxIndex(boxes: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): Flatbush | null {
@@ -67,7 +87,11 @@ export function createShadowIndex(
   if (!isSunUp(sun)) {
     return { allShade: true, projection, shadows: [], tree: null, treeShadows: [], treeTree: null };
   }
-  const shadows = buildingShadows(buildings, projection, sun, options.maxShadowLengthM) ?? [];
+  // A shed shades the sidewalk under it the same way a building's shadow does.
+  const shadows = [
+    ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM) ?? []),
+    ...(options.sheds ?? []).map((polygon) => shedShadow(polygon, projection)),
+  ];
   const trees = options.trees === undefined
     ? []
     : treeShadows(options.trees.trees, projection, sun, options.trees.date, options.maxShadowLengthM);
