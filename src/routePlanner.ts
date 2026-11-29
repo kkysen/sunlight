@@ -13,8 +13,15 @@ import {
 import { isSunUp } from "./shadow";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
-import { sunPosition } from "./sun";
-import { buildingsForArea, type BuildingData, type Bounds } from "./tileSource";
+import { sunPosition, type SunPosition } from "./sun";
+import {
+  buildingsForArea,
+  tilesReaching,
+  type BuildingData,
+  type Bounds,
+  type TileCache,
+  type TileExtent,
+} from "./tileSource";
 import { gridToLat, gridToLng } from "./tiles";
 import { shedsForArea, type ShedData } from "./sheds";
 import { treesForArea, type TreeData } from "./treeTiles";
@@ -170,6 +177,22 @@ export async function planRoute(
   }
   const startMs = performance.now();
   const area = walkArea(from, to);
+  const centerLat = (area.south + area.north) / 2;
+  const centerLng = (area.west + area.east) / 2;
+  const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
+  const sunAt = (slice: number): SunPosition => sunPosition(sliceDate(slice), centerLat, centerLng);
+  /**
+   * The suns of the first `slices` slices of the walk, and of every later departure in the window;
+   * none for a single departure with the sun down, which is routed by length only.
+   */
+  const sunsFor = (slices: number): SunPosition[] =>
+    windowMs === 0 && !isSunUp(sunAt(0))
+      ? []
+      : Array.from({ length: slices + Math.floor(windowMs / (SLICE_S * 1000)) }, (_, slice) => sunAt(slice));
+  // The walk is at least as long as the straight line, so this many slices are needed at least.
+  const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + detour) * 1.1) / SLICE_M));
+  // Fetch the shade tiles while the walking tiles load, rather than after.
+  prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
   const { graph, failedTiles } = await walkGraphForArea(walk, area);
   const start = snapToGraph(graph, ...from);
   const end = snapToGraph(graph, ...to);
@@ -178,17 +201,14 @@ export async function planRoute(
   }
   const ends = addEndpoints(graph, start, end);
   const shadeArea = edgeArea(graph, area);
-  const centerLat = (area.south + area.north) / 2;
-  const centerLng = (area.west + area.east) / 2;
-  const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
-  const sunAt = (slice: number): ReturnType<typeof sunPosition> =>
-    sunPosition(sliceDate(slice), centerLat, centerLng);
   const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
   /** The building and tree shadows of one slice, and the sheds. */
   const shadowIndex = async (data: BuildingData, slice: number): Promise<ShadowIndex> => {
     const sun = sunAt(slice);
-    const found = await buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M);
-    const foundTrees = trees === null ? [] : (await treesForArea(trees, shadeArea, sun, MAX_DRAWN_SHADOW_M)).trees;
+    const [found, foundTrees] = await Promise.all([
+      buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M),
+      trees === null ? [] : treesForArea(trees, shadeArea, sun, MAX_DRAWN_SHADOW_M).then((areaTrees) => areaTrees.trees),
+    ]);
     return createShadowIndex(found.buildings, sun, {
       maxShadowLengthM: MAX_DRAWN_SHADOW_M,
       trees: { trees: foundTrees, date: sliceDate(slice) },
@@ -202,6 +222,8 @@ export async function planRoute(
   }
   // Enough slices for the longest route allowed, with some slack.
   const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
+  // Every slice's tiles at once, rather than a round of requests for each slice the sun moves into new ones.
+  prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices));
   if (windowMs > 0 && buildings !== null) {
     if (await checkpoint()) {
       return null;
@@ -282,6 +304,49 @@ export async function planRoute(
     routeMs: performance.now() - startMs - loadMs,
     ...(window === null ? {} : { window }),
   };
+}
+
+/**
+ * Start fetching the building and tree tiles whose shadows reach `area` under any of `suns`, all at once,
+ * so the slices' shadow indexes find them loaded or in flight.
+ * Only as many as each tile cache holds, earliest sun first, so none pushes out a tile a slice still needs.
+ * Failures are left to the slices' own loads, which count them.
+ */
+export function prefetchShadeTiles(
+  buildings: BuildingData | null,
+  trees: TreeData | null,
+  area: Bounds,
+  suns: readonly SunPosition[],
+): void {
+  if (buildings === null) {
+    return;
+  }
+  prefetchTiles(buildings.tiles, buildings.manifest, area, suns);
+  if (trees !== null) {
+    prefetchTiles(trees.tiles, { maxHeightM: trees.manifest.maxTopM, tiles: trees.manifest.tiles }, area, suns);
+  }
+}
+
+function prefetchTiles<T>(
+  cache: TileCache<T>,
+  manifest: { maxHeightM: number; tiles: readonly TileExtent[] },
+  area: Bounds,
+  suns: readonly SunPosition[],
+): void {
+  const wanted = new Map<string, TileExtent>();
+  for (const sun of suns) {
+    const reaching = tilesReaching(manifest, area, sun, MAX_DRAWN_SHADOW_M);
+    const added = reaching.filter((tile) => !wanted.has(`${tile.x}/${tile.y}`));
+    if (wanted.size + added.length > cache.capacity) {
+      break;
+    }
+    for (const tile of added) {
+      wanted.set(`${tile.x}/${tile.y}`, tile);
+    }
+  }
+  for (const tile of wanted.values()) {
+    cache.get(tile.x, tile.y).catch(() => undefined);
+  }
 }
 
 /** Share of a route in the mode's target, from 0 to 1. */

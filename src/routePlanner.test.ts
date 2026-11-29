@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { edgeShadeFromIndexes, SLICE_M } from "./route";
-import { chooseDeparture, edgeArea, walkArea } from "./routePlanner";
+import { chooseDeparture, edgeArea, prefetchShadeTiles, walkArea } from "./routePlanner";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
+import { TileCache, type ManifestTile } from "./tileSource";
+import { decodeTile, gridToLat, gridToLng, TILE_UNITS } from "./tiles";
 import { addEdge, addNode, latToGrid, lngToGrid, type WalkGraph } from "./walkGraph";
 
 /** Sun up with nothing to cast shadows: no shade anywhere. */
@@ -135,5 +137,41 @@ describe("edgeArea", () => {
     expect(grown.south).toBe(area.south);
     graph.edgeGeometry = [];
     expect(edgeArea(graph, area)).toEqual(area);
+  });
+});
+
+describe("prefetchShadeTiles", () => {
+  // Three full tiles in a row in Midtown, and a small area at the middle one's center,
+  // about 460 m from its east and west edges, so a long low shadow reaches it from the neighbor on the sun's side.
+  const tiles: ManifestTile[] = [9649, 9650, 9651].map((x) => ({
+    x, y: 12313, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS, buildings: 1, bytes: 1,
+  }));
+  const centerX = 9650.5 * TILE_UNITS;
+  const centerY = 12313.5 * TILE_UNITS;
+  const area = {
+    west: gridToLng(centerX - 10),
+    south: gridToLat(centerY + 10),
+    east: gridToLng(centerX + 10),
+    north: gridToLat(centerY - 10),
+  };
+  const east = { azimuthDeg: 90, altitudeDeg: 5 };
+  const west = { azimuthDeg: 270, altitudeDeg: 5 };
+
+  function prefetched(capacity: number): string[] {
+    const fetched: string[] = [];
+    const cache = new TileCache((x, y) => {
+      fetched.push(`${x}/${y}`);
+      return Promise.reject(new Error("offline"));
+    }, capacity, decodeTile);
+    prefetchShadeTiles({ manifest: { maxHeightM: 300, tiles }, version: "v", tiles: cache }, null, area, [east, west]);
+    return fetched.sort();
+  }
+
+  it("fetches every sun's tiles at once", () => {
+    expect(prefetched(24)).toEqual(["9649/12313", "9650/12313", "9651/12313"]);
+  });
+
+  it("stops at the first sun whose tiles would overflow the cache", () => {
+    expect(prefetched(2)).toEqual(["9650/12313", "9651/12313"]);
   });
 });
