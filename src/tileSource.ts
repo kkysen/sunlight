@@ -9,16 +9,20 @@ import { decodeTile, gridToLat, gridToLng, TILE_UNITS, TILE_ZOOM, type DecodedTi
  * which tiles exist, and which buildings can shade an area.
  */
 
-/** One tile of the manifest, with its content bounds in tile-local grid units. */
-export interface ManifestTile {
+/** A tile's address and its content bounds in tile-local grid units (building and tree manifests alike). */
+export interface TileExtent {
   x: number;
   y: number;
-  buildings: number;
-  bytes: number;
   minX: number;
   minY: number;
   maxX: number;
   maxY: number;
+}
+
+/** One tile of the manifest, with its content bounds in tile-local grid units. */
+export interface ManifestTile extends TileExtent {
+  buildings: number;
+  bytes: number;
 }
 
 /**
@@ -91,19 +95,19 @@ export async function manifestVersion(text: string): Promise<string> {
 }
 
 /** A shadow's displacement in degrees, `[dLng, dLat]`, at a latitude. */
-function offsetDegrees(heightM: number, sun: SunPosition, maxShadowLengthM: number, lat: number):
+export function offsetDegrees(heightM: number, sun: SunPosition, maxShadowLengthM: number, lat: number):
     [number, number] {
   const [dx, dy] = shadowOffset(heightM, sun, maxShadowLengthM);
   const [lng, offsetLat] = createProjection(0, lat).unproject(dx, dy);
   return [lng, offsetLat - lat];
 }
 
-function intersects(a: Bounds, b: Bounds): boolean {
+export function intersects(a: Bounds, b: Bounds): boolean {
   return a.west <= b.east && b.west <= a.east && a.south <= b.north && b.south <= a.north;
 }
 
 /** A box grown to also cover itself moved by `[dLng, dLat]`. */
-function sweep(box: Bounds, [dLng, dLat]: [number, number]): Bounds {
+export function sweep(box: Bounds, [dLng, dLat]: [number, number]): Bounds {
   return {
     west: box.west + Math.min(0, dLng),
     south: box.south + Math.min(0, dLat),
@@ -117,12 +121,12 @@ function sweep(box: Bounds, [dLng, dLat]: [number, number]): Bounds {
  * those whose content bounds, swept by the tallest building's shadow, intersect it.
  * Shadows point away from the sun, so only tiles on the sun's side of the area count.
  */
-export function tilesReaching(
-  manifest: Manifest,
+export function tilesReaching<T extends TileExtent>(
+  manifest: { maxHeightM: number; tiles: readonly T[] },
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
-): ManifestTile[] {
+): T[] {
   if (!isSunUp(sun)) {
     return [];
   }

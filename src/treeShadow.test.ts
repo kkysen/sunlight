@@ -1,0 +1,53 @@
+import { describe, expect, it } from "vitest";
+import { createProjection } from "./projection";
+import { treeShadowPiece } from "./treeShadow";
+import { decodeTreeTile, type Tree } from "./treeTiles";
+import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
+
+describe("tree tiles", () => {
+  it("decode an SLT1 tile", () => {
+    // One evergreen 100 units east and 3 north of tile 9650/12320's corner, crown 3.5 m wide, 2 m to 9 m up.
+    const bytes = Uint8Array.from([
+      0x53, 0x4c, 0x54, 0x31, 15, 0xb2, 0x4b, 0xa0, 0x60, 1,
+      0xc8, 0x01, 5, 35, 20, 70, 1,
+    ]);
+    const tile = decodeTreeTile(bytes);
+    expect([tile.x, tile.y]).toEqual([9650, 12320]);
+    expect(tile.trees).toEqual([{
+      lng: gridToLng(9650 * TILE_UNITS + 100),
+      lat: gridToLat(12320 * TILE_UNITS - 3),
+      radiusM: 3.5,
+      baseM: 2,
+      topM: 9,
+      evergreen: true,
+    }]);
+    expect(() => decodeTreeTile(Uint8Array.from([...bytes, 0]))).toThrow();
+  });
+});
+
+describe("tree shadow", () => {
+  it("is the crown's ellipse cast away from the sun", () => {
+    const projection = createProjection(-73.98, 40.75);
+    const tree: Tree = { lng: -73.98, lat: 40.75, radiusM: 3, baseM: 2, topM: 8, evergreen: false };
+    // Sun due south at 45 degrees: the crown's middle (5 m up) lands 5 m north,
+    // 3 m wide across and hypot(3, 3) m along.
+    const piece = treeShadowPiece(tree, projection, { azimuthDeg: 180, altitudeDeg: 45 });
+    const ring = piece.rings[0] ?? [];
+    expect(ring).toHaveLength(12);
+    let area = 0;
+    let cx = 0;
+    let cy = 0;
+    for (let i = 0; i < ring.length; i++) {
+      const [x0, y0] = ring[i] ?? [0, 0];
+      const [x1, y1] = ring[(i + 1) % ring.length] ?? [0, 0];
+      area += (x0 * y1 - x1 * y0) / 2;
+      cx += x0 / ring.length;
+      cy += y0 / ring.length;
+    }
+    // Counterclockwise, with the ellipse's area.
+    expect(area).toBeCloseTo(Math.PI * 3 * Math.hypot(3, 3), 6);
+    expect(cx).toBeCloseTo(0, 6);
+    expect(cy).toBeCloseTo(5, 6);
+    expect(piece.maxX - piece.minX).toBeLessThan(piece.maxY - piece.minY);
+  });
+});

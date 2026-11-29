@@ -104,6 +104,31 @@ export default defineConfig({
             },
           },
           {
+            // Street-tree tiles, versioned like the building tiles.
+            // 300 tiles is about 2 MB at the median tile.
+            urlPattern: /\/data\/trees\/15\/\d+\/\d+\.bin(\?|$)/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sunlight-tree-tiles",
+              expiration: {
+                maxEntries: 300,
+                maxAgeSeconds: 90 * 24 * 60 * 60,
+                purgeOnQuotaError: true,
+              },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: /\/data\/trees\/manifest\.json$/,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "sunlight-tree-manifest",
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 1 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // OpenFreeMap's map tiles, so places seen before work offline.
             // Their paths include the data version (`/planet/<version>/z/x/y.pbf`),
             // so they never change and need no revalidation.

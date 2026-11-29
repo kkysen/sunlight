@@ -3,10 +3,13 @@ import {
   isShadowRequest,
   MAX_BUILDINGS,
   MAX_DRAWN_SHADOW_M,
+  MAX_TREES,
   type ShadowRequest,
   type ShadowResponse,
 } from "./shadowProtocol";
 import { buildingsForArea, loadBuildingData, type BuildingData } from "./tileSource";
+import { mergedTreeShadows, type TreeShade } from "./treeShadow";
+import { loadTreeData, treesForArea, type TreeData } from "./treeTiles";
 
 /**
  * Web Worker that fetches and decodes building tiles and unions their shadows,
@@ -21,8 +24,11 @@ import { buildingsForArea, loadBuildingData, type BuildingData } from "./tileSou
  * (see `.gitignore`).
  */
 const DATA_URL = `${import.meta.env.BASE_URL}data/buildings/`;
+/** The street trees, served the same way as `data/trees/`. */
+const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 
 let data: Promise<BuildingData> | null = null;
+let trees: Promise<TreeData> | null = null;
 let latest: ShadowRequest | null = null;
 let running = false;
 
@@ -40,13 +46,27 @@ function buildingData(): Promise<BuildingData> {
   return data;
 }
 
+/** The tree data, loaded once; a failure is retried on the next request. */
+function treeData(): Promise<TreeData> {
+  if (trees === null) {
+    const loading = loadTreeData(TREES_URL);
+    loading.catch(() => {
+      if (trees === loading) {
+        trees = null;
+      }
+    });
+    trees = loading;
+  }
+  return trees;
+}
+
 /** Let queued messages arrive, so a newer request can supersede this one. */
 function yieldToMessages(): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, 0));
 }
 
 async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
-  const { id, area, sun } = request;
+  const { id, area, sun, dateMs } = request;
   let loaded: BuildingData;
   try {
     loaded = await buildingData();
@@ -54,6 +74,11 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
     return { type: "unavailable", id, reason: String(error) };
   }
   const found = await buildingsForArea(loaded, area, sun, MAX_DRAWN_SHADOW_M);
+  // Without tree data the building shadows are still drawn.
+  const treeSource: TreeData | null = await treeData().catch(() => null);
+  const foundTrees = treeSource === null
+    ? { trees: [], failedTiles: 0 }
+    : await treesForArea(treeSource, area, sun, MAX_DRAWN_SHADOW_M);
   await yieldToMessages();
   if (latest !== null) {
     return null;
@@ -63,12 +88,17 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   }
   const start = performance.now();
   const merged = mergedShadow(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
+  const treeShade: TreeShade[] = foundTrees.trees.length > MAX_TREES
+    ? []
+    : mergedTreeShadows(foundTrees.trees, sun, new Date(dateMs), { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
   return {
     type: "shadow",
     id,
     polygons: merged.allShade ? [] : merged.polygons,
+    trees: treeShade,
     buildings: found.buildings.length,
-    failedTiles: found.failedTiles,
+    treeCount: foundTrees.trees.length,
+    failedTiles: found.failedTiles + foundTrees.failedTiles,
     ms: performance.now() - start,
   };
 }

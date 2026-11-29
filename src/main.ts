@@ -34,7 +34,7 @@ function updateSun(): void {
   sunPanel.setClouds(clouds === null ? null : describeClouds(clouds));
   // No shadow work in the background; catch up when the app comes back.
   if (document.visibilityState === "visible") {
-    shadows.update(sun);
+    shadows.update(sun, getDepartureDate());
   }
 }
 

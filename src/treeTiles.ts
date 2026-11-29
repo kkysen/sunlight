@@ -1,0 +1,199 @@
+import { createProjection } from "./projection";
+import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp } from "./shadow";
+import type { SunPosition } from "./sun";
+import {
+  fetchManifest,
+  intersects,
+  offsetDegrees,
+  sweep,
+  TILE_CACHE_CAPACITY,
+  TileCache,
+  tilesReaching,
+  versionedTileFetcher,
+  type Bounds,
+  type Fetch,
+  type TileExtent,
+} from "./tileSource";
+import { gridToLat, gridToLng, Reader, TILE_UNITS, TILE_ZOOM } from "./tiles";
+
+/**
+ * Street-tree tiles (`SLT1`, see `pipeline/TREES.md`): their decoder, manifest,
+ * and which trees' shadows can reach an area.
+ * `decodeTreeTile` is a line-by-line port of `pipeline/treeformat.py`'s `decode_tile`.
+ */
+
+/** One tree's crown: an ellipsoid over its trunk, from `baseM` up to `topM`. */
+export interface Tree {
+  lng: number;
+  lat: number;
+  radiusM: number;
+  baseM: number;
+  topM: number;
+  /** Keeps its leaves or needles all year. */
+  evergreen: boolean;
+}
+
+export interface DecodedTreeTile {
+  x: number;
+  y: number;
+  trees: Tree[];
+}
+
+const MAGIC = [0x53, 0x4c, 0x54, 0x31];
+
+/** Decode an `SLT1` tile. */
+export function decodeTreeTile(data: Uint8Array): DecodedTreeTile {
+  if (data.length < 4 || MAGIC.some((byte, i) => data[i] !== byte)) {
+    throw new Error("not an SLT1 tile");
+  }
+  const r = new Reader(data);
+  r.pos = 4;
+  r.varint(); // zoom, always 15
+  const x = r.varint();
+  const y = r.varint();
+  const count = r.varint();
+  const originX = x * TILE_UNITS;
+  const originY = y * TILE_UNITS;
+  let cx = 0;
+  let cy = 0;
+  const trees: Tree[] = [];
+  for (let i = 0; i < count; i++) {
+    cx += r.svarint();
+    cy += r.svarint();
+    const radiusM = r.varint() / 10;
+    const baseM = r.varint() / 10;
+    const topM = baseM + r.varint() / 10;
+    const kind = r.varint();
+    if (kind > 1) {
+      throw new Error(`unknown tree kind ${kind}`);
+    }
+    trees.push({
+      lng: gridToLng(originX + cx),
+      lat: gridToLat(originY + cy),
+      radiusM,
+      baseM,
+      topM,
+      evergreen: kind === 1,
+    });
+  }
+  if (r.pos !== data.length) {
+    throw new Error(`${data.length - r.pos} trailing bytes in SLT1 tile`);
+  }
+  return { x, y, trees };
+}
+
+/** The parts of the tree manifest the app uses. */
+export interface TreeManifest {
+  /** The tallest treetop, in meters, which bounds how far a tree's shadow reaches. */
+  maxTopM: number;
+  tiles: TileExtent[];
+}
+
+function numberField(record: object, key: string): number {
+  const value: unknown = (record as Record<string, unknown>)[key];
+  if (typeof value !== "number" || !Number.isFinite(value)) {
+    throw new Error(`tree manifest: ${key} is not a number`);
+  }
+  return value;
+}
+
+/** Validate a parsed tree `manifest.json`; throws on anything this app can't read. */
+export function parseTreeManifest(json: unknown): TreeManifest {
+  if (typeof json !== "object" || json === null) {
+    throw new Error("tree manifest: not an object");
+  }
+  const record = json as Record<string, unknown>;
+  if (record["format"] !== "SLT1" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
+    throw new Error("tree manifest: unsupported format");
+  }
+  const tiles = record["tiles"];
+  if (!Array.isArray(tiles)) {
+    throw new Error("tree manifest: tiles is not a list");
+  }
+  return {
+    maxTopM: numberField(json, "maxTopM"),
+    tiles: tiles.map((tile: unknown): TileExtent => {
+      if (typeof tile !== "object" || tile === null) {
+        throw new Error("tree manifest: tile is not an object");
+      }
+      return {
+        x: numberField(tile, "x"),
+        y: numberField(tile, "y"),
+        minX: numberField(tile, "minX"),
+        minY: numberField(tile, "minY"),
+        maxX: numberField(tile, "maxX"),
+        maxY: numberField(tile, "maxY"),
+      };
+    }),
+  };
+}
+
+/** The tree data of one release: its manifest and tile cache. */
+export interface TreeData {
+  manifest: TreeManifest;
+  tiles: TileCache<DecodedTreeTile>;
+}
+
+/**
+ * Load the tree manifest under `dataUrl` (e.g. `/sunlight/data/trees/`),
+ * fetching tiles as `<dataUrl>15/<x>/<y>.bin?v=<version>` like the building tiles.
+ * Rejects when the manifest is missing or unreadable.
+ */
+export async function loadTreeData(
+  dataUrl: string,
+  fetchFn: Fetch = (url) => fetch(url),
+  capacity: number = TILE_CACHE_CAPACITY,
+): Promise<TreeData> {
+  const { text, version } = await fetchManifest(dataUrl, fetchFn);
+  const manifest = parseTreeManifest(JSON.parse(text));
+  const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decodeTreeTile);
+  return { manifest, tiles };
+}
+
+/** Trees that can shade an area, and how many of the tiles needed couldn't be loaded. */
+export interface AreaTrees {
+  trees: Tree[];
+  failedTiles: number;
+}
+
+/** Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it. */
+export async function treesForArea(
+  data: TreeData,
+  area: Bounds,
+  sun: SunPosition,
+  maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+): Promise<AreaTrees> {
+  if (!isSunUp(sun)) {
+    return { trees: [], failedTiles: 0 };
+  }
+  const entries = tilesReaching({ maxHeightM: data.manifest.maxTopM, tiles: data.manifest.tiles }, area, sun,
+    maxShadowLengthM);
+  const results = await Promise.allSettled(entries.map((entry) => data.tiles.get(entry.x, entry.y)));
+  const lat = (area.south + area.north) / 2;
+  const tanAltitude = Math.tan((sun.altitudeDeg * Math.PI) / 180);
+  const [unitLng, unitLat] = offsetDegrees(1, { ...sun, altitudeDeg: 45 }, Infinity, lat);
+  const [lngPerM, latPerM] = createProjection(0, lat).unproject(1, 1);
+  const latPerMeter = latPerM - lat;
+  const trees: Tree[] = [];
+  let failedTiles = 0;
+  for (const result of results) {
+    if (result.status === "rejected") {
+      failedTiles += 1;
+      continue;
+    }
+    for (const tree of result.value.trees) {
+      // The crown's box, swept by its top's shadow (the farthest any of it reaches).
+      const length = Math.min(tree.topM / tanAltitude, maxShadowLengthM);
+      const box: Bounds = {
+        west: tree.lng - tree.radiusM * lngPerM,
+        south: tree.lat - tree.radiusM * latPerMeter,
+        east: tree.lng + tree.radiusM * lngPerM,
+        north: tree.lat + tree.radiusM * latPerMeter,
+      };
+      if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)) {
+        trees.push(tree);
+      }
+    }
+  }
+  return { trees, failedTiles };
+}

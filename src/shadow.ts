@@ -103,7 +103,7 @@ function projectRing(
   return points.length >= 3 ? points : null;
 }
 
-function makePiece(rings: MetricRing[]): ShadowPiece {
+export function makePiece(rings: MetricRing[]): ShadowPiece {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
@@ -227,11 +227,11 @@ export function buildingShadows(
  * Float noise from the lng/lat round trip leaves nearly coincident vertices and edges,
  * which `polygon-clipping` can fail on ("Unable to complete output ring").
  */
-function snap([x, y]: MetricPoint): [number, number] {
+export function snap([x, y]: MetricPoint): [number, number] {
   return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
 }
 
-type PolygonClippingPolygon = Array<Array<[number, number]>>;
+export type PolygonClippingPolygon = Array<Array<[number, number]>>;
 
 const UNION_CHUNK = 200;
 const UNION_FAN_IN = 8;
@@ -241,7 +241,7 @@ const UNION_FAN_IN = 8;
  * `polygon-clipping` takes its inputs as arguments, so they go in chunks:
  * first plain polygons, then the (internally disjoint) results of earlier unions.
  */
-function unionAll(polygons: PolygonClippingPolygon[]): PolygonClippingPolygon[] {
+export function unionAll(polygons: PolygonClippingPolygon[]): PolygonClippingPolygon[] {
   let groups: PolygonClippingPolygon[][] = [];
   for (let i = 0; i < polygons.length; i += UNION_CHUNK) {
     const [first, ...rest] = polygons.slice(i, i + UNION_CHUNK);

@@ -1,6 +1,7 @@
 import type { MultiPolygonCoordinates } from "./shadow";
 import type { SunPosition } from "./sun";
 import type { Bounds } from "./tileSource";
+import type { TreeShade } from "./treeShadow";
 
 /** Messages between the map (`src/shadowLayer.ts`) and the shadow worker (`src/shadowWorker.ts`). */
 
@@ -21,11 +22,21 @@ export const MAX_DRAWN_SHADOW_M = 1000;
  */
 export const MAX_BUILDINGS = 3000;
 
+/**
+ * Most trees to union for one view; beyond it, only the building shadows are drawn.
+ * Unioning tree shadows takes about 0.1 ms per tree on a desktop (`src/treeShadow.perf.ts`),
+ * and a phone-sized view at zoom 15 holds about 1,100 trees in Midtown, 2,500 in Flushing,
+ * and 4,700 in Park Slope (with the edge of Prospect Park).
+ */
+export const MAX_TREES = 6000;
+
 /** Compute the shadows over `area` for `sun`. */
 export interface ShadowRequest {
   id: number;
   area: Bounds;
   sun: SunPosition;
+  /** The time the sun is for, in milliseconds since the epoch, for the trees' leaf cover. */
+  dateMs: number;
 }
 
 export type ShadowResponse =
@@ -33,7 +44,10 @@ export type ShadowResponse =
     type: "shadow";
     id: number;
     polygons: MultiPolygonCoordinates;
+    /** Tree shadows, one entry per opacity; empty without tree data or with too many trees. */
+    trees: TreeShade[];
     buildings: number;
+    treeCount: number;
     failedTiles: number;
     ms: number;
   }
@@ -55,7 +69,7 @@ export function isShadowRequest(value: unknown): value is ShadowRequest {
   if (!hasNumbers(value, ["id"]) || !("area" in value) || !("sun" in value)) {
     return false;
   }
-  return hasNumbers(value.area, ["west", "south", "east", "north"])
+  return hasNumbers(value, ["dateMs"]) && hasNumbers(value.area, ["west", "south", "east", "north"])
     && hasNumbers(value.sun, ["azimuthDeg", "altitudeDeg"]);
 }
 
@@ -66,7 +80,10 @@ export function isShadowResponse(value: unknown): value is ShadowResponse {
   switch (value.type) {
     case "shadow":
       return "polygons" in value && Array.isArray(value.polygons)
-        && hasNumbers(value, ["buildings", "failedTiles", "ms"]);
+        && "trees" in value && Array.isArray(value.trees)
+        && value.trees.every((shade: unknown) => hasNumbers(shade, ["opacity"])
+          && "polygons" in shade && Array.isArray(shade.polygons))
+        && hasNumbers(value, ["buildings", "treeCount", "failedTiles", "ms"]);
     case "tooMany":
       return hasNumbers(value, ["buildings"]);
     case "unavailable":

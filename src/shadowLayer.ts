@@ -1,11 +1,11 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
-import type { FeatureCollection } from "geojson";
+import type { Feature, FeatureCollection, MultiPolygon } from "geojson";
 import { isSunUp } from "./shadow";
 import { isShadowResponse, type ShadowRequest, type ShadowResponse } from "./shadowProtocol";
 import type { SunPosition } from "./sun";
 import type { Bounds } from "./tileSource";
 
-/** Current building shadows on the map, computed in `src/shadowWorker.ts`. */
+/** Current building and tree shadows on the map, computed in `src/shadowWorker.ts`. */
 
 /**
  * Lowest zoom with shadows.
@@ -23,10 +23,20 @@ const VIEW_PADDING = 0.1;
 
 const SOURCE_ID = "sunlight-shadows";
 const LAYER_ID = "sunlight-shadows";
+const TREE_SOURCE_ID = "sunlight-tree-shadows";
+const TREE_LAYER_ID = "sunlight-tree-shadows";
+
+/** Building shadows' fill opacity. */
+const SHADOW_OPACITY = 0.3;
+/**
+ * Tree shadows' fill opacity per unit of sun blocked, lighter than buildings':
+ * about 0.19 under a crown in full leaf (which blocks 95%) and 0.1 under bare branches (50%).
+ */
+const TREE_SHADOW_OPACITY = 0.2;
 
 export interface ShadowLayer {
-  /** Recompute for the current view and this sun (at the map center). */
-  update(sun: SunPosition): void;
+  /** Recompute for the current view and this sun (at the map center) at `date`, which sets the trees' leaves. */
+  update(sun: SunPosition, date: Date): void;
 }
 
 const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
@@ -58,7 +68,8 @@ function layerBelow(map: MapLibreMap): string | undefined {
 export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null) => void): ShadowLayer {
   const worker = new Worker(new URL("./shadowWorker.ts", import.meta.url), { type: "module" });
   let source: GeoJSONSource | null = null;
-  let pendingSun: SunPosition | null = null;
+  let treeSource: GeoJSONSource | null = null;
+  let pending: { sun: SunPosition; date: Date } | null = null;
   /** Id of the latest request: any other response is stale. */
   let currentId = 0;
   let drawn = false;
@@ -67,6 +78,7 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null) 
   const clear = (): void => {
     if (drawn && source !== null) {
       source.setData(EMPTY);
+      treeSource?.setData(EMPTY);
       drawn = false;
     }
   };
@@ -79,10 +91,18 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null) 
           geometry: { type: "MultiPolygon", coordinates: response.polygons },
           properties: {},
         });
+        treeSource?.setData({
+          type: "FeatureCollection",
+          features: response.trees.map((shade): Feature<MultiPolygon> => ({
+            type: "Feature",
+            geometry: { type: "MultiPolygon", coordinates: shade.polygons },
+            properties: { opacity: shade.opacity },
+          })),
+        });
         drawn = true;
         setNote(response.failedTiles > 0 ? "Some shadows missing (offline?)" : null);
         console.debug(
-          `shadows: ${response.buildings} buildings in ${Math.round(response.ms)} ms`,
+          `shadows: ${response.buildings} buildings, ${response.treeCount} trees in ${Math.round(response.ms)} ms`,
         );
         break;
       case "tooMany":
@@ -116,9 +136,9 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null) 
     setNote("Couldn't compute shadows");
   });
 
-  const update = (sun: SunPosition): void => {
+  const update = (sun: SunPosition, date: Date): void => {
     if (source === null) {
-      pendingSun = sun;
+      pending = { sun, date };
       return;
     }
     // Any response still on its way is now stale.
@@ -134,25 +154,42 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null) 
       setNote("Zoom in to see shadows");
       return;
     }
-    const request: ShadowRequest = { id: currentId, area: paddedBounds(map), sun };
+    const request: ShadowRequest = { id: currentId, area: paddedBounds(map), sun, dateMs: date.getTime() };
     worker.postMessage(request);
   };
 
   map.once("load", () => {
     map.addSource(SOURCE_ID, { type: "geojson", data: EMPTY });
+    map.addSource(TREE_SOURCE_ID, { type: "geojson", data: EMPTY });
+    const below = layerBelow(map);
+    // Tree shade goes under the building shadows; where the two overlap it darkens them a little.
+    map.addLayer(
+      {
+        id: TREE_LAYER_ID,
+        type: "fill",
+        source: TREE_SOURCE_ID,
+        paint: {
+          "fill-color": "#1b2a4e",
+          "fill-opacity": ["*", TREE_SHADOW_OPACITY, ["get", "opacity"]],
+          "fill-antialias": false,
+        },
+      },
+      below,
+    );
     map.addLayer(
       {
         id: LAYER_ID,
         type: "fill",
         source: SOURCE_ID,
-        paint: { "fill-color": "#1b2a4e", "fill-opacity": 0.3, "fill-antialias": false },
+        paint: { "fill-color": "#1b2a4e", "fill-opacity": SHADOW_OPACITY, "fill-antialias": false },
       },
-      layerBelow(map),
+      below,
     );
     source = map.getSource<GeoJSONSource>(SOURCE_ID) ?? null;
-    if (pendingSun !== null) {
-      update(pendingSun);
-      pendingSun = null;
+    treeSource = map.getSource<GeoJSONSource>(TREE_SOURCE_ID) ?? null;
+    if (pending !== null) {
+      update(pending.sun, pending.date);
+      pending = null;
     }
   });
 

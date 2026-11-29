@@ -43,8 +43,8 @@ using MapLibre GL JS.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
   and a service worker that precaches the app shell (never `data/`).
-  At runtime it caches building and walking tiles (`CacheFirst`, 300 entries each, 90 days),
-  the building manifest (`NetworkFirst`, 3 s timeout),
+  At runtime it caches building, walking, and tree tiles (`CacheFirst`, 300 entries each, 90 days),
+  their manifests (`NetworkFirst`, 3 s timeout),
   OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
   and OpenFreeMap's style, sprites, and fonts (`StaleWhileRevalidate`).
   `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
@@ -124,8 +124,17 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   Shadows show at zoom 15 and up, for at most 3,000 buildings in view;
   otherwise the panel says "Zoom in to see shadows".
   The panel also says when shadow data is unavailable or some tiles failed to load.
+- **Tree shade:** the same worker loads `data/trees/` (`src/treeTiles.ts`) and unions the shadows
+  of the trees that reach the view, one group per opacity (`mergedTreeShadows`),
+  for at most 6,000 trees (a zoom-15 view holds about 1,100 in Midtown and 4,700 in Park Slope).
+  The map draws them under the building shadows, in the same color
+  at 0.2 times the share of sun they block (building shadows are at 0.3):
+  about 0.19 in full leaf and 0.1 under bare branches, so they're faint from late November to mid-April.
+  The shadows follow the "Leave" date's leaves as well as its sun.
+  Without tree data, only building shadows are drawn.
 - **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
   serves locally built tiles, and likewise `public/data/walk` for `.scratch/walk/tiles`
+  and `public/data/trees` for `.scratch/trees/tiles`
   (`public/data/` is gitignored).
 
 ### Geometry
@@ -140,6 +149,20 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   capped at 2,000 m (`maxShadowLengthM`) for a sun near the horizon.
   With the sun down (`altitudeDeg <= 0`) the result says everything is in shade.
   Courtyards are shaded only by their walls' shadows.
+- **Shadow of a tree** (`src/treeShadow.ts`):
+  the crown is an ellipsoid (radius, base, and top from the tree data),
+  whose shadow is an ellipse drawn as a 12-sided polygon of the same area:
+  centered `middle height / tan(altitude)` away from the sun from the trunk,
+  the crown's radius across and `hypot(radius, half the crown's height / tan(altitude))` along,
+  with the treetop's shadow capped like a building's.
+  The trunk's shadow is left out.
+- **Leaves** (`src/leaves.ts`): a crown in full leaf blocks 95% of direct sun,
+  and a bare deciduous one 50% (Konarska et al. 2014 measured 95% to 99% and 48% to 60% for single urban trees).
+  Deciduous leaf cover rises linearly from none on April 15 to full on June 4
+  and falls from full on October 15 to none on November 25,
+  from MODIS land-surface phenology at five tree-lined NYC neighborhoods
+  and USA National Phenology Network observations of NYC's street-tree genera.
+  Evergreens block 95% all year.
 - **For drawing:** `mergedShadow` unions many buildings' shadows with `polygon-clipping`
   into GeoJSON MultiPolygon coordinates (snapped to 1 mm first, for robustness).
 - **For routing** (`src/shadowIndex.ts`):
@@ -151,6 +174,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Speed** (`bun run perf`), for 5,000 buildings:
   index in about 35 ms, `shadedFraction` for 10,000 segments in about 90 ms,
   `mergedShadow` in about 650 ms.
+  Tree shadows for a phone-sized zoom-15 view (`src/treeShadow.perf.ts`):
+  about 60 ms for Midtown's 1,100 trees, 170 ms for Flushing's 2,500, and 450 ms for Park Slope's 4,700.
 
 ## Building data
 
