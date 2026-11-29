@@ -171,6 +171,15 @@ body {
   cursor: grab;
 }
 
+/* While it follows your location, which the map centers on, a pan starting near you moves the map. */
+.route-start.following {
+  pointer-events: none;
+}
+
+.route-start.following::before {
+  pointer-events: auto;
+}
+
 .route-start::before {
   content: "";
   position: absolute;

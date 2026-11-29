@@ -52,7 +52,8 @@ export function sameLine(a: Array<[number, number]>, b: Array<[number, number]>)
 /** The start marker's element: a 44 px square to grab on a phone, around a green dot (see `src/style.css`). */
 function startElement(): HTMLElement {
   const element = document.createElement("div");
-  element.className = "route-start";
+  // Only the dot can be grabbed while it follows your location (see `src/style.css`).
+  element.className = "route-start following";
   element.setAttribute("aria-label", "Start of the walk: drag to move it");
   return element;
 }
@@ -368,18 +369,23 @@ export function addRouting(
 
   slider.addEventListener("input", showDetour);
   slider.addEventListener("change", plan);
-  clearButton.addEventListener("click", () => {
-    currentId += 1;
-    destination = null;
-    plannedFrom = null;
+  /** Puts the start back on your location, if there is a fix, and has it follow the fix. */
+  function followLocation(): void {
     customStart = null;
-    destinationMarker.remove();
-    // The start goes back to following your location, if there is a fix.
+    plannedFrom = null;
+    originMarker.getElement().classList.add("following");
     if (located === null) {
       originMarker.remove();
     } else {
-      originMarker.setLngLat(located);
+      originMarker.setLngLat(located).addTo(map);
     }
+  }
+
+  clearButton.addEventListener("click", () => {
+    currentId += 1;
+    destination = null;
+    followLocation();
+    destinationMarker.remove();
     clearLine();
     clearButton.hidden = true;
     setStatus("Tap the map to set a destination");
@@ -387,6 +393,7 @@ export function addRouting(
 
   originMarker.on("dragend", () => {
     customStart = originMarker.getLngLat().toArray();
+    originMarker.getElement().classList.remove("following");
     plannedFrom = customStart;
     clearButton.hidden = false;
     if (destination !== null) {
@@ -433,6 +440,16 @@ export function addRouting(
   // The control's event doesn't carry the position in Chrome
   // (MapLibre copies its own properties, and a `GeolocationPosition`'s are getters),
   // so read the fix the control just got, which needs no new permission.
+  // The location button also brings a dropped start back to your location, keeping the destination.
+  geolocate.on("trackuserlocationstart", () => {
+    if (customStart === null) {
+      return;
+    }
+    followLocation();
+    if (destination !== null && located !== null) {
+      plan();
+    }
+  });
   geolocate.on("geolocate", () => {
     navigator.geolocation.getCurrentPosition(onPosition, () => undefined, { maximumAge: 30_000 });
   });
