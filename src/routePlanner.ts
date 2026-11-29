@@ -7,6 +7,7 @@ import {
   SLICE_S,
   type EdgeShade,
   type Route,
+  type ShadeStats,
   type RouteChoice,
   type RouteMode,
 } from "./route";
@@ -100,6 +101,42 @@ export type RoutePlan =
   | { type: "none"; reason: string };
 
 /**
+ * Where one plan's time went, in milliseconds, for timing runs (`src/route.perf.ts`).
+ * Tile reads and decodes land in whichever step first awaits them.
+ */
+export interface PlanTimings {
+  /** Loading the walking graph and snapping the ends to it. */
+  graphMs: number;
+  /** The first, shortest route. */
+  shortestMs: number;
+  /** Finding the buildings and trees that shade each slice (and reading their tiles). */
+  buildingsMs: number;
+  /** Casting their shadows and indexing them ({@link createShadowIndex}). */
+  shadowsMs: number;
+  /** Shadow indexes built. */
+  indexes: number;
+  /** Edge shades computed from the indexes, and their time. */
+  shade: ShadeStats;
+  /** A* runs, without the edge shades. */
+  searchMs: number;
+  totalMs: number;
+}
+
+/** Zeroed {@link PlanTimings}. */
+export function emptyTimings(): PlanTimings {
+  return {
+    graphMs: 0,
+    shortestMs: 0,
+    buildingsMs: 0,
+    shadowsMs: 0,
+    indexes: 0,
+    shade: { computed: 0, ms: 0 },
+    searchMs: 0,
+    totalMs: 0,
+  };
+}
+
+/**
  * The area to load: the box around both ends plus a margin on each side,
  * enough for a detour of 30% (which can stray about 0.4 times the distance sideways).
  */
@@ -161,6 +198,7 @@ function straightDistanceM(from: [number, number], to: [number, number]): number
  * `checkpoint` runs between steps; when it resolves true, planning stops and this returns null.
  * `trees` adds street-tree shade when there's tree data (and building data),
  * and `sheds` the sidewalk sheds, in shade at any hour.
+ * `timings`, when given, is filled in with where the time went.
  */
 export async function planRoute(
   walk: WalkData,
@@ -169,7 +207,10 @@ export async function planRoute(
   checkpoint: () => Promise<boolean>,
   trees: TreeData | null = null,
   sheds: ShedData | null = null,
+  timings: PlanTimings | null = null,
 ): Promise<RoutePlan | null> {
+  const t = timings ?? emptyTimings();
+  const stats = timings === null ? null : t.shade;
   const { from, to, mode, detour, departureMs } = request;
   const windowMs = Math.min(Math.max(request.windowMs ?? 0, 0), MAX_WINDOW_MS);
   if (straightDistanceM(from, to) > MAX_WALK_M) {
@@ -209,18 +250,27 @@ export async function planRoute(
   /** The building and tree shadows of one slice, and the sheds. */
   const shadowIndex = async (data: BuildingData, slice: number): Promise<ShadowIndex> => {
     const sun = sunAt(slice);
+    const buildingsStartMs = performance.now();
     const [found, foundTrees] = await Promise.all([
       buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M),
       trees === null ? [] : treesForArea(trees, shadeArea, sun, MAX_DRAWN_SHADOW_M).then((areaTrees) => areaTrees.trees),
     ]);
-    return createShadowIndex(found.buildings, sun, {
+    const shadowsStartMs = performance.now();
+    t.buildingsMs += shadowsStartMs - buildingsStartMs;
+    const index = createShadowIndex(found.buildings, sun, {
       maxShadowLengthM: MAX_DRAWN_SHADOW_M,
       trees: { trees: foundTrees, date: sliceDate(slice) },
       sheds: foundSheds,
     });
+    t.shadowsMs += performance.now() - shadowsStartMs;
+    t.indexes += 1;
+    return index;
   };
   const lengthOnly = buildings === null ? "noShadowData" : sunUpAtDeparture ? null : "sunDown";
+  const shortestStartMs = performance.now();
+  t.graphMs = shortestStartMs - startMs;
   const shortest = findRoute(graph, ends.start, ends.end, mode, 0, () => 0);
+  t.shortestMs = performance.now() - shortestStartMs;
   if (shortest === null) {
     return { type: "none", reason: "No walking route found" };
   }
@@ -252,11 +302,13 @@ export async function planRoute(
     };
     const graphMs = performance.now() - startMs;
     const result = await chooseDeparture(
-      graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint,
+      graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint, stats,
     );
     if (result === null) {
       return null;
     }
+    t.totalMs = performance.now() - startMs;
+    t.searchMs = t.totalMs - graphMs - indexMs - t.shade.ms;
     const { choice } = result;
     const loadMs = graphMs + indexMs;
     return {
@@ -286,13 +338,15 @@ export async function planRoute(
     for (let slice = 0; slice < slices; slice++) {
       indexes.push(await shadowIndex(buildings, slice));
     }
-    shade = edgeShadeFromIndexes(graph, indexes);
+    shade = edgeShadeFromIndexes(graph, indexes, stats);
   }
   const loadMs = performance.now() - startMs;
   const choice = await chooseRoute(graph, ends.start, ends.end, mode, lengthOnly === null ? detour : 0, shade, checkpoint);
   if (choice === null) {
     return null;
   }
+  t.totalMs = performance.now() - startMs;
+  t.searchMs = t.totalMs - loadMs - t.shade.ms;
   // A window without building data: every departure would score the same, so only the first is tried.
   const window: RouteWindow | null = windowMs > 0
     ? { departureMs, departures: [{ departureMs, targetFraction: targetFraction(choice.route) }] }
@@ -407,6 +461,7 @@ export interface DepartureChoice {
  * A departure with the sun down throughout its walk is routed by length only, like a single sun-down one.
  * `checkpoint` runs before each departure and between A* runs;
  * when it resolves true, this stops and returns null.
+ * `stats`, when given, adds up the edge shades computed.
  */
 export async function chooseDeparture(
   graph: WalkGraph,
@@ -417,10 +472,11 @@ export async function chooseDeparture(
   steps: DepartureSteps,
   indexAt: (slice: number) => Promise<ShadowIndex>,
   checkpoint: () => Promise<boolean>,
+  stats: ShadeStats | null = null,
 ): Promise<DepartureChoice | null> {
   const { departures, stepSlices, slices } = steps;
   const indexes: ShadowIndex[] = [];
-  const shared = edgeShadeFromIndexes(graph, indexes);
+  const shared = edgeShadeFromIndexes(graph, indexes, stats);
   const fractions: number[] = [];
   let best: DepartureChoice | null = null;
   for (let k = 0; k < departures; k++) {

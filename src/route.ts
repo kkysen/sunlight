@@ -36,14 +36,34 @@ export function sliceAt(distanceM: number): number {
   return Math.floor(distanceM / SLICE_M);
 }
 
+/** How many edge shades were computed (not read from the cache), and the milliseconds that took. */
+export interface ShadeStats {
+  computed: number;
+  ms: number;
+}
+
 /**
  * Edge shade from one shadow index per time slice (the last one is used for any later slice),
  * cached per edge and slice. `covered`, `tunnel`, and `indoor` edges are always in shade.
  * `indexes` is read on each call, so it may grow after this is made:
  * a departure window adds the slices for later departures as it reaches them,
  * sharing the cache of the slices already there.
+ * `stats`, when given, adds up the work of each shade computed (for timing runs).
  */
-export function edgeShadeFromIndexes(graph: WalkGraph, indexes: readonly ShadowIndex[]): EdgeShade {
+export function edgeShadeFromIndexes(
+  graph: WalkGraph,
+  indexes: readonly ShadowIndex[],
+  stats: ShadeStats | null = null,
+): EdgeShade {
+  const compute = stats === null
+    ? edgeShade
+    : (g: WalkGraph, edge: number, index: ShadowIndex): number => {
+      const startMs = performance.now();
+      const value = edgeShade(g, edge, index);
+      stats.ms += performance.now() - startMs;
+      stats.computed += 1;
+      return value;
+    };
   const cache: Array<Float32Array | undefined> = [];
   return (edge, slice) => {
     const s = Math.min(slice, indexes.length - 1);
@@ -58,13 +78,13 @@ export function edgeShadeFromIndexes(graph: WalkGraph, indexes: readonly ShadowI
     }
     if (edge >= sliceCache.length) {
       // Edges added after this slice was first read (a walk's start and end) aren't cached.
-      return edgeShade(graph, edge, index);
+      return compute(graph, edge, index);
     }
     const cached = sliceCache[edge] ?? NaN;
     if (!Number.isNaN(cached)) {
       return cached;
     }
-    const value = edgeShade(graph, edge, index);
+    const value = compute(graph, edge, index);
     sliceCache[edge] = value;
     return value;
   };
