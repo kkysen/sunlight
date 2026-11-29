@@ -152,7 +152,10 @@ function pieceIntervals(
   const [ax, ay] = a;
   const rx = b[0] - ax;
   const ry = b[1] - ay;
-  const cuts: number[] = [0, 1];
+  // The crossings found, in a buffer reused across calls: this runs millions of times per window.
+  const cuts = crossingsBuffer;
+  cuts[0] = 0;
+  let count = 1;
   for (const ring of piece.rings) {
     let previous = ring[ring.length - 1];
     for (const current of ring) {
@@ -166,15 +169,21 @@ function pieceIntervals(
           const t = (qx * sy - qy * sx) / denominator;
           const u = (qx * ry - qy * rx) / denominator;
           if (t > 0 && t < 1 && u >= -EDGE_EPSILON && u <= 1 + EDGE_EPSILON) {
-            cuts.push(t);
+            // Insertion sort, since there are only a few: `Array.prototype.sort` dominated the time.
+            let i = count++;
+            while (i > 1 && (cuts[i - 1] as number) > t) {
+              cuts[i] = cuts[i - 1] as number;
+              i--;
+            }
+            cuts[i] = t;
           }
         }
       }
       previous = current;
     }
   }
-  cuts.sort((p, q) => p - q);
-  for (let i = 0; i + 1 < cuts.length; i++) {
+  cuts[count++] = 1;
+  for (let i = 0; i + 1 < count; i++) {
     const start = cuts[i] as number;
     const end = cuts[i + 1] as number;
     if (end - start <= MIN_PARAMETER_GAP) {
@@ -186,6 +195,9 @@ function pieceIntervals(
     }
   }
 }
+
+/** Scratch space for {@link pieceIntervals}: 0, the crossings in order, then 1. */
+const crossingsBuffer: number[] = [];
 
 /** Possibly overlapping intervals merged into disjoint ones, in order. */
 function mergeIntervals(intervals: Interval[]): Interval[] {
