@@ -13,6 +13,7 @@ import collections
 import csv
 import json
 import math
+import shutil
 import sys
 import time
 from dataclasses import dataclass, field
@@ -196,6 +197,8 @@ def main() -> None:
         print(f"{page.name}: {counts.kept} kept, {len(tiles)} tiles, {time.monotonic() - started:.0f} s", flush=True)
 
     tile_dir = args.out_dir / str(tf.TILE_ZOOM)
+    # Drop tiles from an earlier build that this one no longer has.
+    shutil.rmtree(tile_dir, ignore_errors=True)
     manifest_tiles: list[dict[str, int]] = []
     tile_ids: dict[str, list[int]] = {}
     max_overhang_m = 0.0

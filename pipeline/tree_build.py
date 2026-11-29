@@ -11,6 +11,7 @@ import collections
 import csv
 import json
 import math
+import shutil
 import time
 from pathlib import Path
 
@@ -83,6 +84,8 @@ def main() -> None:
         print(f"{page.name}: {kept} kept, {len(tiles)} tiles, {time.monotonic() - started:.0f} s", flush=True)
 
     tile_dir = args.out_dir / str(tf.TILE_ZOOM)
+    # Drop tiles from an earlier build that this one no longer has.
+    shutil.rmtree(tile_dir, ignore_errors=True)
     manifest_tiles: list[dict[str, int]] = []
     max_top_dm = 0
     max_radius_dm = 0
