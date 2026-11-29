@@ -44,6 +44,9 @@ def fetch_json(url: str, params: dict[str, str]) -> list[dict[str, object]]:
             with urllib.request.urlopen(full, timeout=300) as response:
                 rows = json.loads(response.read().decode("utf-8"))
                 assert isinstance(rows, list)
+                # A full page means Socrata cut the result off at `$limit`: fewer sheds, silently.
+                if len(rows) >= int(params["$limit"]):
+                    raise RuntimeError(f"{full} returned {len(rows)} rows, its $limit, so rows were cut off")
                 return rows
         except urllib.error.HTTPError as error:
             # A rejected request (bad query, gone dataset) won't pass on a retry; only 429 is worth waiting out.

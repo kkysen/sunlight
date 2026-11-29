@@ -58,6 +58,14 @@ class FetchJsonTest(unittest.TestCase):
                 fetch_json("http://x", {})
         self.assertEqual(urlopen.call_count, 1)
 
+    def test_raises_when_the_rows_fill_the_limit(self) -> None:
+        response = mock.MagicMock()
+        response.__enter__.return_value.read.return_value = b'[{"bin": "1"}, {"bin": "2"}]'
+        with mock.patch("urllib.request.urlopen", return_value=response):
+            self.assertEqual(len(fetch_json("http://x", {"$limit": "3"})), 2)
+            with self.assertRaisesRegex(RuntimeError, "cut off"):
+                fetch_json("http://x", {"$limit": "2"})
+
     def test_retries_too_many_requests(self) -> None:
         error = urllib.error.HTTPError("http://x", 429, "Too Many Requests", {}, None)  # type: ignore[arg-type]
         with mock.patch("urllib.request.urlopen", side_effect=error) as urlopen, mock.patch("time.sleep"):
