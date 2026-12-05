@@ -87,6 +87,38 @@ which a phone handles in well under a second.
    Also suggest the best time to leave within a window
    (e.g. "between 1 and 3 pm"), comparing routes across departure times.
 
+4. **Terrain and open-area trees.**
+   NYC isn't flat: Morningside Park drops 31 m east from Morningside Drive, 25 m of it within about 50 m,
+   and Riverside Park drops 30 m west over about 450 m (2017 bare earth, checked against USGS).
+   On a late afternoon, the cliff and the buildings on top of it shade Morningside Park
+   much farther east than a flat map shows; Riverside's slope gets its sun later in the day.
+   Both are the test cases. Built in this order, each its own branch with an Opus review:
+   1. **Terrain tiles:** NYC's 2017 LiDAR bare-earth DEM,
+      fetched resampled to 2 to 5 m cells from New York State's ImageServer
+      (`elevation.its.ny.gov`, `NYC_TopoBathymetric_2017_1_meter`, `exportImage`, meters above NAVD88),
+      into zoom-15 tiles beside the others in the data release.
+      Fallbacks for the same data: NYS's 32 1-ft GeoTIFF tiles (17.5 GB),
+      or USGS 3DEP's 1 m DEM (2013 to 2014, public domain).
+   2. **Shadows in 3D:** each building stands on its own ground,
+      its roof at `ground_elevation + height_roof` (both already in the footprints, feet above NAVD88),
+      and every shadow, building, tree, or terrain, lands on the ground where it falls, higher or lower than its source.
+      The terrain itself casts shadows too, found by marching from a point toward the sun over the DEM.
+      Routing scores each stretch at its own ground height, and the map draws shadows where they land.
+   3. **Open-area trees:** crowns found in NYC's 2017 classified LiDAR point cloud
+      (NYC Open Data `7sc8-jtbz`, flown May 2017, about half leaf-off, 10.75 first returns per m²)
+      everywhere outside building footprints, not just parks: parks, backyards, campuses.
+      The point cloud has no vegetation or building classes, only ground,
+      so canopy height is the highest return minus the ground, with our footprints masked out,
+      split into crowns (position, radius, top, and base if the returns show it),
+      dropping crowns already covered by inventoried trees, all treated as deciduous,
+      and written into the existing tree tiles.
+      The 109 GB zip stores its 1,894 LAZ tiles uncompressed,
+      so each (about 58 MB) is fetched by HTTP range request, processed, and deleted.
+      Crown splitting is checked against known counts:
+      the Central Park Conservancy's 18,000 trees,
+      and Ma et al. 2023's segmentation (<https://doi.org/10.1038/s41597-023-02000-w>, 217/ha in Morningside Park),
+      used only to cross-check since its data has no stated license.
+
 ## Later
 
 - **Shadow map:** a time slider to see shadows across the map.
