@@ -25,6 +25,27 @@ jobs:
       sheds: ${{ steps.sheds.outcome }}
     steps:
       - uses: actions/checkout@v7
+      # A push to `main` must bump `version` in `package.json`, so the live app's version changes with each deploy.
+      # Compares with the `version.json` of the site now live; scheduled and manual runs redeploy as they are.
+      # The query string skips GitHub Pages' 10-minute cache, so a deploy that just finished counts.
+      - if: github.event_name == 'push'
+        run: |
+          live="$(curl -fsSL "https://kkysen.github.io/sunlight/version.json?t=$GITHUB_SHA" || true)"
+          if ! jq -e . <<<"$live" >/dev/null 2>&1; then
+            echo "No live version.json (first deploy, or the site is unreachable): skipping the version check."
+            exit 0
+          fi
+          live_commit="$(jq -r '.commit' <<<"$live")"
+          live_version="$(jq -r '.version' <<<"$live")"
+          version="$(jq -r '.version' package.json)"
+          if [ "$live_commit" = "$GITHUB_SHA" ]; then
+            echo "Commit $GITHUB_SHA is already live: skipping the version check."
+          elif [ "$live_version" = "$version" ]; then
+            echo "::error file=package.json::Version $version is already live. Bump version in package.json before pushing to main."
+            exit 1
+          else
+            echo "Version $version replaces the live $live_version."
+          fi
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5

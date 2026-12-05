@@ -328,5 +328,9 @@ on `main`, once typecheck, tests, and the build pass, a separate job (the only o
 uploads that `sheds.json` to the data release, replacing the last one without a gap.
 If the build fails, the deploy ships that saved copy instead, or no sheds if there is none.
 It also runs every day at 11:23 UTC, so the sheds stay current without a new data release.
+On a push (not the daily or manual runs), the first step refuses a `package.json` `version` that is already live:
+it reads `version.json` (`{"version", "commit"}`, emitted by the build and never cached by the service worker)
+from the live site, and fails with a message to bump `version`
+unless the live commit is this one, or the site has no `version.json` yet.
 The repo's Pages source is set to "GitHub Actions",
 and the app is live at <https://kkysen.github.io/sunlight/>.

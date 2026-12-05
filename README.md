@@ -10,6 +10,12 @@ where open data gives the height of every building.
 See [`plan.md`](plan.md) for how it will work and what's next,
 and [`spec.md`](spec.md) for what's currently implemented.
 
+## Releasing
+
+Bump `version` in `package.json` before pushing to `main`:
+the app shows it in the map's attribution,
+and CI refuses a push whose version is already live.
+
 ## License
 
 [MIT](LICENSE)
