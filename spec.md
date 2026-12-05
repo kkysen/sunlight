@@ -43,7 +43,7 @@ using MapLibre GL JS.
   Cloud cover doesn't change which route is chosen or the "Flexible by" comparison.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`),
-  and a service worker that precaches the app shell (never `data/`).
+  and a service worker that precaches the app shell (never `data/`, and never `version.json`, see "Deployment").
   At runtime it caches building, walking, and tree tiles (`CacheFirst`, 300 entries each, 90 days),
   their manifests and `data/sheds/sheds.json` (`NetworkFirst`, 3 s timeout),
   OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
@@ -113,7 +113,10 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   The map's shadows and the sun panel keep following "Leave", so only that button moves them.
   The button hides when the route is cleared, replanned, or fails.
 - **Credit:** the map's attribution is always expanded,
-  showing "© OpenStreetMap contributors" linked to its copyright page.
+  showing "© OpenStreetMap contributors" linked to its copyright page,
+  then the app's version and commit, such as `sunlight v0.1.0 (8e2c48e)`
+  (`version` in `package.json` and the short commit, both injected at build time by `define` in `vite.config.ts`;
+  the commit is `dev` outside git).
 - **Speed** (desktop, `src/route.perf.ts`): loading plus routing a 2 km Midtown walk in June
   takes about 130 to 180 ms with its tiles loaded (about 40 ms of it for tree shade),
   and a 2-hour window about 650 to 800 ms (about 190 ms of it for tree shade, mostly indexing each slice's trees).
@@ -308,7 +311,8 @@ Packages and scripts run with `bun`
 (`bun run test`, not `bun test`, which is Bun's own test runner).
 
 - `bun run build`: typecheck, then build to `dist/`.
-- `bun run typecheck`: `tsc --noEmit`.
+- `bun run typecheck`: `tsc --noEmit` for the app (`tsconfig.json`, without Node's types),
+  then for the config files, which run in Node (`tsconfig.node.json`).
 - `bun run test`: unit tests with `vitest`, only `src/**/*.test.ts` (`vitest.config.ts`).
 - `bun run perf`: shadow timings (`src/**/*.perf.ts`, `vitest.perf.config.ts`).
 

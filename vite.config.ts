@@ -1,10 +1,50 @@
-import { defineConfig } from "vite";
+import { execSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
 const THEME_COLOR = "#1d4e89";
 
+const VERSION = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
+
+/** The full commit being built: `$GITHUB_SHA` in CI, else `HEAD`, else `undefined` (no git). */
+function fullCommit(): string | undefined {
+  const fromCi = process.env["GITHUB_SHA"];
+  if (fromCi !== undefined && fromCi !== "") return fromCi;
+  try {
+    return execSync("git rev-parse HEAD", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+const COMMIT = fullCommit();
+
+/**
+ * Emits `version.json` at the site root, which CI reads from the live site
+ * to refuse a push to `main` that didn't bump `version` in `package.json`.
+ * The service worker neither precaches nor caches it (see `workbox` below).
+ */
+function versionFile(): Plugin {
+  return {
+    name: "sunlight-version-file",
+    generateBundle() {
+      this.emitFile({
+        type: "asset",
+        fileName: "version.json",
+        source: `${JSON.stringify({ version: VERSION, commit: COMMIT ?? "dev" })}\n`,
+      });
+    },
+  };
+}
+
 export default defineConfig({
   base: "/sunlight/",
+  // Shown in the map's attribution control (`src/map.ts`).
+  define: {
+    __APP_VERSION__: JSON.stringify(VERSION),
+    __APP_COMMIT__: JSON.stringify(COMMIT === undefined ? "dev" : COMMIT.slice(0, 7)),
+  },
   build: {
     // MapLibre GL JS alone is about 1 MB minified.
     chunkSizeWarningLimit: 1500,
@@ -12,6 +52,7 @@ export default defineConfig({
   // Workers are started as module workers (`{ type: "module" }`), MapLibre's included.
   worker: { format: "es" },
   plugins: [
+    versionFile(),
     VitePWA({
       registerType: "autoUpdate",
       injectRegister: false,
@@ -49,6 +90,8 @@ export default defineConfig({
         clientsClaim: true,
         // Precache the app shell only. The building data (about 28 MB) is cached at runtime,
         // tile by tile, as the map needs it.
+        // `version.json` isn't matched, and no runtime route below matches it either,
+        // so its fetches always reach the server.
         globPatterns: ["**/*.{js,css,html,svg,png,ico,webmanifest}"],
         globIgnores: ["data/**"],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,

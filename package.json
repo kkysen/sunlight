@@ -1,18 +1,19 @@
 {
   "name": "sunlight",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "bun run typecheck && vite build",
     "preview": "vite preview",
     "generate-icons": "pwa-assets-generator",
-    "typecheck": "tsc --noEmit",
+    "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.node.json",
     "test": "vitest run",
     "perf": "vitest run --config vitest.perf.config.ts"
   },
   "devDependencies": {
+    "@types/node": "^26.6.11",
     "@vite-pwa/assets-generator": "^2.0.0",
     "typescript": "^7.0.2",
     "vite": "^8.4.0",
