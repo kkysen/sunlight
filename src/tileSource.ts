@@ -2,6 +2,7 @@ import type { Building } from "./buildings";
 import { createProjection } from "./projection";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp, shadowOffset } from "./shadow";
 import type { SunPosition } from "./sun";
+import type { Tree } from "./treeTiles";
 import { decodeTile, gridToLat, gridToLng, TILE_UNITS, TILE_ZOOM, type DecodedTile } from "./tiles";
 
 /**
@@ -129,15 +130,38 @@ export interface ReachManifest<T extends TileExtent = TileExtent> {
 }
 
 /**
+ * The ground, for finding what can shade an area in 3D:
+ * a building standing higher than the area's lowest ground casts a longer shadow onto it,
+ * as if it were taller by the difference (see `castOnTerrain` in `src/shadowIndex.ts`).
+ */
+export interface ReachTerrain {
+  /** The lowest ground of the area, in meters. */
+  floorM: number;
+  /** The highest ground of a tile (zoom 15), in meters, or `NaN` where unknown. */
+  tileTopM(x: number, y: number): number;
+  /** The base of each building of a decoded tile (`buildingBases` in `src/ground.ts`), `NaN` where unknown. */
+  buildingBases(tile: DecodedTile): Float32Array;
+  /** The ground at a tree's trunk, `NaN` where unknown. */
+  treeGroundM(tree: Tree): number;
+}
+
+/** How much higher than `reach`'s floor something on `groundM` stands, or 0 without terrain or below the floor. */
+export function dropM(groundM: number, reach: ReachTerrain | undefined): number {
+  return reach === undefined || !(groundM > reach.floorM) ? 0 : groundM - reach.floorM;
+}
+
+/**
  * Tiles holding a building whose shadow can reach `area`:
  * those whose content bounds, swept by the tallest building's shadow (and grown by `slackM`), intersect it.
  * Shadows point away from the sun, so only tiles on the sun's side of the area count.
+ * With `reach`, each tile's shadows are lengthened by its highest ground's drop to the area's lowest.
  */
 export function tilesReaching<T extends TileExtent>(
   manifest: ReachManifest<T>,
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+  reach?: ReachTerrain,
 ): T[] {
   if (!isSunUp(sun)) {
     return [];
@@ -148,25 +172,45 @@ export function tilesReaching<T extends TileExtent>(
   const slackM = manifest.slackM?.(Math.hypot(...shadowOffset(manifest.maxHeightM, sun, maxShadowLengthM))) ?? 0;
   const [slackLng, slackLat] = createProjection(0, lat).unproject(slackM, slackM);
   const slackLatDeg = slackLat - lat;
+  const tanAltitude = Math.tan((sun.altitudeDeg * Math.PI) / 180);
+  const unitOffset = offsetDegrees(1, { ...sun, altitudeDeg: 45 }, Infinity, lat);
+  const [lngPerM, oneLat] = createProjection(0, lat).unproject(1, 1);
+  const latPerM = oneLat - lat;
   return manifest.tiles.filter((tile) => {
+    const drop = reach === undefined ? 0 : dropM(reach.tileTopM(tile.x, tile.y), reach);
+    let tileOffset = offset;
+    let tileSlackLng = slackLng;
+    let tileSlackLat = slackLatDeg;
+    if (drop > 0) {
+      // Degrees are linear in meters at a latitude, so scaled from one meter's.
+      const lengthM = Math.min((manifest.maxHeightM + drop) / tanAltitude, maxShadowLengthM);
+      tileOffset = [unitOffset[0] * lengthM, unitOffset[1] * lengthM];
+      const tileSlackM = manifest.slackM?.(lengthM) ?? 0;
+      tileSlackLng = lngPerM * tileSlackM;
+      tileSlackLat = latPerM * tileSlackM;
+    }
     const originX = tile.x * TILE_UNITS;
     const originY = tile.y * TILE_UNITS;
     const content: Bounds = {
-      west: gridToLng(originX + tile.minX) - slackLng,
-      south: gridToLat(originY + tile.maxY) - slackLatDeg,
-      east: gridToLng(originX + tile.maxX) + slackLng,
-      north: gridToLat(originY + tile.minY) + slackLatDeg,
+      west: gridToLng(originX + tile.minX) - tileSlackLng,
+      south: gridToLat(originY + tile.maxY) - tileSlackLat,
+      east: gridToLng(originX + tile.maxX) + tileSlackLng,
+      north: gridToLat(originY + tile.minY) + tileSlackLat,
     };
-    return intersects(sweep(content, offset), area);
+    return intersects(sweep(content, tileOffset), area);
   });
 }
 
-/** Buildings of the tiles whose own shadow (footprint swept by its offset) intersects `area`. */
+/**
+ * Buildings of the tiles whose own shadow (footprint swept by its offset) intersects `area`,
+ * with `reach`, lengthened by their base's drop to the area's lowest ground.
+ */
 export function buildingsReaching(
   tiles: readonly DecodedTile[],
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+  reach?: ReachTerrain,
 ): Building[] {
   const result: Building[] = [];
   if (!isSunUp(sun)) {
@@ -178,8 +222,10 @@ export function buildingsReaching(
   const [unitLng, unitLat] = offsetDegrees(1, { ...sun, altitudeDeg: 45 }, Infinity, lat);
   for (const tile of tiles) {
     const { bounds, heights } = tile;
+    const bases = reach?.buildingBases(tile);
     for (let i = 0; i < heights.length; i++) {
-      const length = Math.min((heights[i] ?? 0) / tanAltitude, maxShadowLengthM);
+      const heightM = bases === undefined ? heights[i] ?? 0 : (heights[i] ?? 0) + dropM(bases[i] ?? NaN, reach);
+      const length = Math.min(heightM / tanAltitude, maxShadowLengthM);
       const box: Bounds = {
         west: bounds[4 * i] ?? 0,
         south: bounds[4 * i + 1] ?? 0,
@@ -434,14 +480,15 @@ export interface AreaBuildings {
   failedTiles: number;
 }
 
-/** Fetch (or reuse) every tile reaching `area` and pick the buildings whose shadows reach it. */
+/** Fetch (or reuse) every tile reaching `area` and pick the buildings whose shadows reach it (in 3D with `reach`). */
 export async function buildingsForArea(
   data: BuildingSource,
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+  reach?: ReachTerrain,
 ): Promise<AreaBuildings> {
-  const entries = tilesReaching(data.manifest, area, sun, maxShadowLengthM);
+  const entries = tilesReaching(data.manifest, area, sun, maxShadowLengthM, reach);
   const results = await Promise.allSettled(entries.map((entry) => data.tiles.get(entry.x, entry.y)));
   const tiles: DecodedTile[] = [];
   for (const result of results) {
@@ -450,7 +497,7 @@ export async function buildingsForArea(
     }
   }
   return {
-    buildings: buildingsReaching(tiles, area, sun, maxShadowLengthM),
+    buildings: buildingsReaching(tiles, area, sun, maxShadowLengthM, reach),
     tiles: entries.length,
     failedTiles: entries.length - tiles.length,
   };

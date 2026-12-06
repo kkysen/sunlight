@@ -3,6 +3,7 @@ import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp } from "./shadow";
 import type { SunPosition } from "./sun";
 import {
   checkedDecoder,
+  dropM,
   fetchManifest,
   intersects,
   offsetDegrees,
@@ -14,6 +15,7 @@ import {
   type Bounds,
   type Fetch,
   type ReachManifest,
+  type ReachTerrain,
   type TileExtent,
   type TileGetter,
 } from "./tileSource";
@@ -197,17 +199,21 @@ export function treeReachManifest(trees: Pick<TreeData, "manifest">): ReachManif
   return { maxHeightM: maxTopM, tiles, slackM: (lengthM) => treeOvershootM(maxRadiusM, lengthM) };
 }
 
-/** Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it. */
+/**
+ * Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it,
+ * with `reach`, lengthened by the ground's drop from their trunk to the area's lowest ground.
+ */
 export async function treesForArea(
   data: { manifest: TreeManifest; tiles: TileGetter<DecodedTreeTile> },
   area: Bounds,
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
+  reach?: ReachTerrain,
 ): Promise<AreaTrees> {
   if (!isSunUp(sun)) {
     return { trees: [], failedTiles: 0 };
   }
-  const entries = tilesReaching(treeReachManifest(data), area, sun, maxShadowLengthM);
+  const entries = tilesReaching(treeReachManifest(data), area, sun, maxShadowLengthM, reach);
   const results = await Promise.allSettled(entries.map((entry) => data.tiles.get(entry.x, entry.y)));
   const lat = (area.south + area.north) / 2;
   const tanAltitude = Math.tan((sun.altitudeDeg * Math.PI) / 180);
@@ -224,7 +230,8 @@ export async function treesForArea(
     for (const tree of result.value.trees) {
       // The crown's box, swept by its top's shadow (the farthest any of the ellipse reaches),
       // grown by the polygon's overshoot (see `treeOvershootM`).
-      const length = Math.min(tree.topM / tanAltitude, maxShadowLengthM);
+      const topM = reach === undefined ? tree.topM : tree.topM + dropM(reach.treeGroundM(tree), reach);
+      const length = Math.min(topM / tanAltitude, maxShadowLengthM);
       const halfM = tree.radiusM + treeOvershootM(tree.radiusM, length);
       const box: Bounds = {
         west: tree.lng - halfM * lngPerM,

@@ -1,3 +1,4 @@
+import { heightAlong, type EdgeProfile, type WalkGround } from "./ground";
 import { shadedFractionBetween, type ShadowIndex } from "./shadowIndex";
 import { gridToLat, gridToLng } from "./tiles";
 import type { WalkGraph } from "./walkGraph";
@@ -38,11 +39,14 @@ export function sliceAt(distanceM: number): number {
 
 /**
  * How many edge shades were computed (not read from the cache), and the milliseconds that took,
- * estimated from timing one in every {@link TIMED_EVERY} of them.
+ * estimated from timing one in every {@link TIMED_EVERY} of them;
+ * and with the ground in 3D, how many edges' ground profiles were first asked for, and their time (part of `ms` too).
  */
 export interface ShadeStats {
   computed: number;
   ms: number;
+  profiles: number;
+  profileMs: number;
 }
 
 /**
@@ -72,22 +76,46 @@ function clockReadMs(): number {
  * a departure window adds the slices for later departures as it reaches them,
  * sharing the cache of the slices already there.
  * `stats`, when given, counts the shades computed and estimates their time (for timing runs).
+ * `ground`, when given, is the ground along `graph`'s edges, for indexes made with terrain:
+ * each edge is then shaded in 3D, stretch by stretch between its profile's breakpoints.
  */
 export function edgeShadeFromIndexes(
   graph: WalkGraph,
   indexes: readonly ShadowIndex[],
   stats: ShadeStats | null = null,
+  ground: WalkGround | null = null,
 ): EdgeShade {
   const clockMs = stats === null ? 0 : clockReadMs();
+  // An edge added since the ground was made has no profile, and is shaded flat.
+  let profileOf = (edge: number): EdgeProfile | null =>
+    ground !== null && edge < ground.edgeCount ? ground.profile(edge) : null;
+  if (stats !== null && ground !== null) {
+    const asked = new Uint8Array(ground.edgeCount);
+    profileOf = (edge) => {
+      if (edge >= ground.edgeCount) {
+        return null;
+      }
+      if (asked[edge] === 1) {
+        return ground.profile(edge);
+      }
+      asked[edge] = 1;
+      const startMs = performance.now();
+      const profile = ground.profile(edge);
+      stats.profileMs += performance.now() - startMs - clockMs;
+      stats.profiles += 1;
+      return profile;
+    };
+  }
+  const shadeOf = (g: WalkGraph, edge: number, index: ShadowIndex): number => edgeShade(g, edge, index, profileOf);
   const compute = stats === null
-    ? edgeShade
+    ? shadeOf
     : (g: WalkGraph, edge: number, index: ShadowIndex): number => {
       stats.computed += 1;
       if (stats.computed % TIMED_EVERY !== 0) {
-        return edgeShade(g, edge, index);
+        return shadeOf(g, edge, index);
       }
       const startMs = performance.now();
-      const value = edgeShade(g, edge, index);
+      const value = shadeOf(g, edge, index);
       stats.ms += (performance.now() - startMs - clockMs) * TIMED_EVERY;
       return value;
     };
@@ -117,7 +145,12 @@ export function edgeShadeFromIndexes(
   };
 }
 
-function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
+function edgeShade(
+  graph: WalkGraph,
+  edge: number,
+  index: ShadowIndex,
+  profileOf: (edge: number) => EdgeProfile | null,
+): number {
   // With the sun down, everything is in shade.
   if (index.allShade || ((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
     return 1;
@@ -125,6 +158,10 @@ function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
   // No buildings or trees to cast shade: skip projecting the points.
   if (index.tree === null && index.treeTree === null) {
     return 0;
+  }
+  const profile = index.relief === null ? null : profileOf(edge);
+  if (profile !== null) {
+    return edgeShadeOnGround(graph, edge, index, profile);
   }
   const geometry = graph.edgeGeometry[edge] ?? [];
   let shaded = 0;
@@ -143,6 +180,71 @@ function edgeShade(graph: WalkGraph, edge: number, index: ShadowIndex): number {
     from = to;
   }
   return total === 0 ? 0 : shaded / total;
+}
+
+/**
+ * How close, in meters along an edge, a profile's breakpoint may be to one of the polyline's points to count as that point:
+ * the profile keeps its distances as 32-bit floats.
+ */
+const BREAKPOINT_SLACK_M = 1e-4;
+
+/**
+ * {@link edgeShade} on the ground: the polyline cut also at the profile's breakpoints,
+ * so the ground is linear along each stretch, which is then shaded in 3D.
+ * Each stretch counts by its length, as the polyline's segments do.
+ */
+function edgeShadeOnGround(graph: WalkGraph, edge: number, index: ShadowIndex, profile: EdgeProfile): number {
+  const geometry = graph.edgeGeometry[edge] ?? [];
+  let units = 0;
+  for (let i = 2; i + 1 < geometry.length; i += 2) {
+    units += Math.hypot((geometry[i] ?? 0) - (geometry[i - 2] ?? 0), (geometry[i + 1] ?? 0) - (geometry[i - 1] ?? 0));
+  }
+  if (units === 0) {
+    return 0;
+  }
+  // The profile's distances are in meters along the edge, in proportion to grid units.
+  const metersPerUnit = (graph.edgeLengthM[edge] ?? 0) / units;
+  const { distanceM, heightM } = profile;
+  let next = 1;
+  let shaded = 0;
+  let along = 0;
+  let from = index.projection.project(gridToLng(geometry[0] ?? 0), gridToLat(geometry[1] ?? 0));
+  let zFrom = heightAlong(profile, 0);
+  for (let i = 2; i + 1 < geometry.length; i += 2) {
+    const X0 = geometry[i - 2] ?? 0;
+    const Y0 = geometry[i - 1] ?? 0;
+    const X1 = geometry[i] ?? 0;
+    const Y1 = geometry[i + 1] ?? 0;
+    const segmentUnits = Math.hypot(X1 - X0, Y1 - Y0);
+    const startM = along * metersPerUnit;
+    along += segmentUnits;
+    const endM = along * metersPerUnit;
+    const to = index.projection.project(gridToLng(X1), gridToLat(Y1));
+    const zTo = heightAlong(profile, endM);
+    if (segmentUnits > 0) {
+      // Breakpoints inside this segment, each ending a stretch.
+      let w = 0;
+      let point = from;
+      let z = zFrom;
+      while (next < distanceM.length && (distanceM[next] as number) < endM - BREAKPOINT_SLACK_M) {
+        const breakM = distanceM[next] as number;
+        if (breakM > startM + BREAKPOINT_SLACK_M) {
+          const breakW = (breakM - startM) / (endM - startM);
+          const breakPoint = index.projection.project(gridToLng(X0 + breakW * (X1 - X0)), gridToLat(Y0 + breakW * (Y1 - Y0)));
+          const breakZ = heightM[next] as number;
+          shaded += segmentUnits * (breakW - w) * shadedFractionBetween(point, breakPoint, index, z, breakZ);
+          w = breakW;
+          point = breakPoint;
+          z = breakZ;
+        }
+        next++;
+      }
+      shaded += segmentUnits * (1 - w) * shadedFractionBetween(point, to, index, z, zTo);
+    }
+    from = to;
+    zFrom = zTo;
+  }
+  return shaded / units;
 }
 
 /** A walk through the graph. */

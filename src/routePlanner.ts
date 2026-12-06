@@ -11,10 +11,12 @@ import {
   type RouteChoice,
   type RouteMode,
 } from "./route";
+import { buildingBases, walkGroundFor, type WalkGround } from "./ground";
 import { isSunUp, type FootprintCache } from "./shadow";
-import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
+import { createShadowIndex, type IndexTerrain, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
 import { sunPosition, type SunPosition } from "./sun";
+import { GROUND_FLOOR_M, TerrainField, type DecodedTerrainTile, type TerrainData } from "./terrainTiles";
 import {
   buildingsForArea,
   heldTiles,
@@ -22,13 +24,14 @@ import {
   type BuildingData,
   type BuildingSource,
   type Bounds,
+  type ReachTerrain,
   type TileCache,
   type TileExtent,
 } from "./tileSource";
-import { gridToLat, gridToLng } from "./tiles";
+import { gridToLat, gridToLng, latToTileY, lngToTileX } from "./tiles";
 import { shedsForArea, type ShedData } from "./sheds";
-import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
-import { addEndpoints, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
+import { treeReachManifest, treesForArea, type Tree, type TreeData } from "./treeTiles";
+import { addEndpoints, latToGrid, lngToGrid, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
 
@@ -111,6 +114,10 @@ export interface PlanTimings {
   graphMs: number;
   /** The first, shortest route. */
   shortestMs: number;
+  /** Reading the terrain tiles under the area and under the buildings and trees that can shade it, and making its ground. */
+  terrainMs: number;
+  /** Terrain tiles read. */
+  terrainTiles: number;
   /** Finding the buildings and trees that shade each slice (and reading their tiles). */
   buildingsMs: number;
   /** Casting their shadows and indexing them ({@link createShadowIndex}). */
@@ -129,10 +136,12 @@ export function emptyTimings(): PlanTimings {
   return {
     graphMs: 0,
     shortestMs: 0,
+    terrainMs: 0,
+    terrainTiles: 0,
     buildingsMs: 0,
     shadowsMs: 0,
     indexes: 0,
-    shade: { computed: 0, ms: 0 },
+    shade: { computed: 0, ms: 0, profiles: 0, profileMs: 0 },
     searchMs: 0,
     totalMs: 0,
   };
@@ -201,6 +210,7 @@ function straightDistanceM(from: [number, number], to: [number, number]): number
  * `trees` adds street-tree shade when there's tree data (and building data),
  * and `sheds` the sidewalk sheds, in shade at any hour.
  * `timings`, when given, is filled in with where the time went.
+ * `terrain`, when there's terrain data (and building data), casts the shadows in 3D on it (see {@link loadPlanTerrain}).
  */
 export async function planRoute(
   walk: WalkData,
@@ -210,6 +220,7 @@ export async function planRoute(
   trees: TreeData | null = null,
   sheds: ShedData | null = null,
   timings: PlanTimings | null = null,
+  terrain: TerrainData | null = null,
 ): Promise<RoutePlan | null> {
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
@@ -253,13 +264,16 @@ export async function planRoute(
   const planTrees = trees === null ? null : { manifest: trees.manifest, tiles: heldTiles(trees.tiles) };
   // Most slices find buildings with the same bounding box, so the same projection: project each footprint once.
   const footprints: FootprintCache = new Map();
+  /** The ground, once loaded (before any slice is indexed); null without terrain data. */
+  let planTerrain: PlanTerrain | null = null;
   /** The building and tree shadows of one slice, and the sheds. */
   const shadowIndex = async (data: BuildingSource, slice: number): Promise<ShadowIndex> => {
     const sun = sunAt(slice);
     const buildingsStartMs = performance.now();
+    const reach = planTerrain?.reach;
     const [found, foundTrees] = await Promise.all([
-      buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M),
-      planTrees === null ? [] : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M).then((areaTrees) => areaTrees.trees),
+      buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach),
+      planTrees === null ? [] : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach).then((areaTrees) => areaTrees.trees),
     ]);
     const shadowsStartMs = performance.now();
     t.buildingsMs += shadowsStartMs - buildingsStartMs;
@@ -268,6 +282,7 @@ export async function planRoute(
       trees: { trees: foundTrees, date: sliceDate(slice) },
       sheds: foundSheds,
       footprints,
+      ...(planTerrain === null ? {} : { terrain: planTerrain.index }),
     });
     t.shadowsMs += performance.now() - shadowsStartMs;
     t.indexes += 1;
@@ -287,7 +302,19 @@ export async function planRoute(
   if (buildings !== null && await checkpoint()) {
     return null;
   }
-  prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
+  const shadeTiles = prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
+  if (terrain !== null && buildings !== null) {
+    const terrainStartMs = performance.now();
+    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices));
+    t.terrainMs = performance.now() - terrainStartMs;
+    t.terrainTiles = planTerrain?.tiles ?? 0;
+    if (planTerrain !== null) {
+      // The tiles whose shadows reach farther down onto lower ground.
+      prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), shadeTiles, planTerrain.reach);
+    }
+  }
+  // After `addEndpoints`, so the ground has the walk's own start and end.
+  const walkGround = planTerrain === null ? null : walkGroundFor(graph, planTerrain.field);
   if (windowMs > 0 && buildings !== null) {
     if (await checkpoint()) {
       return null;
@@ -311,6 +338,7 @@ export async function planRoute(
     const graphMs = performance.now() - startMs;
     const result = await chooseDeparture(
       graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint, stats,
+      walkGround,
     );
     if (result === null) {
       return null;
@@ -347,7 +375,7 @@ export async function planRoute(
     for (let slice = 0; slice < slices; slice++) {
       indexes.push(await shadowIndex(planBuildings, slice));
     }
-    shade = edgeShadeFromIndexes(graph, indexes, stats);
+    shade = edgeShadeFromIndexes(graph, indexes, stats, walkGround);
   }
   const loadMs = performance.now() - startMs;
   const choice = await chooseRoute(graph, ends.start, ends.end, mode, lengthOnly === null ? detour : 0, shade, checkpoint);
@@ -392,6 +420,7 @@ const NO_TILES: StartedTiles = { buildings: new Set(), trees: new Set() };
  * so the calls together never exceed it, and the result includes it.
  * A request superseded while it loads may already have prefetched tiles, for later departures too.
  * Failures are left to the slices' own loads, which count them.
+ * `reach` lengthens the shadows by the ground's drop, as the slices find them in 3D.
  */
 export function prefetchShadeTiles(
   buildings: BuildingData | null,
@@ -399,13 +428,14 @@ export function prefetchShadeTiles(
   area: Bounds,
   suns: readonly SunPosition[],
   seed: StartedTiles = NO_TILES,
+  reach?: ReachTerrain,
 ): StartedTiles {
   if (buildings === null) {
     return seed;
   }
   return {
-    buildings: prefetchTiles(buildings.tiles, buildings.manifest, area, suns, seed.buildings),
-    trees: trees === null ? seed.trees : prefetchTiles(trees.tiles, treeReachManifest(trees), area, suns, seed.trees),
+    buildings: prefetchTiles(buildings.tiles, buildings.manifest, area, suns, seed.buildings, reach),
+    trees: trees === null ? seed.trees : prefetchTiles(trees.tiles, treeReachManifest(trees), area, suns, seed.trees, reach),
   };
 }
 
@@ -415,11 +445,12 @@ function prefetchTiles<T>(
   area: Bounds,
   suns: readonly SunPosition[],
   seed: ReadonlySet<string>,
+  reach: ReachTerrain | undefined,
 ): ReadonlySet<string> {
   const started = new Set(seed);
   const wanted = new Map<string, TileExtent>();
   for (const sun of suns) {
-    const reaching = tilesReaching(manifest, area, sun, MAX_DRAWN_SHADOW_M);
+    const reaching = tilesReaching(manifest, area, sun, MAX_DRAWN_SHADOW_M, reach);
     const added = reaching.filter((tile) => !started.has(`${tile.x}/${tile.y}`));
     if (started.size + added.length > cache.capacity) {
       // Stop, not skip, so the kept suns are the earliest.
@@ -471,6 +502,7 @@ export interface DepartureChoice {
  * `checkpoint` runs before each departure and between A* runs;
  * when it resolves true, this stops and returns null.
  * `stats`, when given, adds up the edge shades computed.
+ * `ground`, when given, shades the edges in 3D on it (see `edgeShadeFromIndexes`).
  */
 export async function chooseDeparture(
   graph: WalkGraph,
@@ -482,10 +514,11 @@ export async function chooseDeparture(
   indexAt: (slice: number) => Promise<ShadowIndex>,
   checkpoint: () => Promise<boolean>,
   stats: ShadeStats | null = null,
+  ground: WalkGround | null = null,
 ): Promise<DepartureChoice | null> {
   const { departures, stepSlices, slices } = steps;
   const indexes: ShadowIndex[] = [];
-  const shared = edgeShadeFromIndexes(graph, indexes, stats);
+  const shared = edgeShadeFromIndexes(graph, indexes, stats, ground);
   const fractions: number[] = [];
   let best: DepartureChoice | null = null;
   for (let k = 0; k < departures; k++) {
@@ -510,4 +543,96 @@ export async function chooseDeparture(
     }
   }
   return best;
+}
+
+/** A plan's ground: what its shadow indexes, its tile reach, and its edges' ground need. */
+export interface PlanTerrain {
+  field: TerrainField;
+  index: IndexTerrain;
+  reach: ReachTerrain;
+  /** Terrain tiles read. */
+  tiles: number;
+}
+
+/** A terrain tile's address as one number (zoom 15 has 2^15 tiles a side). */
+function terrainKey(x: number, y: number): number {
+  return y * 65536 + x;
+}
+
+/**
+ * Read the terrain a plan needs, and make its ground: the tiles under `area`, whose lowest ground is the floor
+ * that bounds how far shadows can reach down onto it,
+ * then the tiles under every building and tree tile whose shadows reach `area` under any of `suns`,
+ * lengthened by their highest ground's drop to that floor (for those buildings' and trees' own bases).
+ * Null when no terrain under `area` could be read: the plan's shadows are then flat.
+ * A tile that fails to load leaves its ground unknown, and what stands there casts its flat shadow.
+ */
+export async function loadPlanTerrain(
+  terrain: TerrainData,
+  buildings: BuildingData,
+  trees: TreeData | null,
+  area: Bounds,
+  suns: readonly SunPosition[],
+): Promise<PlanTerrain | null> {
+  const listed = new Map(terrain.manifest.tiles.map((tile) => [terrainKey(tile.x, tile.y), tile]));
+  const loaded = new Map<number, DecodedTerrainTile>();
+  const load = async (wanted: Iterable<{ x: number; y: number }>): Promise<void> => {
+    const fresh = [...wanted].filter(({ x, y }) => listed.has(terrainKey(x, y)) && !loaded.has(terrainKey(x, y)));
+    const results = await Promise.allSettled(fresh.map(({ x, y }) => terrain.tiles.get(x, y)));
+    for (const result of results) {
+      if (result.status === "fulfilled") {
+        loaded.set(terrainKey(result.value.x, result.value.y), result.value);
+      }
+    }
+  };
+  const under: Array<{ x: number; y: number }> = [];
+  for (let y = latToTileY(area.north); y <= latToTileY(area.south); y++) {
+    for (let x = lngToTileX(area.west); x <= lngToTileX(area.east); x++) {
+      under.push({ x, y });
+    }
+  }
+  await load(under);
+  // Grid Y grows southward.
+  const floor = new TerrainField(loaded.values()).rangeIn({
+    minX: lngToGrid(area.west),
+    minY: latToGrid(area.north),
+    maxX: lngToGrid(area.east),
+    maxY: latToGrid(area.south),
+  });
+  if (floor === null) {
+    return null;
+  }
+  const floorM = floor.minM;
+  let field = new TerrainField(loaded.values());
+  // Read again by every slice; only once the field is final (no tree tile reaches before then).
+  const trunks = new WeakMap<Tree, number>();
+  const reach: ReachTerrain = {
+    floorM,
+    tileTopM: (x, y) => {
+      const tile = listed.get(terrainKey(x, y));
+      return tile === undefined ? NaN : Math.max(tile.maxDm / 10, GROUND_FLOOR_M);
+    },
+    buildingBases: (tile) => buildingBases(tile, field),
+    treeGroundM: (tree) => {
+      let groundM = trunks.get(tree);
+      if (groundM === undefined) {
+        groundM = field.groundAt(lngToGrid(tree.lng), latToGrid(tree.lat));
+        trunks.set(tree, groundM);
+      }
+      return groundM;
+    },
+  };
+  const shading = new Map<number, { x: number; y: number }>();
+  for (const sun of suns) {
+    const reaching = [
+      ...tilesReaching(buildings.manifest, area, sun, MAX_DRAWN_SHADOW_M, reach),
+      ...(trees === null ? [] : tilesReaching(treeReachManifest(trees), area, sun, MAX_DRAWN_SHADOW_M, reach)),
+    ];
+    for (const { x, y } of reaching) {
+      shading.set(terrainKey(x, y), { x, y });
+    }
+  }
+  await load(shading.values());
+  field = new TerrainField(loaded.values());
+  return { field, index: { ground: field, floorM }, reach, tiles: loaded.size };
 }

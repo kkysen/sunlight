@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
+import { buildingBases } from "./ground";
+import { readLocal, readLocalData } from "./localTiles";
 import type { MetricPoint } from "./projection";
+import { loadPlanTerrain } from "./routePlanner";
 import { DEFAULT_MAX_SHADOW_LENGTH_M } from "./shadow";
-import { createShadowIndex, shadedFractionBetween, type ShadowIndex } from "./shadowIndex";
+import { createShadowIndex, shadedFraction, shadedFractionBetween, type Segment, type ShadowIndex } from "./shadowIndex";
+import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
+import { sunPosition } from "./sun";
+import { loadTerrainData } from "./terrainTiles";
+import { buildingsForArea, loadBuildingData, ROUTE_TILE_CACHE_CAPACITY, type Fetch } from "./tileSource";
 import {
   bisectedFraction,
   pointInPrismShadow,
@@ -16,8 +23,9 @@ import {
 import type { SunPosition } from "./sun";
 import type { Ground, GridBox } from "./terrainTiles";
 import { projection, rectangle, REF } from "./testBuildings";
-import { gridToLat, gridToLng } from "./tiles";
+import { gridToLat, gridToLng, TileBuilding } from "./tiles";
 import type { Tree } from "./treeTiles";
+import { latToGrid, lngToGrid } from "./walkGraph";
 
 /**
  * Ground given by a formula of local meters around `REF`:
@@ -280,3 +288,69 @@ describe("tree crowns on terrain", () => {
   });
 });
 
+describe("3D building shade on real data (skipped without local building and terrain tiles)", () => {
+  const localFetch = (read: (path: string) => Promise<Uint8Array | null>): Fetch => async (url) => {
+    const bytes = await read(url.replace(/\?.*$/, ""));
+    return bytes === null ? new Response(null, { status: 404 }) : new Response(Uint8Array.from(bytes));
+  };
+
+  /**
+   * Each point, at its time, as a zero-length segment: shaded in 3D (buildings only; the terrain's own shadow is part 5)
+   * and on flat ground, as `.scratch/3d-design/ref3d.py` sampled them for the design.
+   */
+  const cases: Array<{ name: string; lng: number; lat: number; at: string; in3d: number; flat: number }> = [
+    { name: "Morningside, Oct 15 5 pm", lng: -73.95805, lat: 40.8065, at: "2026-10-15T17:00:00-04:00", in3d: 1, flat: 0 },
+    { name: "Morningside, Oct 15 5 pm", lng: -73.95790, lat: 40.8065, at: "2026-10-15T17:00:00-04:00", in3d: 1, flat: 0 },
+    { name: "Morningside, Jun 21 6:30 pm", lng: -73.95760, lat: 40.8065, at: "2026-06-21T18:30:00-04:00", in3d: 1, flat: 0 },
+    { name: "Morningside, Jun 21 6:30 pm", lng: -73.95745, lat: 40.8065, at: "2026-06-21T18:30:00-04:00", in3d: 1, flat: 0 },
+    { name: "Morningside cliff top, Oct 15 4 pm", lng: -73.95895, lat: 40.8065, at: "2026-10-15T16:00:00-04:00", in3d: 0, flat: 0 },
+    { name: "Riverside, Oct 15 8:30 am", lng: -73.97575, lat: 40.7990, at: "2026-10-15T08:30:00-04:00", in3d: 1, flat: 0 },
+    { name: "Riverside, Oct 15 8:30 am", lng: -73.97625, lat: 40.7990, at: "2026-10-15T08:30:00-04:00", in3d: 1, flat: 0 },
+    { name: "Riverside, Jun 21 7 am", lng: -73.97400, lat: 40.7990, at: "2026-06-21T07:00:00-04:00", in3d: 1, flat: 0 },
+    { name: "Riverside, Oct 15 9:30 am", lng: -73.97500, lat: 40.7990, at: "2026-10-15T09:30:00-04:00", in3d: 0, flat: 0 },
+  ];
+
+  it("shades the parks' points the design's reference found shaded only in 3D, and keeps the lit ones lit, as the 3D reference does", async (context) => {
+    if (await readLocal("manifest.json") === null || await readLocalData("terrain", "manifest.json") === null) {
+      context.skip();
+      return;
+    }
+    const buildings = await loadBuildingData("", localFetch(readLocal), ROUTE_TILE_CACHE_CAPACITY);
+    const terrain = await loadTerrainData("", localFetch((path) => readLocalData("terrain", path)), ROUTE_TILE_CACHE_CAPACITY);
+    const results: string[] = [];
+    for (const { name, lng, lat, at, in3d, flat } of cases) {
+      const sun = sunPosition(new Date(at), lat, lng);
+      const area = { west: lng - 1e-5, south: lat - 1e-5, east: lng + 1e-5, north: lat + 1e-5 };
+      const planTerrain = await loadPlanTerrain(terrain, buildings, null, area, [sun]);
+      if (planTerrain === null) {
+        throw new Error(`no terrain at ${name}`);
+      }
+      const z = planTerrain.field.groundAt(lngToGrid(lng), latToGrid(lat));
+      const segment: Segment = { from: [lng, lat], to: [lng, lat] };
+      const found = await buildingsForArea(buildings, area, sun, MAX_DRAWN_SHADOW_M, planTerrain.reach);
+      const index = createShadowIndex(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M, terrain: planTerrain.index });
+      const flatFound = await buildingsForArea(buildings, area, sun, MAX_DRAWN_SHADOW_M);
+      const flatIndex = createShadowIndex(flatFound.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
+      const got3d = shadedFraction(segment, index, z, z);
+      const gotFlat = shadedFraction(segment, flatIndex);
+      // The 3D reference, on the same buildings, bases, and ground.
+      const point = index.projection.project(lng, lat);
+      const reference = found.buildings.some((building) => {
+        if (!(building instanceof TileBuilding)) {
+          return false;
+        }
+        const baseM = buildingBases(building.tile, planTerrain.field)[building.index] ?? NaN;
+        if (Number.isNaN(baseM)) {
+          return false;
+        }
+        const rings = building.rings.map((ring) => ring.map(([x, y]) => index.projection.project(x, y)));
+        return pointInPrismShadow(point, z, { rings, roofM: baseM + building.heightM }, sun, MAX_DRAWN_SHADOW_M);
+      });
+      results.push(`${name} at ${String(lng)}: ground ${z.toFixed(1)} m, 3D ${String(got3d)} (reference ${String(reference)}), flat ${String(gotFlat)}`);
+      expect(got3d, `${name} at ${String(lng)}: 3D against the reference`).toBe(reference ? 1 : 0);
+      expect(got3d, `${name} at ${String(lng)}: 3D`).toBe(in3d);
+      expect(gotFlat, `${name} at ${String(lng)}: flat`).toBe(flat);
+    }
+    console.log(results.join("\n"));
+  });
+});

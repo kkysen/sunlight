@@ -1,6 +1,7 @@
 import { planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
+import { loadTerrainData, type TerrainData } from "./terrainTiles";
 import { loadBuildingData, releaseSource, ROUTE_TILE_CACHE_CAPACITY, type BuildingData } from "./tileSource";
 import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData, type WalkData } from "./walkGraph";
@@ -17,6 +18,7 @@ const WALK_URL = `${import.meta.env.BASE_URL}data/walk/`;
 const BUILDINGS_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
+const TERRAIN_URL = `${import.meta.env.BASE_URL}data/terrain/`;
 
 // Each is rechecked for a new data release (see `releaseSource`), and retried after a failure on the next request.
 const walkData = releaseSource((onMismatch) => loadWalkData(WALK_URL, undefined, onMismatch));
@@ -25,13 +27,16 @@ const buildingData = releaseSource((onMismatch) =>
 );
 const treeData = releaseSource((onMismatch) => loadTreeData(TREES_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch));
 const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
+const terrainData = releaseSource((onMismatch) =>
+  loadTerrainData(TERRAIN_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
+);
 
 /**
- * Start every load together, so the first route waits for one round of requests instead of four in a row.
+ * Start every load together, so the first route waits for one round of requests instead of five in a row.
  * The worker starts with the map, so this runs before the first tap:
- * every page load fetches the walk, building, and tree manifests (about 330 KB)
+ * every page load fetches the walk, building, tree, and terrain manifests (about 410 KB)
  * and `sheds.json` (about 1 MB, 270 KB gzipped), even without a route, so the first route doesn't wait.
- * The walk, building, and tree loads retry on the next request after a failure;
+ * The walk, building, tree, and terrain loads retry on the next request after a failure;
  * the sheds retry on their own timer (`SHED_FAILURE_RETRY_MS`).
  */
 function startLoading(): {
@@ -39,6 +44,7 @@ function startLoading(): {
   buildings: Promise<BuildingData | null>;
   trees: Promise<TreeData | null>;
   sheds: Promise<ShedData | null>;
+  terrain: Promise<TerrainData | null>;
 } {
   return {
     walk: walkData(),
@@ -49,6 +55,8 @@ function startLoading(): {
     // `shedData` never rejects: without a usable copy (none built, offline, or too old) it gives null,
     // and sheds just don't count.
     sheds: shedData(),
+    // Without terrain data, shadows are cast on flat ground.
+    terrain: terrainData().catch(() => null),
   };
 }
 void startLoading().walk.catch(() => undefined);
@@ -73,11 +81,11 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   } catch (error) {
     return { type: "unavailable", id, reason: String(error) };
   }
-  const [buildings, trees, sheds] = await Promise.all([loading.buildings, loading.trees, loading.sheds]);
+  const [buildings, trees, sheds, terrain] = await Promise.all([loading.buildings, loading.trees, loading.sheds, loading.terrain]);
   if (await superseded()) {
     return null;
   }
-  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds);
+  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain);
   return plan === null ? null : { ...plan, id };
 }
 

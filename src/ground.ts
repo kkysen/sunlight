@@ -6,8 +6,9 @@ import { WALK_FLAGS } from "./walkTiles";
 
 /**
  * Ground heights, in meters above NAVD88, under buildings, trees, and walks.
- * Each is `NaN` where the terrain isn't loaded, which every consumer treats as flat ground (today's behavior).
- * Nothing in shadows or routing uses these yet.
+ * Each is `NaN` where the terrain isn't loaded, which every consumer treats as flat ground.
+ * Routing casts its shadows in 3D with the building bases and the walks' ground (`src/shadowIndex.ts`, `src/route.ts`);
+ * the map's shadows don't use them yet.
  */
 
 /** Per terrain field, per building tile, the bases already computed. */

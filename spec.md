@@ -90,6 +90,10 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   A shed file over two weeks old is left out.
   The worker reloads the file when its copy is over a day old, keeping the old copy if the reload fails,
   and after a failed load waits 5 minutes before fetching again.
+  With the terrain (from `data/terrain/`, when it loads), shadows fall in 3D (see "In 3D, for routing" below):
+  the worker reads the terrain tiles under the walk's area, whose lowest ground bounds how far shadows reach down onto it,
+  and under every building and tree tile whose shadows can reach it, lengthened by their ground's drop to that lowest ground
+  (`loadPlanTerrain`, `ReachTerrain` in `src/tileSource.ts`).
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
   then bisects `w` (at most 6 A* runs in all),
   keeping the route with the most sun or shade within the allowed detour.
@@ -124,6 +128,12 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   and from 8 am or 3 pm, with a lower sun, about 1.5 or 2.5 times that.
   Sheds add no measurable time (a 1.7 by 2.8 km box of Midtown holds 725 shed bands);
   reading the city's `sheds.json` once takes 10 to 20 ms.
+  On the terrain, in one run against the same walks on flat ground in June at 1 pm and 6 pm:
+  a 2 km walk takes 125 to 186 ms (flat: 68 to 97 ms) and its 2-hour window 490 to 1,320 ms (flat: 320 to 820 ms);
+  a 5 km walk 900 to 1,410 ms (flat: 430 to 820 ms) and its window 2.1 to 8.5 s (flat: 1.4 to 5.5 s).
+  Reading the terrain takes 5 to 25 ms with its tiles cached, making the edges' ground profiles 20 to 390 ms,
+  and the rest is longer shadow boxes (down to the area's lowest ground) and more stretches per edge.
+  A walk across Morningside Park (835 m) on October 15 at 4 pm takes 41 ms, and its window 571 ms (flat: 18 and 278 ms).
 
 ## Shadows
 
@@ -221,6 +231,34 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   A segment inside a building footprint counts as shaded (arcades, passages).
   With trees, the index also holds each tree's shadow and opacity in a second `flatbush`,
   and tree-shaded stretches outside building shadows count by their opacity.
+- **In 3D, for routing** (`src/shadowIndex.ts`, `src/route.ts`): an index made with the ground (`terrain`)
+  tests each stretch of an edge between its ground profile's breakpoints (see "Walk heights" under "Terrain data"),
+  with the ground linear from one end of the stretch to the other.
+  A building's roof is at its base (`buildingBases`) plus its height.
+  A point is in its shadow when it is inside the footprint, or when its ray toward the sun crosses one of the footprint's walls below the roof,
+  within the shadow length cap (`WallShadow`, `wallIntervals`).
+  Along a stretch, where the ray crosses a wall's line, and how far away, are linear in the position on the stretch,
+  so each wall shades one interval, found in closed form; every wall is tested, so a ring's winding doesn't matter.
+  A tree's crown is the ellipsoid above, standing on the ground at its trunk:
+  a point is under it when its ray toward the sun passes through the ellipsoid ahead of it, not behind, within the cap (`crownInterval`).
+  The shaded points are the crown swept away from the sun, a convex set, so a stretch meets them in one interval,
+  from conditions quadratic and linear in the position, in closed form.
+  A tree whose ground is exactly that of both ends of the stretch is tested by its flat 12-sided polygon instead,
+  so on level ground the result is the flat one.
+  A building or tree whose ground isn't known, and a stretch whose ground isn't, get the flat shadow.
+  Each building's box reaches along the shadows as far as its roof's ray can fall:
+  down to the lowest ground of the walk's area (`floorM`), or if higher, the lowest terrain (less 0.25 m) in its footprint's box swept that far;
+  each tree's likewise, from its top.
+  Without the terrain, every result is the flat one to the bit.
+- **Tests in 3D** (`src/shadowIndex.terrain.test.ts`, `src/route.test.ts`): against a 3D reference
+  (`pointInPrismShadow`, which clips the ray's track against the footprint; `pointUnderCrown`, which scales the crown to a sphere;
+  `bisectedFraction`, which bisects each change of a sampled stretch), within 1e-6 of a stretch,
+  for buildings on a plane, a slope, and a cliff, and trees on a slope.
+  A 20 m building whose east wall stands at the top of a 25 m cliff shades a sun at 12.85 degrees out to 187.3 m (flat: 77.7 m);
+  a 30 m building on a level pad above a plane falling 1 in 15 away from a sun at 14.11 degrees, 162.4 m (flat: 119.3 m).
+  A bridge deck is shaded at its own height, not the river's below.
+  On the real data (skipped without local tiles), points in Morningside and Riverside parks that only 3D shades are shaded,
+  and points it leaves lit stay lit.
 - **Tests:** rectangles, an L, a U, a courtyard, and a star under several suns,
   checked against a brute-force point-sampling reference (`src/shadowReference.ts`).
 - **Speed** (`bun run perf`), for 5,000 buildings:
@@ -292,8 +330,8 @@ Tiles are published as `tree-tiles.tar.gz` on the same data release.
 
 `pipeline/terrain_download.py` and `pipeline/terrain_build.py` turn NYC's 2017 LiDAR bare-earth elevation model
 into ground elevations in the same zoom-15 tiles; see [`pipeline/TERRAIN.md`](pipeline/TERRAIN.md).
-The app loads and decodes them (`src/terrainTiles.ts`) but doesn't use the ground yet:
-the shadow and routing workers don't read them.
+The app loads and decodes them (`src/terrainTiles.ts`), and the route worker casts its shadows on them in 3D
+(see "In 3D, for routing"); the shadow worker doesn't read them yet, so the map's shadows are flat.
 
 - **Format (`SLE1`):** 257 by 257 elevations in decimeters on the corners of 256 by 256 cells of 256 grid units (about 3.6 m),
   as planar residuals, so a tile's last row and column repeat its neighbors' first.
@@ -342,7 +380,8 @@ the shadow and routing workers don't read them.
   The walks' chains and ends are those of the graph when `WalkGround` is made, so `walkGroundFor` makes it again after `addEndpoints` grew the graph.
   The tiles flag the High Line and the Riverside Drive Viaduct `bridge`, so they are chains too;
   the High Line's many stairs and elevators down to the street are ends, so its deck takes the street's height at each (see `plan.md`).
-  Nothing in shadows or routing reads any of these yet.
+  Routing reads the building bases and the walks' ground; nothing reads `treeBases` yet
+  (the shadow index reads the ground at each trunk itself, since a route's trees come without their tile).
   Cost (`src/ground.perf.ts`, `bun run perf`): the bases of the densest Midtown building tile (1,460 buildings) take about 1.1 ms;
   in the 5 km Midtown area (33,059 edges), the bridge chains take about 1 ms and every edge's profile 160 ms
   (4.8 microseconds an edge, 2.3 breakpoints an edge).
