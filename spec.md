@@ -320,7 +320,27 @@ the shadow and routing workers don't read them.
   It is `NaN` when a vertex is outside the loaded terrain, and every consumer treats `NaN` as flat ground.
   Bases are a `Float32Array` per tile, cached per terrain field.
 - **Tree bases** (`treeBases`): the terrain at each trunk, `NaN` outside the loaded terrain, cached the same way.
-  Nothing in shadows or routing reads either yet.
+- **Walk heights** (`WalkGround`, `walkGroundFor` in `src/ground.ts`): a non-bridge node is at the terrain.
+  A bridge takes no height from the terrain below it (a river reads down to -15 m):
+  in each maximal chain of `bridge` edges, the nodes that also touch a non-bridge edge are its ends and get the terrain,
+  and every other node of the chain gets a height linear in walked distance between the two ends that bracket it
+  (each end reaches only its own stretch, not past another end with known ground),
+  or its one known end's height when the chain is cut by the graph's border.
+  A chain with no end on known terrain is `NaN`.
+  A node or edge added since the `WalkGround` was made throws a `RangeError`, rather than reading the terrain under a bridge.
+  An edge's `profile` is made the first time it is asked for:
+  a bridge edge is linear between its nodes' heights,
+  and any other edge is the terrain sampled at the polyline's vertices and wherever it crosses a cell column or row line (cells are about 3.6 m),
+  where the bilinear ground between two samples is a quadratic of the distance, not a line (the `col * row` term),
+  so each piece's midpoint is sampled too and the piece split again until the midpoint is within 0.05 m of its chord.
+  Douglas-Peucker then cuts the samples down with the other 0.20 m, so the profile stays within 0.25 m (`PROFILE_TOLERANCE_M`) of `groundAt` all along the edge
+  (apart from the `GROUND_FLOOR_M` clamp, which only bends the ground over water), and a uniform slope keeps its two end points.
+  An edge that leaves the loaded terrain has an all-`NaN` profile.
+  `heightAlong` reads a profile at a distance.
+  The walks' chains and ends are those of the graph when `WalkGround` is made, so `walkGroundFor` makes it again after `addEndpoints` grew the graph.
+  The tiles flag the High Line and the Riverside Drive Viaduct `bridge`, so they are chains too;
+  the High Line's many stairs and elevators down to the street are ends, so its deck takes the street's height at each (see `plan.md`).
+  Nothing in shadows or routing reads any of these yet.
 - **Size:** 1,108 tiles, 73.5 MB (22.3 MB gzipped), median tile 66 KB (22 KB gzipped).
   Decoding takes about 0.9 ms at the median tile and 1.1 ms with `NODATA` to fill (`bun run perf`).
 

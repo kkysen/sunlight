@@ -1,7 +1,8 @@
-import type { TerrainField } from "./terrainTiles";
+import { CELL_UNITS, type TerrainField } from "./terrainTiles";
 import { type DecodedTile } from "./tiles";
 import { type DecodedTreeTile } from "./treeTiles";
-import { latToGrid, lngToGrid } from "./walkGraph";
+import { latToGrid, lngToGrid, type WalkGraph } from "./walkGraph";
+import { WALK_FLAGS } from "./walkTiles";
 
 /**
  * Ground heights, in meters above NAVD88, under buildings, trees, and walks.
@@ -63,4 +64,372 @@ function cacheFor<K extends object>(
     caches.set(terrain, cache);
   }
   return cache;
+}
+
+/** An edge's ground, linear between its breakpoints: `distanceM` along the edge from its node `a`, and the ground there. */
+export interface EdgeProfile {
+  distanceM: Float32Array;
+  heightM: Float32Array;
+}
+
+/** How far the ground may stray from its profile's straight pieces, in meters. */
+export const PROFILE_TOLERANCE_M = 0.25;
+
+/** The part of {@link PROFILE_TOLERANCE_M} the samples may stray from the ground between them; Douglas-Peucker gets the rest. */
+const SAMPLE_TOLERANCE_M = 0.05;
+const MAX_REFINE_DEPTH = 6;
+
+/**
+ * The profile's height `distanceM` along its edge (clamped to the edge), or `NaN` where the profile is unknown.
+ * A profile is unknown for the whole edge or for none of it.
+ */
+export function heightAlong(profile: EdgeProfile, distanceM: number): number {
+  const { distanceM: d, heightM: h } = profile;
+  const last = d.length - 1;
+  if (!(distanceM > (d[0] as number))) {
+    return h[0] as number;
+  }
+  if (distanceM >= (d[last] as number)) {
+    return h[last] as number;
+  }
+  let i = 1;
+  while ((d[i] as number) < distanceM) {
+    i++;
+  }
+  const span = (d[i] as number) - (d[i - 1] as number);
+  const t = span > 0 ? (distanceM - (d[i - 1] as number)) / span : 0;
+  return (h[i - 1] as number) * (1 - t) + (h[i] as number) * t;
+}
+
+/**
+ * The ground along a walking graph's nodes and edges.
+ * A non-bridge node is at the terrain.
+ * A bridge takes no height from the terrain below it (a river reads down to -15 m):
+ * in each maximal chain of `bridge` edges, the nodes that also touch a non-bridge edge are its ends and get the terrain,
+ * and every other node of the chain gets a height linear in walked distance between the two ends that bracket it
+ * (its nearest end on each side, found without walking through another end),
+ * or the nearest end's height when the chain has only one known end (it is cut by the graph's border).
+ * A chain with no end on known terrain, and a node whose terrain is unknown, are `NaN`.
+ * Tunnel, covered, and indoor edges are always shaded, so their height is never used (they get the terrain's, as any edge).
+ *
+ * The nodes and edges present at construction are the ones the chains are made of:
+ * build it after `addEndpoints` (`walkGroundFor` does when the graph has grown).
+ * A node or edge added since throws a `RangeError`, since the terrain under a bridge's new node would be wrong.
+ * An edge's profile is made the first time it is asked for.
+ */
+export class WalkGround {
+  private readonly bridgeNodes = new Map<number, number>();
+  private readonly profiles = new Map<number, EdgeProfile>();
+  readonly nodeCount: number;
+  readonly edgeCount: number;
+
+  constructor(
+    private readonly graph: WalkGraph,
+    private readonly terrain: TerrainField,
+  ) {
+    this.nodeCount = graph.nodeX.length;
+    this.edgeCount = graph.edgeA.length;
+    this.interpolateBridges();
+  }
+
+  /** The ground at a node, `NaN` where unknown. */
+  nodeHeightM(node: number): number {
+    this.checkNode(node);
+    const bridge = this.bridgeNodes.get(node);
+    return bridge === undefined ? this.terrainAt(node) : bridge;
+  }
+
+  /** The ground along an edge from its node `a` to its node `b`, made on the first call. */
+  profile(edge: number): EdgeProfile {
+    if (!(edge >= 0 && edge < this.edgeCount)) {
+      throw new RangeError(`edge ${edge} is not one of the ${this.edgeCount} this WalkGround was built with (use walkGroundFor after addEndpoints)`);
+    }
+    let profile = this.profiles.get(edge);
+    if (profile === undefined) {
+      const flags = this.graph.edgeFlags[edge] ?? 0;
+      profile = (flags & WALK_FLAGS.bridge) !== 0 ? this.bridgeProfile(edge) : this.terrainProfile(edge);
+      this.profiles.set(edge, profile);
+    }
+    return profile;
+  }
+
+  private checkNode(node: number): void {
+    if (!(node >= 0 && node < this.nodeCount)) {
+      throw new RangeError(`node ${node} is not one of the ${this.nodeCount} this WalkGround was built with (use walkGroundFor after addEndpoints)`);
+    }
+  }
+
+  private terrainAt(node: number): number {
+    return this.terrain.groundAt(this.graph.nodeX[node] ?? 0, this.graph.nodeY[node] ?? 0);
+  }
+
+  private isBridge(edge: number): boolean {
+    return ((this.graph.edgeFlags[edge] ?? 0) & WALK_FLAGS.bridge) !== 0;
+  }
+
+  /** Whether a node of a bridge chain also touches an edge that isn't a bridge. */
+  private isEnd(node: number): boolean {
+    return (this.graph.adjacency[node] ?? []).some((e) => !this.isBridge(e));
+  }
+
+  private interpolateBridges(): void {
+    const { graph } = this;
+    const nodes = new Set<number>();
+    for (let e = 0; e < this.edgeCount; e++) {
+      if (this.isBridge(e)) {
+        nodes.add(graph.edgeA[e] ?? 0);
+        nodes.add(graph.edgeB[e] ?? 0);
+      }
+    }
+    for (const node of nodes) {
+      if (this.isEnd(node)) {
+        this.bridgeNodes.set(node, this.terrainAt(node));
+      }
+    }
+    // Per node of a bridge chain, the walked distance to every end that reaches it.
+    const nearest = new Map<number, Array<{ end: number; distanceM: number }>>();
+    for (const [node, height] of this.bridgeNodes) {
+      if (Number.isNaN(height)) {
+        continue;
+      }
+      for (const [reached, distanceM] of this.bridgeDistances(node)) {
+        let list = nearest.get(reached);
+        if (list === undefined) {
+          list = [];
+          nearest.set(reached, list);
+        }
+        list.push({ end: node, distanceM });
+      }
+    }
+    for (const node of nodes) {
+      if (this.bridgeNodes.has(node)) {
+        continue;
+      }
+      const [first, second] = (nearest.get(node) ?? []).sort((a, b) => a.distanceM - b.distanceM);
+      if (first === undefined) {
+        this.bridgeNodes.set(node, NaN);
+        continue;
+      }
+      const h1 = this.bridgeNodes.get(first.end) as number;
+      if (second === undefined || first.distanceM + second.distanceM === 0) {
+        this.bridgeNodes.set(node, h1);
+        continue;
+      }
+      const h2 = this.bridgeNodes.get(second.end) as number;
+      this.bridgeNodes.set(node, (h1 * second.distanceM + h2 * first.distanceM) / (first.distanceM + second.distanceM));
+    }
+  }
+
+  /**
+   * Walked meters from the end `source` to every node it reaches along bridge edges only,
+   * stopping at the other ends (they are reached, but not passed),
+   * so each end gives its own stretch of the chain and a node's two nearest ends are the two that bracket it.
+   */
+  private bridgeDistances(source: number): Map<number, number> {
+    const { graph } = this;
+    const distances = new Map<number, number>([[source, 0]]);
+    const done = new Set<number>();
+    const heap: Array<[number, number]> = [[0, source]];
+    while (heap.length > 0) {
+      const [d, node] = popMin(heap);
+      if (done.has(node)) {
+        continue;
+      }
+      done.add(node);
+      // Another end with known ground is as far as `source` reaches that way: past it is that end's own stretch.
+      if (node !== source && Number.isFinite(this.bridgeNodes.get(node))) {
+        continue;
+      }
+      for (const e of graph.adjacency[node] ?? []) {
+        if (!this.isBridge(e)) {
+          continue;
+        }
+        const other = (graph.edgeA[e] ?? 0) === node ? (graph.edgeB[e] ?? 0) : (graph.edgeA[e] ?? 0);
+        const next = d + (graph.edgeLengthM[e] ?? 0);
+        if (next < (distances.get(other) ?? Infinity)) {
+          distances.set(other, next);
+          push(heap, [next, other]);
+        }
+      }
+    }
+    return distances;
+  }
+
+  private bridgeProfile(edge: number): EdgeProfile {
+    const lengthM = this.graph.edgeLengthM[edge] ?? 0;
+    const a = this.nodeHeightM(this.graph.edgeA[edge] ?? 0);
+    const b = this.nodeHeightM(this.graph.edgeB[edge] ?? 0);
+    const heights = Number.isNaN(a) || Number.isNaN(b) ? [NaN, NaN] : [a, b];
+    return { distanceM: Float32Array.of(0, lengthM), heightM: Float32Array.from(heights) };
+  }
+
+  /**
+   * The terrain along the edge, cut down to breakpoints that keep it within {@link PROFILE_TOLERANCE_M}.
+   * Sampled at the polyline's vertices and at every point where it crosses a cell column or row line:
+   * between two of them it stays inside one cell, where the bilinear ground is a quadratic of the distance
+   * (exactly linear only along a cell's own column or row lines, since the `col * row` term is the curvature).
+   * So crossings alone aren't enough: each piece's midpoint is sampled too, and the piece is split again where the midpoint
+   * strays more than {@link SAMPLE_TOLERANCE_M} from the chord (for a parabola the midpoint is its farthest point,
+   * and halving a piece cuts the deviation to a quarter).
+   * Douglas-Peucker then cuts the samples down with the rest of the tolerance, so the whole is within it,
+   * apart from the `GROUND_FLOOR_M` clamp, which only bends the ground over water.
+   */
+  private terrainProfile(edge: number): EdgeProfile {
+    const { graph } = this;
+    const geometry = graph.edgeGeometry[edge] ?? [];
+    const lengthM = graph.edgeLengthM[edge] ?? 0;
+    const sampleU: number[] = [];
+    const sampleH: number[] = [];
+    let units = 0;
+    for (let i = 2; i < geometry.length; i += 2) {
+      const ax = geometry[i - 2] as number;
+      const ay = geometry[i - 1] as number;
+      const bx = geometry[i] as number;
+      const by = geometry[i + 1] as number;
+      const segment = Math.hypot(bx - ax, by - ay);
+      const heightAt = (t: number): number => this.terrain.groundAt(ax + (bx - ax) * t, ay + (by - ay) * t);
+      // Samples strictly between `t0` and `t1` (heights `h0` and `h1`) until the midpoint is within the sample tolerance of the chord.
+      const refine = (t0: number, t1: number, h0: number, h1: number, depth: number): void => {
+        const t = (t0 + t1) / 2;
+        const h = heightAt(t);
+        if (depth >= MAX_REFINE_DEPTH || Math.abs(h - (h0 + h1) / 2) <= SAMPLE_TOLERANCE_M) {
+          return;
+        }
+        refine(t0, t, h0, h, depth + 1);
+        sampleU.push(units + segment * t);
+        sampleH.push(h);
+        refine(t, t1, h, h1, depth + 1);
+      };
+      // Where the segment crosses a cell column or row line, in order, between its two vertices.
+      const ts = [0, 1];
+      for (const [from, to] of [[ax, bx], [ay, by]] as const) {
+        const lo = Math.min(from, to);
+        const hi = Math.max(from, to);
+        for (let k = Math.floor(lo / CELL_UNITS) + 1; k * CELL_UNITS < hi; k++) {
+          ts.push((k * CELL_UNITS - from) / (to - from));
+        }
+      }
+      ts.sort((p, q) => p - q);
+      let previous = NaN;
+      let previousH = NaN;
+      for (const t of ts) {
+        if (t === previous) {
+          continue;
+        }
+        const h = heightAt(t);
+        if (i === 2 || t > 0) {
+          if (!Number.isNaN(previous)) {
+            refine(previous, t, previousH, h, 0);
+          }
+          sampleU.push(units + segment * t);
+          sampleH.push(h);
+        }
+        previous = t;
+        previousH = h;
+      }
+      units += segment;
+    }
+    if (geometry.length < 4) {
+      sampleU.push(0, 0);
+      sampleH.push(...[0, 0].map(() => this.terrain.groundAt(geometry[0] ?? 0, geometry[1] ?? 0)));
+    }
+    if (sampleH.some(Number.isNaN)) {
+      return { distanceM: Float32Array.of(0, lengthM), heightM: Float32Array.of(NaN, NaN) };
+    }
+    const distance = Float64Array.from(sampleU, (u) => (units > 0 ? (lengthM * u) / units : 0));
+    const height = Float64Array.from(sampleH);
+    const kept = simplify(distance, height, PROFILE_TOLERANCE_M - SAMPLE_TOLERANCE_M);
+    return {
+      distanceM: Float32Array.from(kept, (i) => distance[i] as number),
+      heightM: Float32Array.from(kept, (i) => height[i] as number),
+    };
+  }
+}
+
+/** Indices of the points Douglas-Peucker keeps so the others are within `tolerance` of the line through their neighbors. */
+function simplify(x: Float64Array, y: Float64Array, tolerance: number): number[] {
+  const last = x.length - 1;
+  const keep = new Uint8Array(x.length);
+  keep[0] = 1;
+  keep[last] = 1;
+  const stack: Array<[number, number]> = [[0, last]];
+  while (stack.length > 0) {
+    const [lo, hi] = stack.pop() as [number, number];
+    let worst = -1;
+    let worstDeviation = tolerance;
+    const span = (x[hi] as number) - (x[lo] as number);
+    for (let i = lo + 1; i < hi; i++) {
+      const t = span > 0 ? ((x[i] as number) - (x[lo] as number)) / span : 0;
+      const line = (y[lo] as number) * (1 - t) + (y[hi] as number) * t;
+      const deviation = Math.abs((y[i] as number) - line);
+      if (deviation > worstDeviation) {
+        worstDeviation = deviation;
+        worst = i;
+      }
+    }
+    if (worst >= 0) {
+      keep[worst] = 1;
+      stack.push([lo, worst], [worst, hi]);
+    }
+  }
+  return Array.from(keep.keys()).filter((i) => keep[i] === 1);
+}
+
+/** A binary min-heap of `[priority, value]` pairs, ordered by priority. */
+function push(heap: Array<[number, number]>, item: [number, number]): void {
+  heap.push(item);
+  let i = heap.length - 1;
+  while (i > 0) {
+    const parent = (i - 1) >> 1;
+    if ((heap[parent] as [number, number])[0] <= item[0]) {
+      break;
+    }
+    heap[i] = heap[parent] as [number, number];
+    i = parent;
+  }
+  heap[i] = item;
+}
+
+function popMin(heap: Array<[number, number]>): [number, number] {
+  const top = heap[0] as [number, number];
+  const lastItem = heap.pop() as [number, number];
+  if (heap.length > 0) {
+    let i = 0;
+    for (;;) {
+      let child = 2 * i + 1;
+      if (child >= heap.length) {
+        break;
+      }
+      if (child + 1 < heap.length && (heap[child + 1] as [number, number])[0] < (heap[child] as [number, number])[0]) {
+        child++;
+      }
+      if ((heap[child] as [number, number])[0] >= lastItem[0]) {
+        break;
+      }
+      heap[i] = heap[child] as [number, number];
+      i = child;
+    }
+    heap[i] = lastItem;
+  }
+  return top;
+}
+
+const walkGroundCache = new WeakMap<WalkGraph, WeakMap<TerrainField, WalkGround>>();
+
+/**
+ * The ground along `graph` for `terrain`, kept per graph and terrain field,
+ * made again when nodes or edges were added since (as `addEndpoints` does).
+ */
+export function walkGroundFor(graph: WalkGraph, terrain: TerrainField): WalkGround {
+  let byTerrain = walkGroundCache.get(graph);
+  if (byTerrain === undefined) {
+    byTerrain = new WeakMap();
+    walkGroundCache.set(graph, byTerrain);
+  }
+  let ground = byTerrain.get(terrain);
+  if (ground === undefined || ground.nodeCount !== graph.nodeX.length || ground.edgeCount !== graph.edgeA.length) {
+    ground = new WalkGround(graph, terrain);
+    byTerrain.set(terrain, ground);
+  }
+  return ground;
 }
