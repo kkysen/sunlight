@@ -341,6 +341,10 @@ the shadow and routing workers don't read them.
   The tiles flag the High Line and the Riverside Drive Viaduct `bridge`, so they are chains too;
   the High Line's many stairs and elevators down to the street are ends, so its deck takes the street's height at each (see `plan.md`).
   Nothing in shadows or routing reads any of these yet.
+  Cost (`src/ground.perf.ts`, `bun run perf`): the bases of the densest Midtown building tile (1,460 buildings) take about 1.1 ms;
+  in the 5 km Midtown area (33,059 edges), the bridge chains take about 1 ms and every edge's profile 160 ms
+  (4.8 microseconds an edge, 2.3 breakpoints an edge).
+  A route pays that per-edge cost only for the distinct edges its search reaches, since a profile is made when first asked for and cached.
 - **Size:** 1,108 tiles, 73.5 MB (22.3 MB gzipped), median tile 66 KB (22 KB gzipped).
   Decoding takes about 0.9 ms at the median tile and 1.1 ms with `NODATA` to fill (`bun run perf`).
 
