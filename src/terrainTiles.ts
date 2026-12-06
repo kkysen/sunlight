@@ -302,12 +302,40 @@ export interface GridBox {
 }
 
 /**
+ * Ground heights in meters at world grid points (zoom 31), as shadows in 3D read them:
+ * a {@link TerrainField}, or in tests any surface given by a formula.
+ */
+export interface Ground {
+  /** The ground at a world grid point, or `NaN` where it isn't known. */
+  groundAt(X: number, Y: number): number;
+  /**
+   * Bounds on the ground that can be read inside `box`: no known point of it is lower than `minM` or higher than `maxM`;
+   * `null` when none of it is known.
+   */
+  rangeIn(box: GridBox): { minM: number; maxM: number } | null;
+  /**
+   * A lower bound on the ground that can be read inside `box`, cheaper and possibly lower than `rangeIn`'s for a large box,
+   * or `NaN` when none of it is known.
+   */
+  lowestIn(box: GridBox): number;
+}
+
+/** Blocks per side of a superblock, whose lowest sample {@link TerrainField.lowestIn} keeps. */
+const SUPER_BLOCKS = 4;
+/** Superblocks per tile side. */
+const SUPERS = BLOCKS / SUPER_BLOCKS;
+/** Most blocks {@link TerrainField.lowestIn} reads in one tile before it reads superblocks instead. */
+const MAX_BLOCK_READS = 16;
+
+/**
  * Ground heights from a set of decoded terrain tiles.
  * Heights are meters above NAVD88, never below {@link GROUND_FLOOR_M}.
  */
-export class TerrainField {
+export class TerrainField implements Ground {
   /** Keyed by `tileKey`: a number, since a string made for every lookup costs more than the lookup. */
   private readonly tiles = new Map<number, DecodedTerrainTile>();
+  /** Per tile, the lowest sample of each superblock, made when first read. */
+  private readonly superMins = new Map<number, Int16Array>();
 
   constructor(tiles: Iterable<DecodedTerrainTile>) {
     for (const tile of tiles) {
@@ -375,6 +403,66 @@ export class TerrainField {
     }
     return { minM: Math.max(lo / 10, GROUND_FLOOR_M), maxM: Math.max(hi / 10, GROUND_FLOOR_M) };
   }
+
+  /**
+   * A lower bound on the ground inside `box`: the lowest of every block it touches in the loaded tiles,
+   * or, where that would mean reading more than {@link MAX_BLOCK_READS} blocks of a tile, of every superblock of 4 by 4 blocks
+   * it touches (so up to a superblock, about 116 m, beyond the box); `NaN` when no loaded tile touches it.
+   * Shadows read it for every building and tree of every time slice, where `rangeIn` over a long shadow's box reads hundreds of blocks.
+   */
+  lowestIn(box: GridBox): number {
+    const { tiles, superMins } = this;
+    let lo = Infinity;
+    const block = BLOCK_CELLS * CELL_UNITS;
+    for (let ty = Math.floor(box.minY / TILE_UNITS); ty <= Math.floor(box.maxY / TILE_UNITS); ty++) {
+      for (let tx = Math.floor(box.minX / TILE_UNITS); tx <= Math.floor(box.maxX / TILE_UNITS); tx++) {
+        const key = tileKey(tx, ty);
+        const tile = tiles.get(key);
+        if (tile === undefined) {
+          continue;
+        }
+        const originX = tx * TILE_UNITS;
+        const originY = ty * TILE_UNITS;
+        const c0 = blockIndex((box.minX - originX) / block);
+        const c1 = blockIndex((box.maxX - originX) / block);
+        const r0 = blockIndex((box.minY - originY) / block);
+        const r1 = blockIndex((box.maxY - originY) / block);
+        if ((c1 - c0 + 1) * (r1 - r0 + 1) <= MAX_BLOCK_READS) {
+          for (let r = r0; r <= r1; r++) {
+            for (let c = c0; c <= c1; c++) {
+              lo = Math.min(lo, tile.blockMin[r * BLOCKS + c] as number);
+            }
+          }
+          continue;
+        }
+        let supers = superMins.get(key);
+        if (supers === undefined) {
+          supers = superblockMins(tile);
+          superMins.set(key, supers);
+        }
+        const s0 = Math.floor(c0 / SUPER_BLOCKS);
+        const s1 = Math.floor(c1 / SUPER_BLOCKS);
+        for (let r = Math.floor(r0 / SUPER_BLOCKS); r <= Math.floor(r1 / SUPER_BLOCKS); r++) {
+          for (let c = s0; c <= s1; c++) {
+            lo = Math.min(lo, supers[r * SUPERS + c] as number);
+          }
+        }
+      }
+    }
+    return lo === Infinity ? NaN : Math.max(lo / 10, GROUND_FLOOR_M);
+  }
+}
+
+/** The lowest block minimum of each superblock of a tile. */
+function superblockMins(tile: DecodedTerrainTile): Int16Array {
+  const mins = new Int16Array(SUPERS * SUPERS).fill(32767);
+  for (let r = 0; r < BLOCKS; r++) {
+    for (let c = 0; c < BLOCKS; c++) {
+      const i = Math.floor(r / SUPER_BLOCKS) * SUPERS + Math.floor(c / SUPER_BLOCKS);
+      mins[i] = Math.min(mins[i] as number, tile.blockMin[r * BLOCKS + c] as number);
+    }
+  }
+  return mins;
 }
 
 /** A tile address as one number: the world has 2^15 tiles a side at zoom 15, so a row's worth of columns is below 2^16. */

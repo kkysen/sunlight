@@ -1,4 +1,4 @@
-import { CELL_UNITS, type TerrainField } from "./terrainTiles";
+import { CELL_UNITS, type Ground, type TerrainField } from "./terrainTiles";
 import { type DecodedTile } from "./tiles";
 import { type DecodedTreeTile } from "./treeTiles";
 import { latToGrid, lngToGrid, type WalkGraph } from "./walkGraph";
@@ -11,8 +11,8 @@ import { WALK_FLAGS } from "./walkTiles";
  */
 
 /** Per terrain field, per building tile, the bases already computed. */
-const buildingBaseCache = new WeakMap<TerrainField, WeakMap<DecodedTile, Float32Array>>();
-const treeBaseCache = new WeakMap<TerrainField, WeakMap<DecodedTreeTile, Float32Array>>();
+const buildingBaseCache = new WeakMap<Ground, WeakMap<DecodedTile, Float32Array>>();
+const treeBaseCache = new WeakMap<Ground, WeakMap<DecodedTreeTile, Float32Array>>();
 
 /**
  * The ground under each building of a tile: the mean of the terrain at the vertices of its outer ring
@@ -20,7 +20,7 @@ const treeBaseCache = new WeakMap<TerrainField, WeakMap<DecodedTreeTile, Float32
  * `NaN` when any of them is outside the loaded terrain (or the building has no vertices).
  * Computed once per tile and terrain, then cached.
  */
-export function buildingBases(tile: DecodedTile, terrain: TerrainField): Float32Array {
+export function buildingBases(tile: DecodedTile, terrain: Ground): Float32Array {
   const cached = cacheFor(buildingBaseCache, terrain).get(tile);
   if (cached !== undefined) {
     return cached;
@@ -41,7 +41,7 @@ export function buildingBases(tile: DecodedTile, terrain: TerrainField): Float32
 }
 
 /** The terrain at each tree's trunk, `NaN` outside the loaded terrain; cached per tile and terrain. */
-export function treeBases(tile: DecodedTreeTile, terrain: TerrainField): Float32Array {
+export function treeBases(tile: DecodedTreeTile, terrain: Ground): Float32Array {
   const cached = cacheFor(treeBaseCache, terrain).get(tile);
   if (cached !== undefined) {
     return cached;
@@ -55,8 +55,8 @@ export function treeBases(tile: DecodedTreeTile, terrain: TerrainField): Float32
 }
 
 function cacheFor<K extends object>(
-  caches: WeakMap<TerrainField, WeakMap<K, Float32Array>>,
-  terrain: TerrainField,
+  caches: WeakMap<Ground, WeakMap<K, Float32Array>>,
+  terrain: Ground,
 ): WeakMap<K, Float32Array> {
   let cache = caches.get(terrain);
   if (cache === undefined) {

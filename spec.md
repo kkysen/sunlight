@@ -309,7 +309,9 @@ the shadow and routing workers don't read them.
   (the same on both sides of a shared tile edge where the data is valid;
   a tile's filled `NODATA` areas may differ from its neighbor's),
   and `rangeIn(box)` bounds the ground in a box by the blocks it touches.
-  Both are clamped below at `GROUND_FLOOR_M` (-1 m), the 0.01th percentile of the terrain at the nodes
+  `lowestIn(box)` is a cheaper lower bound for shadows' boxes: by blocks for a box of up to 16 blocks in a tile,
+  else by superblocks of 4 by 4 blocks (about 116 m), kept per tile once first read.
+  All three are clamped below at `GROUND_FLOOR_M` (-1 m), the 0.01th percentile of the terrain at the nodes
   of every walking edge that isn't a bridge, tunnel, indoor, covered, or an elevator, rounded down to a meter,
   since the tiles' river surfaces and bottoms read down to -15 m.
   The minimum, -10.5 m, is not used: it is a construction pit in the 2017 LiDAR around the Perelman Performing Arts Center.

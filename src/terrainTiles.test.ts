@@ -11,6 +11,7 @@ import {
   TERRAIN_CELLS,
   TERRAIN_NODATA,
   TerrainField,
+  type GridBox,
 } from "./terrainTiles";
 import { encodeTerrain, SAMPLES, terrainGrid } from "./testTerrainTiles";
 import { COORD_ZOOM, latToTileY, lngToTileX, TILE_UNITS } from "./tiles";
@@ -172,6 +173,26 @@ describe("TerrainField", () => {
       minM: GROUND_FLOOR_M,
       maxM: GROUND_FLOOR_M,
     });
+  });
+
+  it("gives a lower bound by blocks for a small box and by 4 by 4 superblocks for a large one, NaN outside the loaded tiles", () => {
+    // A pit of 5 m at samples (205, 205) to (206, 206), in block (25, 25), on a 30 m plane.
+    const field = new TerrainField([planeTile(TX, TY, (r, c) => (r >= 205 && r <= 206 && c >= 205 && c <= 206 ? 50 : 300))]);
+    const box = (c0: number, r0: number, c1: number, r1: number): GridBox => ({
+      minX: originX + c0 * CELL_UNITS, minY: originY + r0 * CELL_UNITS, maxX: originX + c1 * CELL_UNITS, maxY: originY + r1 * CELL_UNITS,
+    });
+    // A small box (a few blocks) away from the pit sees only the plane, as `rangeIn` does.
+    expect(field.lowestIn(box(150, 150, 170, 170))).toBe(30);
+    expect(field.rangeIn(box(150, 150, 170, 170))?.minM).toBe(30);
+    // A large box ending in block 24, short of the pit: `rangeIn` reads every block,
+    // `lowestIn` its superblocks (blocks 24 to 27 the last), the pit's among them.
+    expect(field.rangeIn(box(0, 0, 194, 194))?.minM).toBe(30);
+    expect(field.lowestIn(box(0, 0, 194, 194))).toBe(5);
+    // Never above `rangeIn`'s bound.
+    for (const b of [box(0, 0, 256, 256), box(199, 0, 202, 256), box(10, 10, 12, 12)]) {
+      expect(field.lowestIn(b)).toBeLessThanOrEqual(field.rangeIn(b)?.minM ?? NaN);
+    }
+    expect(field.lowestIn(box(-40, -40, -20, -20))).toBeNaN();
   });
 
   it("bounds the ground in a box by the blocks it touches, across tiles, and is null outside the loaded ones", () => {
