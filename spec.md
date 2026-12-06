@@ -313,6 +313,13 @@ the shadow and routing workers don't read them.
   of every walking edge that isn't a bridge, tunnel, indoor, covered, or an elevator, rounded down to a meter,
   since the tiles' river surfaces and bottoms read down to -15 m.
   The minimum, -10.5 m, is not used: it is a construction pit in the 2017 LiDAR around the Perelman Performing Arts Center.
+- **Building bases** (`buildingBases` in `src/ground.ts`): the ground under each building of a decoded tile
+  is the mean of the terrain's `groundAt` at every vertex of its outer ring
+  (each polygon of a multi-polygon building is its own building in a decoded tile, so it gets its own base; not the city's `ground_elevation`,
+  which differs from that mean by 0.13 m at the median and 1.4 m at the 99th percentile, as an absolute difference).
+  It is `NaN` when a vertex is outside the loaded terrain, and every consumer treats `NaN` as flat ground.
+  Bases are a `Float32Array` per tile, cached per terrain field.
+  Nothing in shadows or routing reads them yet.
 - **Size:** 1,108 tiles, 73.5 MB (22.3 MB gzipped), median tile 66 KB (22 KB gzipped).
   Decoding takes about 0.9 ms at the median tile and 1.1 ms with `NODATA` to fill (`bun run perf`).
 

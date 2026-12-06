@@ -57,6 +57,14 @@ export function readLocalData(kind: string, path: string): Promise<Uint8Array | 
   return readFrom(dataDir(kind), path);
 }
 
+/**
+ * A file of one kind's raw download (`.scratch/<kind>/raw/` in the repo, never in CI),
+ * or null when it isn't there.
+ */
+export function readLocalRaw(kind: string, path: string): Promise<Uint8Array | null> {
+  return readFrom(new URL(`../.scratch/${kind}/raw/`, import.meta.url), path);
+}
+
 /** A file checked in under `src/fixtures/`; throws when it isn't there. */
 export async function readFixture(name: string): Promise<Uint8Array> {
   const bytes = await readFrom(new URL("./fixtures/", import.meta.url), name);
