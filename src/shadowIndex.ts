@@ -1,14 +1,18 @@
 import Flatbush from "flatbush";
 import type { Building } from "./buildings";
+import { buildingBases, PROFILE_TOLERANCE_M } from "./ground";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import {
   buildingShadows,
+  DEFAULT_MAX_SHADOW_LENGTH_M,
   isSunUp,
   projectionFor,
   shadowDirection,
   SweptShadow,
+  WallShadow,
   widenFrameBox,
   type BuildingShadow,
+  type CastShadow,
   type FootprintCache,
   type MetricRing,
   type ShadowOptions,
@@ -16,8 +20,11 @@ import {
 } from "./shadow";
 import type { ShedPolygon } from "./sheds";
 import type { SunPosition } from "./sun";
+import type { Ground, GridBox } from "./terrainTiles";
+import { TileBuilding, type DecodedTile } from "./tiles";
 import { treeShadows, type TreeShadow } from "./treeShadow";
 import type { Tree } from "./treeTiles";
+import { latToGrid, lngToGrid } from "./walkGraph";
 
 /** A straight stretch of path between two `[lng, lat]` points. */
 export interface Segment {
@@ -45,6 +52,25 @@ export interface ShadowIndex {
   readonly treeShadows: readonly TreeShadow[];
   /** Static R-tree over the tree shadows' bounding boxes; absent when there are none. */
   readonly treeTree: Flatbush | null;
+  /** What queries with heights need, for an index made with `terrain` (see {@link ShadowIndexOptions}); else null. */
+  readonly relief: Relief | null;
+}
+
+/** What an index on uneven ground keeps for its queries (see {@link shadedFractionBetween}). */
+export interface Relief {
+  /** Tangent of the sun's altitude. */
+  tanAltitude: number;
+  maxShadowLengthM: number;
+}
+
+/** The ground shadows fall on, for an index in 3D. */
+export interface IndexTerrain {
+  ground: Ground;
+  /**
+   * The lowest ground of any stretch that will be queried, in meters, such as the lowest terrain of a route's whole area:
+   * it bounds how far a shadow can reach, which keeps the boxes short where the ground below is higher.
+   */
+  floorM: number;
 }
 
 export interface ShadowIndexOptions extends ShadowOptions {
@@ -54,6 +80,12 @@ export interface ShadowIndexOptions extends ShadowOptions {
   sheds?: readonly ShedPolygon[];
   /** Footprints to reuse and keep, for indexing several suns over the same buildings (see `FootprintCache`). */
   footprints?: FootprintCache;
+  /**
+   * The ground, to cast shadows in 3D: each building's roof stands at its base (the mean ground at its outer ring's corners)
+   * plus its height. Trees cast their flat shadows.
+   * A building whose ground isn't known casts its flat shadow, as without this.
+   */
+  terrain?: IndexTerrain;
 }
 
 /** A shed band as a shadow: one piece, the band itself. */
@@ -92,7 +124,7 @@ function frameIndex(shadows: readonly BuildingShadow[], along: readonly [number,
     box[1] = Infinity;
     box[2] = -Infinity;
     box[3] = -Infinity;
-    if (shadow instanceof SweptShadow) {
+    if (shadow instanceof SweptShadow || shadow instanceof WallShadow) {
       // Without sweeping its walls, which most queries never need.
       shadow.frameBox(ux, uy, box);
     } else {
@@ -131,17 +163,34 @@ export function createShadowIndex(
     ? createProjection(firstTree.lng, firstTree.lat)
     : projectionFor(buildings, options);
   if (!isSunUp(sun)) {
-    return { allShade: true, projection, shadows: [], along: [0, 1], tree: null, treeShadows: [], treeTree: null };
+    return { allShade: true, projection, shadows: [], along: [0, 1], tree: null, treeShadows: [], treeTree: null, relief: null };
   }
+  const along = shadowDirection(sun);
+  const terrain = options.terrain;
+  const maxShadowLengthM = options.maxShadowLengthM ?? DEFAULT_MAX_SHADOW_LENGTH_M;
+  const tanAltitude = Math.tan((sun.altitudeDeg * Math.PI) / 180);
+  const cast = terrain === undefined ? undefined : castOnTerrain(terrain, projection, along, tanAltitude, maxShadowLengthM);
   // A shed shades the sidewalk under it the same way a building's shadow does.
   const shadows = [
-    ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM, options.footprints) ?? []),
+    ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM, options.footprints, cast) ?? []),
     ...(options.sheds ?? []).map((polygon) => shedShadow(polygon, projection)),
   ];
   const trees = options.trees === undefined
     ? []
     : treeShadows(options.trees.trees, projection, sun, options.trees.date, options.maxShadowLengthM);
-  const along = shadowDirection(sun);
+  if (terrain === undefined) {
+    return {
+      allShade: false,
+      projection,
+      shadows,
+      along,
+      tree: frameIndex(shadows, along),
+      treeShadows: trees,
+      // By the shadows' own boxes, so that no tree's polygon is made until a query reaches it.
+      treeTree: boxIndex(trees),
+      relief: null,
+    };
+  }
   return {
     allShade: false,
     projection,
@@ -149,9 +198,100 @@ export function createShadowIndex(
     along,
     tree: frameIndex(shadows, along),
     treeShadows: trees,
-    // By the shadows' own boxes, so that no tree's polygon is made until a query reaches it.
     treeTree: boxIndex(trees),
+    relief: { tanAltitude, maxShadowLengthM },
   };
+}
+
+/** The world grid box (zoom 31) of a box in a projection's local meters. */
+function gridBox(projection: LocalProjection, minX: number, minY: number, maxX: number, maxY: number): GridBox {
+  const [west, north] = projection.unproject(minX, maxY);
+  const [east, south] = projection.unproject(maxX, minY);
+  // Grid Y grows southward.
+  return { minX: lngToGrid(west), minY: latToGrid(north), maxX: lngToGrid(east), maxY: latToGrid(south) };
+}
+
+/**
+ * The lowest ground a shadow from the box `minX` to `maxY` (local meters), reaching up to `reachM` along `(dx, dy)`, can fall on:
+ * the terrain's lower bound over the box swept that far (`lowestIn`), less {@link PROFILE_TOLERANCE_M} (a walk's ground is linear between breakpoints
+ * within that of the terrain), but never below `floorM`, the lowest ground any stretch queried has.
+ * A point it shades is no farther than `reachM` (which assumes `floorM`), so it is inside that swept box, on ground this low or higher.
+ */
+function lowestGround(
+  terrain: IndexTerrain,
+  projection: LocalProjection,
+  box: { minX: number; minY: number; maxX: number; maxY: number },
+  dx: number,
+  dy: number,
+  reachM: number,
+): number {
+  const lowM = terrain.ground.lowestIn(gridBox(
+    projection,
+    box.minX + Math.min(0, reachM * dx),
+    box.minY + Math.min(0, reachM * dy),
+    box.maxX + Math.max(0, reachM * dx),
+    box.maxY + Math.max(0, reachM * dy),
+  ));
+  return Number.isNaN(lowM) ? terrain.floorM : Math.max(terrain.floorM, lowM - PROFILE_TOLERANCE_M);
+}
+
+/**
+ * Cast each building's shadow in 3D ({@link WallShadow}), or flat where its base isn't known.
+ * Its length bound is the flat shadow's, or how far a ray from the roof falls to the lowest ground it can reach, if longer.
+ */
+function castOnTerrain(
+  terrain: IndexTerrain,
+  projection: LocalProjection,
+  [dx, dy]: readonly [number, number],
+  tanAltitude: number,
+  maxShadowLengthM: number,
+): CastShadow {
+  // A tile's buildings come together, so its bases are kept at hand.
+  let lastTile: DecodedTile | null = null;
+  let lastBases: Float32Array = new Float32Array(0);
+  return (building, footprint, offset) => {
+    const flat = new SweptShadow(footprint, offset[0], offset[1]);
+    let baseM: number;
+    if (building instanceof TileBuilding) {
+      if (building.tile !== lastTile) {
+        lastTile = building.tile;
+        lastBases = buildingBases(lastTile, terrain.ground);
+      }
+      baseM = lastBases[building.index] ?? NaN;
+    } else {
+      baseM = buildingBaseM(building, terrain.ground);
+    }
+    if (!Number.isFinite(baseM)) {
+      return flat;
+    }
+    const roofM = baseM + building.heightM;
+    const flatLengthM = Math.hypot(offset[0], offset[1]);
+    const reachM = Math.min(maxShadowLengthM, (roofM - terrain.floorM) / tanAltitude);
+    const lengthM = reachM <= flatLengthM
+      ? flatLengthM
+      : Math.max(flatLengthM, Math.min(maxShadowLengthM, (roofM - lowestGround(terrain, projection, footprint, dx, dy, reachM)) / tanAltitude));
+    return new WallShadow(footprint, flat, roofM, lengthM, dx, dy);
+  };
+}
+
+/**
+ * A base for a building not from a tile, the same way `buildingBases` does for a tile's:
+ * the mean ground at its outer ring's corners, `NaN` where unknown.
+ */
+function buildingBaseM(building: Building, ground: Ground): number {
+  const ring = building.rings[0] ?? [];
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  // Without a repeated closing point, as a decoded tile stores rings.
+  const count = ring.length > 1 && first !== undefined && last !== undefined && first[0] === last[0] && first[1] === last[1]
+    ? ring.length - 1
+    : ring.length;
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    const [lng, lat] = ring[i] as [number, number];
+    sum += ground.groundAt(lngToGrid(lng), latToGrid(lat));
+  }
+  return count > 0 ? sum / count : NaN;
 }
 
 /** Smallest gap between consecutive crossings that is worth testing, as a segment fraction. */
@@ -330,6 +470,90 @@ function pieceIntervals(
 }
 
 /**
+ * Add to `out` the parameter intervals of the segment `a + w * (b - a)`, `w` in [0, 1], with its ground linear from `zA` to `zB`,
+ * whose ray toward the sun (away from `(dx, dy)`, rising `t` per meter) crosses one of the building's walls below its roof,
+ * no more than `maxShadowLengthM` away.
+ * With the wall from `p` to `p + e`, the crossing `P(w) - s d = p + u e` has `u` and `s` linear in `w`
+ * (a 2 by 2 system whose matrix is the same for every `w`),
+ * so the conditions `0 <= u <= 1`, `0 <= s <= maxShadowLengthM`, and `z(w) + s t <= roof` are each linear in `w`,
+ * and each wall gives at most one interval.
+ * The footprint itself is not included (see {@link pieceIntervals}).
+ */
+function wallIntervals(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  zA: number,
+  zB: number,
+  shadow: WallShadow,
+  dx: number,
+  dy: number,
+  t: number,
+  maxShadowLengthM: number,
+  out: Intervals,
+): void {
+  const walls = shadow.walls;
+  const rx = bx - ax;
+  const ry = by - ay;
+  const crossRD = rx * dy - ry * dx;
+  // The roof's clearance over the ground at `w = 0`, and its change per unit of `w`.
+  const room0 = shadow.roofM - zA;
+  const room1 = zA - zB;
+  for (let i = 0; i < walls.length; i += 4) {
+    const ex = walls[i + 2] as number;
+    const ey = walls[i + 3] as number;
+    const denominator = ex * dy - ey * dx;
+    // A wall along the shadows is grazed, never crossed.
+    if (denominator === 0) {
+      continue;
+    }
+    const qx = ax - (walls[i] as number);
+    const qy = ay - (walls[i + 1] as number);
+    const u0 = (qx * dy - qy * dx) / denominator;
+    const u1 = crossRD / denominator;
+    const s0 = (ex * qy - ey * qx) / denominator;
+    const s1 = (ex * ry - ey * rx) / denominator;
+    // Each condition as `c0 + c1 w >= 0`, narrowing `[lo, hi]`.
+    let lo = 0;
+    let hi = 1;
+    for (let k = 0; k < 5; k++) {
+      let c0: number;
+      let c1: number;
+      if (k === 0) {
+        c0 = u0;
+        c1 = u1;
+      } else if (k === 1) {
+        c0 = 1 - u0;
+        c1 = -u1;
+      } else if (k === 2) {
+        c0 = s0;
+        c1 = s1;
+      } else if (k === 3) {
+        c0 = maxShadowLengthM - s0;
+        c1 = -s1;
+      } else {
+        c0 = room0 - s0 * t;
+        c1 = room1 - s1 * t;
+      }
+      if (c1 > 0) {
+        lo = Math.max(lo, -c0 / c1);
+      } else if (c1 < 0) {
+        hi = Math.min(hi, -c0 / c1);
+      } else if (c0 < 0) {
+        hi = -1;
+      }
+      if (lo > hi) {
+        break;
+      }
+    }
+    if (hi - lo > MIN_PARAMETER_GAP) {
+      addInterval(out, lo, hi);
+    }
+  }
+}
+
+/**
  * Scratch space for {@link pieceIntervals}: 0, the crossings in order, then 1.
  * It grows to the largest ring's edge count plus 2 and never shrinks, which is fine.
  */
@@ -483,8 +707,9 @@ function collectHit(hit: number): boolean {
  * since the footprint is part of the building's shadow; a hole such as a courtyard does not.
  * A zero-length segment counts as 1 if its point is in shadow, else 0.
  * With the sun down the whole segment is in shade, so the result is 1.
+ * `zFrom` and `zTo` are the ground's elevations at the ends, for an index made with `terrain` (see {@link shadedFractionBetween}).
  */
-export function shadedFraction(segment: Segment, index: ShadowIndex): number {
+export function shadedFraction(segment: Segment, index: ShadowIndex, zFrom = NaN, zTo = NaN): number {
   if (index.allShade) {
     return 1;
   }
@@ -495,14 +720,19 @@ export function shadedFraction(segment: Segment, index: ShadowIndex): number {
     index.projection.project(segment.from[0], segment.from[1]),
     index.projection.project(segment.to[0], segment.to[1]),
     index,
+    zFrom,
+    zTo,
   );
 }
 
 /**
  * {@link shadedFraction} of the segment from `a` to `b`, already in the index's local meters,
  * so a path of many segments projects each of its points once.
+ * On an index made with `terrain`, `zA` and `zB` are the ground's elevations at `a` and `b`, linear between them:
+ * buildings on known ground then shade it in 3D (see {@link wallIntervals}); trees' shadows stay flat.
+ * Without them (or `NaN`), every shadow is flat, as is a building's whose own ground isn't known.
  */
-export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: ShadowIndex): number {
+export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: ShadowIndex, zA = NaN, zB = NaN): number {
   if (index.allShade) {
     return 1;
   }
@@ -525,6 +755,8 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
   const av = ay * ux - ax * uy;
   const bu = bx * ux + by * uy;
   const bv = by * ux - bx * uy;
+  // The relief, when this stretch is tested in 3D.
+  const relief = Number.isNaN(zA) || Number.isNaN(zB) ? null : index.relief;
   hitCount = 0;
   tree?.search(
     Math.min(au, bu) - CLEARANCE_M,
@@ -540,6 +772,39 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
   shadows: for (let h = 0; h < hitCount; h++) {
     const shadow = index.shadows[hitBuffer[h] as number];
     if (shadow === undefined) {
+      continue;
+    }
+    if (relief !== null && shadow instanceof WallShadow) {
+      if (shadow.maxX < minX || shadow.minX > maxX || shadow.maxY < minY || shadow.minY > maxY) {
+        continue;
+      }
+      const footprint = shadow.footprint;
+      const inFootprint = !(footprint.maxX < minX || footprint.minX > maxX || footprint.maxY < minY || footprint.minY > maxY);
+      if (degenerate) {
+        if (inFootprint && insideRings(ax, ay, footprint.rings)) {
+          return 1;
+        }
+        // A point has one ground: `zA`. Its interval, if any, is all of `[0, 1]`.
+        const first = buildingFound.count;
+        wallIntervals(ax, ay, bx, by, zA, zA, shadow, ux, uy, relief.tanAltitude, relief.maxShadowLengthM, buildingFound);
+        if (buildingFound.count > first) {
+          return 1;
+        }
+        continue;
+      }
+      const first = buildingFound.count;
+      if (inFootprint) {
+        pieceIntervals(ax, ay, bx, by, footprint, buildingFound);
+      }
+      wallIntervals(ax, ay, bx, by, zA, zB, shadow, ux, uy, relief.tanAltitude, relief.maxShadowLengthM, buildingFound);
+      for (let i = first; i < buildingFound.count; i++) {
+        if (buildingFound.starts[i] === 0 && buildingFound.ends[i] === 1) {
+          buildingFound.starts[0] = 0;
+          buildingFound.ends[0] = 1;
+          buildingFound.count = 1;
+          break shadows;
+        }
+      }
       continue;
     }
     for (const piece of shadow.pieces) {

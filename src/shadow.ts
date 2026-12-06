@@ -376,6 +376,78 @@ export class SweptShadow implements BuildingShadow {
   }
 }
 
+/** Each footprint's walls (see {@link WallShadow.walls}), made once and shared by every sun's shadow of it. */
+const wallCache = new WeakMap<ShadowPiece, Float64Array>();
+
+/**
+ * A building's shadow on uneven ground, for routing (see `wallIntervals` in `src/shadowIndex.ts`):
+ * a point is in it when it is inside the footprint, or when its ray toward the sun
+ * crosses one of the walls below the roof, at `roofM` meters of elevation, and within the shadow length cap.
+ * `lengthM` bounds how far along the shadows such a point can be from the footprint,
+ * and is at least the flat shadow's length, so its boxes take in `flat` too.
+ * `flat` is the building's shadow on flat ground, for a stretch whose ground isn't known.
+ */
+export class WallShadow implements BuildingShadow {
+  readonly minX: number;
+  readonly minY: number;
+  readonly maxX: number;
+  readonly maxY: number;
+
+  constructor(
+    readonly footprint: ShadowPiece,
+    readonly flat: SweptShadow,
+    readonly roofM: number,
+    readonly lengthM: number,
+    /** Unit vector along the shadows. */
+    dx: number,
+    dy: number,
+  ) {
+    const reachX = lengthM * dx;
+    const reachY = lengthM * dy;
+    this.minX = Math.min(flat.minX, footprint.minX + Math.min(0, reachX));
+    this.minY = Math.min(flat.minY, footprint.minY + Math.min(0, reachY));
+    this.maxX = Math.max(flat.maxX, footprint.maxX + Math.max(0, reachX));
+    this.maxY = Math.max(flat.maxY, footprint.maxY + Math.max(0, reachY));
+  }
+
+  /** The flat shadow's pieces, for a stretch whose ground isn't known. */
+  get pieces(): ShadowPiece[] {
+    return this.flat.pieces;
+  }
+
+  /**
+   * Every edge of every ring of the footprint, as `ax, ay, bx - ax, by - ay` in a row.
+   * All of them, not only those facing away from the sun: a ray that leaves the building through a wall below the roof
+   * entered it lower and nearer, so the extra walls add nothing, and no ring's winding needs to be trusted.
+   */
+  get walls(): Float64Array {
+    let walls = wallCache.get(this.footprint);
+    if (walls === undefined) {
+      const values: number[] = [];
+      for (const ring of this.footprint.rings) {
+        for (let i = 0; i < ring.length; i++) {
+          const a = ring[i] as MetricPoint;
+          const b = ring[(i + 1) % ring.length] as MetricPoint;
+          values.push(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+        }
+      }
+      walls = Float64Array.from(values);
+      wallCache.set(this.footprint, walls);
+    }
+    return walls;
+  }
+
+  /** Like {@link SweptShadow.frameBox}, for the footprint swept `lengthM` along the shadows, `(ux, uy)`. */
+  frameBox(ux: number, uy: number, box: Float64Array): void {
+    this.flat.frameBox(ux, uy, box);
+    let maxU = -Infinity;
+    for (const [x, y] of this.footprint.rings[0] ?? []) {
+      maxU = Math.max(maxU, x * ux + y * uy);
+    }
+    box[2] = Math.max(box[2] as number, maxU + this.lengthM);
+  }
+}
+
 /** Widen a frame box (see {@link SweptShadow.frameBox}) to take in the point `(x, y)`. */
 export function widenFrameBox(box: Float64Array, x: number, y: number, ux: number, uy: number): void {
   const u = x * ux + y * uy;
@@ -453,9 +525,13 @@ export function projectionFor(buildings: readonly Building[], options: ShadowOpt
   return createProjection((minLng + maxLng) / 2, (minLat + maxLat) / 2);
 }
 
+/** Make a building's shadow from its projected footprint and its flat shadow's offset. */
+export type CastShadow = (building: Building, footprint: ShadowPiece, offset: MetricPoint) => BuildingShadow;
+
 /**
  * Per-building shadows for every building, or null when the sun is down.
  * With a `cache`, footprints are projected only once for each projection origin.
+ * `cast` makes each shadow, the flat one by default.
  */
 export function buildingShadows(
   buildings: readonly Building[],
@@ -463,6 +539,7 @@ export function buildingShadows(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
   cache?: FootprintCache,
+  cast: CastShadow = (_building, footprint, offset) => footprintShadow(footprint, offset),
 ): BuildingShadow[] | null {
   if (!isSunUp(sun)) {
     return null;
@@ -499,7 +576,7 @@ export function buildingShadows(
       }
     }
     if (footprint !== null) {
-      shadows.push(footprintShadow(footprint, shadowOffset(building.heightM, sun, maxShadowLengthM)));
+      shadows.push(cast(building, footprint, shadowOffset(building.heightM, sun, maxShadowLengthM)));
     }
   }
   return shadows;
