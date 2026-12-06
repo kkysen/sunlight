@@ -106,6 +106,17 @@ which a phone handles in well under a second.
       Routing scores each stretch at its own ground height, and the map draws shadows where they land.
       Bridge and tunnel edges (the walking graph's `bridge` and `tunnel` flags) must not take their ground height from the terrain tiles:
       the DEM is topobathymetric, so it reads the water below a bridge, down to about -15 m in the East River.
+      **Speed:** the first 3D routing made Midtown routes 1.1 to 2.1 times as slow as flat (budget: within 10%),
+      not from the 3D math but from loose bounds:
+      each building's search box reaches down to the lowest ground in the whole area,
+      pulling in many buildings that can't reach the walk,
+      and edges are cut into more stretches, each tested separately.
+      3D only differs from flat where the ground changes along a shadow's path, so it should cost about the same.
+      Fix it before landing, keeping results exact:
+      reach only as far as the ground drops along each building's own shadow (from the terrain's block minima),
+      keep an edge in one stretch where its slope barely changes and use the flat test where the ground is level,
+      and make ground profiles cheaper or shared across a window's departure times.
+      Measure with `perf stat -e instructions:u` (instruction counts), not wall time, which varies about 30% between runs.
    3. **Open-area trees:** crowns found in NYC's 2017 classified LiDAR point cloud
       (NYC Open Data `7sc8-jtbz`, flown May 2017, about half leaf-off, 10.75 first returns per m²)
       everywhere outside building footprints, not just parks: parks, backyards, campuses.
