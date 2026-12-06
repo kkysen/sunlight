@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
-import { buildingBases } from "./ground";
+import { buildingBases, treeBases } from "./ground";
 import { CELL_UNITS, decodeTerrainTile, TerrainField } from "./terrainTiles";
 import { encodeTerrain, terrainGrid } from "./testTerrainTiles";
 import { readLocal, readLocalData, readLocalRaw } from "./localTiles";
 import { encode } from "./testTiles";
 import { decodeTile, gridToLat, gridToLng, TILE_UNITS } from "./tiles";
+import type { DecodedTreeTile, Tree } from "./treeTiles";
 
 const TX = 9650;
 const TY = 12309;
@@ -68,6 +69,29 @@ describe("buildingBases", () => {
     const other = new TerrainField([planeTile(TX, TY, () => 200)]);
     expect(buildingBases(tile, other)[0]).toBeCloseTo(20, 4);
     expect(buildingBases(tile, flat)[0]).toBeCloseTo(15, 4);
+  });
+});
+
+describe("treeBases", () => {
+  function tree(x: number, y: number): Tree {
+    return {
+      lng: gridToLng(TX * TILE_UNITS + x),
+      lat: gridToLat(TY * TILE_UNITS + y),
+      radiusM: 3,
+      baseM: 2,
+      topM: 9,
+      evergreen: false,
+    };
+  }
+
+  it("reads the terrain at each trunk, and NaN outside the loaded tiles", () => {
+    const slope = new TerrainField([planeTile(TX, TY, (_r, c) => 100 + 18 * c)]);
+    const tile: DecodedTreeTile = { x: TX, y: TY, trees: [tree(10 * CELL_UNITS, 5000), tree(20.5 * CELL_UNITS, 9000), tree(-100, 0)] };
+    const bases = treeBases(tile, slope);
+    expect(bases[0]).toBeCloseTo((100 + 180) / 10, 4);
+    expect(bases[1]).toBeCloseTo((100 + 18 * 20.5) / 10, 4);
+    expect(bases[2]).toBeNaN();
+    expect(treeBases(tile, slope)).toBe(bases);
   });
 });
 

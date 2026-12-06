@@ -1,15 +1,17 @@
 import type { TerrainField } from "./terrainTiles";
 import { type DecodedTile } from "./tiles";
+import { type DecodedTreeTile } from "./treeTiles";
 import { latToGrid, lngToGrid } from "./walkGraph";
 
 /**
- * Ground heights, in meters above NAVD88, under buildings, trees, and walks (trees and walks in their own commits).
+ * Ground heights, in meters above NAVD88, under buildings, trees, and walks.
  * Each is `NaN` where the terrain isn't loaded, which every consumer treats as flat ground (today's behavior).
  * Nothing in shadows or routing uses these yet.
  */
 
 /** Per terrain field, per building tile, the bases already computed. */
 const buildingBaseCache = new WeakMap<TerrainField, WeakMap<DecodedTile, Float32Array>>();
+const treeBaseCache = new WeakMap<TerrainField, WeakMap<DecodedTreeTile, Float32Array>>();
 
 /**
  * The ground under each building of a tile: the mean of the terrain at the vertices of its outer ring
@@ -34,6 +36,20 @@ export function buildingBases(tile: DecodedTile, terrain: TerrainField): Float32
     bases[i] = end > start ? sum / (end - start) : NaN;
   }
   cacheFor(buildingBaseCache, terrain).set(tile, bases);
+  return bases;
+}
+
+/** The terrain at each tree's trunk, `NaN` outside the loaded terrain; cached per tile and terrain. */
+export function treeBases(tile: DecodedTreeTile, terrain: TerrainField): Float32Array {
+  const cached = cacheFor(treeBaseCache, terrain).get(tile);
+  if (cached !== undefined) {
+    return cached;
+  }
+  const bases = new Float32Array(tile.trees.length);
+  tile.trees.forEach((tree, i) => {
+    bases[i] = terrain.groundAt(lngToGrid(tree.lng), latToGrid(tree.lat));
+  });
+  cacheFor(treeBaseCache, terrain).set(tile, bases);
   return bases;
 }
 

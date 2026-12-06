@@ -319,7 +319,8 @@ the shadow and routing workers don't read them.
   which differs from that mean by 0.13 m at the median and 1.4 m at the 99th percentile, as an absolute difference).
   It is `NaN` when a vertex is outside the loaded terrain, and every consumer treats `NaN` as flat ground.
   Bases are a `Float32Array` per tile, cached per terrain field.
-  Nothing in shadows or routing reads them yet.
+- **Tree bases** (`treeBases`): the terrain at each trunk, `NaN` outside the loaded terrain, cached the same way.
+  Nothing in shadows or routing reads either yet.
 - **Size:** 1,108 tiles, 73.5 MB (22.3 MB gzipped), median tile 66 KB (22 KB gzipped).
   Decoding takes about 0.9 ms at the median tile and 1.1 ms with `NODATA` to fill (`bun run perf`).
 
