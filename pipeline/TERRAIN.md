@@ -15,6 +15,7 @@ uv run python terrain_download.py $S/terrain/raw \
                                                          # 4.9 GB, resumable, about 4 minutes
 uv run python terrain_build.py $S/terrain/raw $S/terrain/tiles $S/terrain/debug   # about 13 s
 uv run python -m unittest terrain_test                   # format, averaging, and ground truth
+uv run python terrain_floor.py $S/walk/tiles $S/terrain/tiles   # the lowest ground a walk stands on
 uv run python measure.py $S/terrain/tiles                # raw and gzip sizes
 tar -czf $S/terrain/terrain-tiles.tar.gz -C $S/terrain/tiles .   # the data release's `terrain-tiles.tar.gz`
 ```
@@ -135,6 +136,17 @@ Bridge and tunnel edges (the walking graph's `bridge` and `tunnel` flags) must n
 A tile with no data at all would be left out of the tiles and the manifest
 (`empty_tiles_dropped` in `stats.json`): 8 in this build, all at the city's edges,
 leaving 1,108 tiles, 457 of them with some `NODATA` and 32 more than 90% `NODATA`.
+The app clamps all ground at `GROUND_FLOOR_M` (`src/terrainTiles.ts`),
+which `terrain_floor.py` measures (on the 2026-12-05 tiles) from the terrain under the nodes of every walking edge
+that isn't a `bridge`, `tunnel`, `indoor`, `covered`, or an `elevator`
+(a node shared with such an edge counts, since the walk meets the ground there):
+842,433 such nodes have terrain (474 are `NODATA` or outside the tiles).
+The floor is their 0.01th percentile, -0.60 m, rounded down to a meter: -1 m, with 45 nodes below it.
+The minimum, -10.5 m (at world units 632243301, 807413497), is not used:
+it is street-level sidewalks, crossings, steps, and an elevator around the Perelman Performing Arts Center
+(Greenwich St and Vesey St), a construction pit in the 2017 LiDAR, and the next lowest nodes are similar post-2017 sites.
+A floor of -1 m clamps the rivers' bottoms and deep surfaces (down to -15 m),
+but not the Hudson's surface off Riverside Park, which reads about -0.9 m.
 The app should treat a `NODATA` corner, or a missing tile, as unknown ground,
 for instance by falling back to flat ground at the nearest known elevation.
 
@@ -168,7 +180,8 @@ for c in 1 .. n - 1: v[r][c] += v[r][c - 1]   (every r)
 Decode into 32-bit integers and check the range; `NODATA` is an ordinary value to the predictor,
 so a region of it costs one byte per sample, and only its edges cost more.
 `terrainformat.py`'s `decode_tile` is the reference decoder,
-and its `elevation_at` is the reference bilinear lookup.
+and its `elevation_at` is the reference bilinear lookup;
+`src/fixtures/terrain-tile.bin`, written by `terrain_fixture.py`, is a tile the app's decoder is tested against.
 
 ### Why this encoding
 

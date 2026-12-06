@@ -288,6 +288,36 @@ into crowns in the same zoom-15 tiles; see [`pipeline/TREES.md`](pipeline/TREES.
 
 Tiles are published as `tree-tiles.tar.gz` on the same data release.
 
+## Terrain data
+
+`pipeline/terrain_download.py` and `pipeline/terrain_build.py` turn NYC's 2017 LiDAR bare-earth elevation model
+into ground elevations in the same zoom-15 tiles; see [`pipeline/TERRAIN.md`](pipeline/TERRAIN.md).
+The app loads and decodes them (`src/terrainTiles.ts`) but doesn't use the ground yet:
+the shadow and routing workers don't read them.
+
+- **Format (`SLE1`):** 257 by 257 elevations in decimeters on the corners of 256 by 256 cells of 256 grid units (about 3.6 m),
+  as planar residuals, so a tile's last row and column repeat its neighbors' first.
+  The tile's `NODATA` samples (outside the DEM's coverage) are filled from the nearest sample that has data
+  (breadth-first by steps along rows and columns, so the first to reach a sample wins a tie),
+  so ground is never unknown inside a loaded tile; it's unknown (`NaN`) only outside the loaded tiles.
+- **Decoding** (`decodeTerrainTile`): checks the magic, zoom 15, 257 samples per side, the count of samples,
+  varints of at most 10 bytes, and every elevation in an `int16`.
+  It also keeps the lowest and highest sample of each 8 by 8 block of cells (32 by 32 blocks, sharing edges).
+  A tile is checked against the manifest's byte length, address, and `noData` count like the other tiles,
+  and loaded the same way (`loadTerrainData`: `?v=` hash, `TileCache`).
+- **Ground** (`TerrainField`): `groundAt(X, Y)` is the bilinear elevation in meters at a world grid point
+  (the same on both sides of a shared tile edge where the data is valid;
+  a tile's filled `NODATA` areas may differ from its neighbor's),
+  and `rangeIn(box)` bounds the ground in a box by the blocks it touches.
+  Both are clamped below at `GROUND_FLOOR_M` (-1 m), the 0.01th percentile of the terrain at the nodes
+  of every walking edge that isn't a bridge, tunnel, indoor, covered, or an elevator, rounded down to a meter,
+  since the tiles' river surfaces and bottoms read down to -15 m.
+  The minimum, -10.5 m, is not used: it is a construction pit in the 2017 LiDAR around the Perelman Performing Arts Center.
+- **Size:** 1,108 tiles, 73.5 MB (22.3 MB gzipped), median tile 66 KB (22 KB gzipped).
+  Decoding takes about 0.9 ms at the median tile and 1.1 ms with `NODATA` to fill (`bun run perf`).
+
+Tiles are published as `terrain-tiles.tar.gz` on the same data release.
+
 ## Shed data
 
 `pipeline/shed_build.py` turns DOB's active sidewalk shed permits

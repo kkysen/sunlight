@@ -13,6 +13,7 @@ import numpy.typing as npt
 
 import terrain_build as tb
 import terrain_download as td
+import terrain_fixture as tfx
 import terrainformat as tef
 import tileformat as tf
 
@@ -60,6 +61,10 @@ def lookup(tiles: Path, lon: float, lat: float) -> float:
 
 
 class FormatTest(unittest.TestCase):
+    def test_app_fixture_is_current(self) -> None:
+        # `src/terrainTiles.test.ts` decodes this file and compares it with the same formula.
+        self.assertEqual(tfx.PATH.read_bytes(), tef.encode_tile(tfx.TILE_X, tfx.TILE_Y, tfx.fixture_values()))
+
     def test_round_trip(self) -> None:
         rng = np.random.default_rng(1)
         x = np.linspace(0, 1, tef.SAMPLES)

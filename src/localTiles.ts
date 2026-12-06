@@ -56,3 +56,12 @@ export function readLocal(path: string): Promise<Uint8Array | null> {
 export function readLocalData(kind: string, path: string): Promise<Uint8Array | null> {
   return readFrom(dataDir(kind), path);
 }
+
+/** A file checked in under `src/fixtures/`; throws when it isn't there. */
+export async function readFixture(name: string): Promise<Uint8Array> {
+  const bytes = await readFrom(new URL("./fixtures/", import.meta.url), name);
+  if (bytes === null) {
+    throw new Error(`missing fixture ${name}`);
+  }
+  return bytes;
+}
