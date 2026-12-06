@@ -179,6 +179,31 @@ export default defineConfig({
             },
           },
           {
+            // Terrain tiles (`SLE1`), versioned like the building tiles.
+            // 200 tiles is about 13 MB at the median tile.
+            urlPattern: /\/data\/terrain\/15\/\d+\/\d+\.bin(\?|$)/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sunlight-terrain-tiles",
+              expiration: {
+                maxEntries: 200,
+                maxAgeSeconds: 90 * 24 * 60 * 60,
+                purgeOnQuotaError: true,
+              },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: /\/data\/terrain\/manifest\.json$/,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "sunlight-terrain-manifest",
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 1 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // Sidewalk sheds, rebuilt daily: the newest copy, or the last one offline
             // (which the app ignores once it's two weeks old).
             urlPattern: /\/data\/sheds\/sheds\.json$/,

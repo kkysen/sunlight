@@ -180,6 +180,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
   serves locally built tiles, and likewise `public/data/walk` for `.scratch/walk/tiles`
   and `public/data/trees` for `.scratch/trees/tiles`
+  and `public/data/terrain` for `.scratch/terrain/tiles`
   and `public/data/sheds` for `.scratch/sheds/out`
   (`public/data/` is gitignored).
 
@@ -321,8 +322,8 @@ Packages and scripts run with `bun`
 `.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
 Before building, it downloads the data release named in `data-release`
-(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, and `tree-tiles.tar.gz`)
-into `public/data/buildings/`, `public/data/walk/`, and `public/data/trees/`, cached in CI by that tag.
+(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, `tree-tiles.tar.gz`, and `terrain-tiles.tar.gz`)
+into `public/data/buildings/`, `public/data/walk/`, `public/data/trees/`, and `public/data/terrain/`, cached in CI by that tag.
 Then it builds `public/data/sheds/sheds.json` from that day's shed permits (`pipeline/shed_build.py`, with `uv`);
 on `main`, once typecheck, tests, and the build pass, a separate job (the only one that can write to the release)
 uploads that `sheds.json` to the data release, replacing the last one without a gap.
