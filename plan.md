@@ -124,6 +124,20 @@ which a phone handles in well under a second.
 ## Later
 
 - **Shadow map:** a time slider to see shadows across the map.
+- **Building base:** step 4.2 stands a building on the terrain's mean elevation under its outer ring.
+  Later, compare that and the city's `ground_elevation` against an independent source (photos or survey points, say),
+  and switch to whichever is more accurate, adding `ground_elevation` to the building tiles if it wins.
+- **Tree shade on slopes:** step 4.2 tests trees with an exact ray and ellipsoid test on slopes,
+  and keeps today's 12-gon test on flat ground.
+  Later, use the exact test everywhere.
+- **Elevated walkways:** the High Line and the Riverside Drive Viaduct are flagged `bridge` in the walking tiles,
+  so step 4.2 treats each as a bridge chain: ends at the street (the High Line's stairs and elevators) take the terrain,
+  and the deck is interpolated between them.
+  The High Line's ends are where its stairs and elevators meet the deck, and the terrain there is the street's,
+  so its deck takes street-level heights, about 9 m below its real height (the Viaduct's two ends are on land at its real height).
+  Other elevated ways that aren't flagged `bridge` count as street level.
+  Later, give them their own height (per edge, or from OSM's `layer` in the walking tiles),
+  with these two and the bridges as tests.
 
 ## Known small issues
 
