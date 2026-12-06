@@ -5,6 +5,7 @@ import { createShadowIndex, shadedFractionBetween, type ShadowIndex } from "./sh
 import {
   bisectedFraction,
   pointInPrismShadow,
+  pointUnderCrown,
   random,
   SHAPES,
   SUNS,
@@ -16,6 +17,7 @@ import type { SunPosition } from "./sun";
 import type { Ground, GridBox } from "./terrainTiles";
 import { projection, rectangle, REF } from "./testBuildings";
 import { gridToLat, gridToLng } from "./tiles";
+import type { Tree } from "./treeTiles";
 
 /**
  * Ground given by a formula of local meters around `REF`:
@@ -199,3 +201,82 @@ describe("shadedFractionBetween on terrain", () => {
     }
   });
 });
+
+describe("tree crowns on terrain", () => {
+  const summer = new Date("2026-07-01T12:00:00-04:00");
+  /** A tree at `(x, y)` local meters, its crown from 3 to 9 m above the ground at the trunk, 3 m across. */
+  const treeAt = (x: number, y: number): Tree => {
+    const [lng, lat] = projection.unproject(x, y);
+    return { lng, lat, radiusM: 3, baseM: 3, topM: 9, evergreen: true };
+  };
+  const crownOn = (tree: Tree, ground: FormulaGround): { x: number; y: number; bottomM: number; topM: number; radiusM: number } => {
+    const [x, y] = projection.project(tree.lng, tree.lat);
+    const groundM = ground.at(x, y);
+    return { x, y, bottomM: groundM + tree.baseM, topM: groundM + tree.topM, radiusM: tree.radiusM };
+  };
+
+  it("matches the 3D reference's ellipsoid on a slope", () => {
+    const next = random(4669);
+    let partial = 0;
+    for (const sun of [...SUNS, { azimuthDeg: 250, altitudeDeg: 8 }]) {
+      for (let k = 0; k < 6; k++) {
+        const tree = treeAt((next() - 0.5) * 100, (next() - 0.5) * 100);
+        const index = createShadowIndex([], sun, { reference: REF, trees: { trees: [tree], date: summer }, terrain: { ground: SLOPE, floorM: -20 } });
+        const opacity = index.treeShadows[0]?.opacity ?? NaN;
+        const crown = crownOn(tree, SLOPE);
+        const shaded = (point: MetricPoint, z: number): boolean => pointUnderCrown(point, z, crown, sun, DEFAULT_MAX_SHADOW_LENGTH_M);
+        for (let j = 0; j < 40; j++) {
+          // Around the tree's shadow, so most stretches cross it.
+          const around = (): MetricPoint => [crown.x + (next() - 0.3) * 80, crown.y + (next() - 0.5) * 80];
+          const a = around();
+          const b = around();
+          const want = opacity * bisectedFraction(a, b, SLOPE.at(...a), SLOPE.at(...b), shaded);
+          partial += want > 0 && want < opacity ? 1 : 0;
+          const got = shadeOf(index, a, b, SLOPE);
+          if (Math.abs(got - want) > 1e-6) {
+            expect(got, `${JSON.stringify(sun)} ${JSON.stringify([a, b])}`).toBeCloseTo(want, 6);
+          }
+          expect(shadeOf(index, a, a, SLOPE)).toBe(shaded(a, SLOPE.at(...a)) ? opacity : 0);
+        }
+      }
+    }
+    expect(partial).toBeGreaterThan(100);
+  });
+
+  it("leaves lit a point above the treetop, and one the crown is behind, on a slope steeper than the sun", () => {
+    const west = sun(270, 20);
+    const t = Math.tan((20 * Math.PI) / 180);
+    const tree = treeAt(0, 0);
+    // Rising 0.8 m per m toward the sun, from 10 m at the trunk: the crown is from 13 to 19 m.
+    const towardSun = new FormulaGround([[-100, 90], [100, -70]]);
+    const index = createShadowIndex([], west, {
+      reference: REF, trees: { trees: [tree], date: summer }, terrain: { ground: towardSun, floorM: -70 },
+    });
+    // 8 m toward the sun, on 16.4 m ground (between the crown's bottom and top): the crown is behind it, away from the sun.
+    // Moved along the shadows by its height over the trunk's ground, as a flat shadow on a shifted plane would be,
+    // it would land 8 m past the trunk, inside the flat ellipse.
+    const behind: MetricPoint = [-8, 0];
+    const flatEllipse = { center: 6 / t, along: Math.hypot(3, 3 / t) };
+    expect(Math.abs(-8 + (towardSun.at(...behind) - 10) / t - flatEllipse.center)).toBeLessThan(flatEllipse.along);
+    expect(shadeOf(index, behind, behind, towardSun)).toBe(0);
+    // Above the treetop.
+    const above: MetricPoint = [-12, 0];
+    expect(towardSun.at(...above)).toBeGreaterThan(19);
+    expect(shadeOf(index, above, above, towardSun)).toBe(0);
+  });
+
+  it("tests a tree on level ground by its flat shadow polygon, to the bit", () => {
+    const next = random(2718);
+    const trees = Array.from({ length: 12 }, () => treeAt((next() - 0.5) * 60, (next() - 0.5) * 60));
+    for (const sun of SUNS) {
+      const flat = createShadowIndex([], sun, { reference: REF, trees: { trees, date: summer } });
+      const level = createShadowIndex([], sun, { reference: REF, trees: { trees, date: summer }, terrain: { ground: PLANE, floorM: 12 } });
+      for (let k = 0; k < 100; k++) {
+        const a: MetricPoint = [(next() - 0.3) * 120, (next() - 0.5) * 120];
+        const b: MetricPoint = [(next() - 0.3) * 120, (next() - 0.5) * 120];
+        expect(shadeOf(level, a, b, PLANE)).toBe(shadedFractionBetween(a, b, flat));
+      }
+    }
+  });
+});
+

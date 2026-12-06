@@ -22,7 +22,7 @@ import type { ShedPolygon } from "./sheds";
 import type { SunPosition } from "./sun";
 import type { Ground, GridBox } from "./terrainTiles";
 import { TileBuilding, type DecodedTile } from "./tiles";
-import { treeShadows, type TreeShadow } from "./treeShadow";
+import { crownFound, crownInterval, treeShadows, type Crown, type TreeShadow } from "./treeShadow";
 import type { Tree } from "./treeTiles";
 import { latToGrid, lngToGrid } from "./walkGraph";
 
@@ -61,6 +61,8 @@ export interface Relief {
   /** Tangent of the sun's altitude. */
   tanAltitude: number;
   maxShadowLengthM: number;
+  /** Per tree shadow, in the same order, its crown, or null for a tree on unknown ground (tested as on flat ground). */
+  crowns: ReadonlyArray<Crown | null>;
 }
 
 /** The ground shadows fall on, for an index in 3D. */
@@ -82,8 +84,8 @@ export interface ShadowIndexOptions extends ShadowOptions {
   footprints?: FootprintCache;
   /**
    * The ground, to cast shadows in 3D: each building's roof stands at its base (the mean ground at its outer ring's corners)
-   * plus its height. Trees cast their flat shadows.
-   * A building whose ground isn't known casts its flat shadow, as without this.
+   * plus its height, and each tree on the ground at its trunk.
+   * A building or tree whose ground isn't known casts its flat shadow, as without this.
    */
   terrain?: IndexTerrain;
 }
@@ -175,6 +177,7 @@ export function createShadowIndex(
     ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM, options.footprints, cast) ?? []),
     ...(options.sheds ?? []).map((polygon) => shedShadow(polygon, projection)),
   ];
+  const treeList = options.trees?.trees ?? [];
   const trees = options.trees === undefined
     ? []
     : treeShadows(options.trees.trees, projection, sun, options.trees.date, options.maxShadowLengthM);
@@ -191,6 +194,19 @@ export function createShadowIndex(
       relief: null,
     };
   }
+  const known = crownsFor(terrain.ground, projection);
+  const crowns = treeList.map((tree) => {
+    let crown = known.get(tree);
+    if (crown === undefined) {
+      crown = crownOf(tree, terrain.ground, projection);
+      known.set(tree, crown);
+    }
+    return crown;
+  });
+  const crownBoxes = trees.map((shadow, i) => {
+    const crown = crowns[i] ?? null;
+    return crown === null ? shadow : crownBox(crown, shadow, terrain.floorM, along, tanAltitude, maxShadowLengthM);
+  });
   return {
     allShade: false,
     projection,
@@ -198,8 +214,8 @@ export function createShadowIndex(
     along,
     tree: frameIndex(shadows, along),
     treeShadows: trees,
-    treeTree: boxIndex(trees),
-    relief: { tanAltitude, maxShadowLengthM },
+    treeTree: boxIndex(crownBoxes),
+    relief: { tanAltitude, maxShadowLengthM, crowns },
   };
 }
 
@@ -292,6 +308,63 @@ function buildingBaseM(building: Building, ground: Ground): number {
     sum += ground.groundAt(lngToGrid(lng), latToGrid(lat));
   }
   return count > 0 ? sum / count : NaN;
+}
+
+/**
+ * Each tree's {@link Crown}, per ground and projection origin, since a route's slices share the trees
+ * and mostly the origin (as `FootprintCache` does for buildings).
+ */
+const crownCache = new WeakMap<Ground, Map<string, WeakMap<Tree, Crown | null>>>();
+
+function crownsFor(ground: Ground, projection: LocalProjection): WeakMap<Tree, Crown | null> {
+  let byOrigin = crownCache.get(ground);
+  if (byOrigin === undefined) {
+    byOrigin = new Map();
+    crownCache.set(ground, byOrigin);
+  }
+  const key = `${projection.refLng},${projection.refLat}`;
+  let crowns = byOrigin.get(key);
+  if (crowns === undefined) {
+    crowns = new WeakMap();
+    byOrigin.set(key, crowns);
+  }
+  return crowns;
+}
+
+/** A tree's {@link Crown}, or null when the ground at its trunk isn't known or it has no crown to speak of. */
+function crownOf(tree: Tree, ground: Ground, projection: LocalProjection): Crown | null {
+  const groundM = ground.groundAt(lngToGrid(tree.lng), latToGrid(tree.lat));
+  if (!Number.isFinite(groundM) || !(tree.topM > tree.baseM) || !(tree.radiusM > 0)) {
+    return null;
+  }
+  const [x, y] = projection.project(tree.lng, tree.lat);
+  return { x, y, groundM, bottomM: groundM + tree.baseM, topM: groundM + tree.topM, radiusM: tree.radiusM };
+}
+
+/**
+ * A box around everything a crown can shade: its radius around the trunk swept along the shadows
+ * as far as the top's ray falls to `floorM`, joined with the flat shadow's box.
+ * Unlike a building's, it doesn't look for higher ground under the shadow to shorten it:
+ * a route has several times more trees than buildings, and a crown's shadow is narrow,
+ * so the lookups cost more than the extra queries the longer box lets through.
+ */
+function crownBox(
+  crown: Crown,
+  flat: TreeShadow,
+  floorM: number,
+  [dx, dy]: readonly [number, number],
+  tanAltitude: number,
+  maxShadowLengthM: number,
+): { minX: number; minY: number; maxX: number; maxY: number } {
+  const { x, y, radiusM } = crown;
+  const trunk = { minX: x - radiusM, minY: y - radiusM, maxX: x + radiusM, maxY: y + radiusM };
+  const lengthM = Math.max(0, Math.min(maxShadowLengthM, (crown.topM - floorM) / tanAltitude));
+  return {
+    minX: Math.min(flat.minX, trunk.minX + Math.min(0, lengthM * dx)),
+    minY: Math.min(flat.minY, trunk.minY + Math.min(0, lengthM * dy)),
+    maxX: Math.max(flat.maxX, trunk.maxX + Math.max(0, lengthM * dx)),
+    maxY: Math.max(flat.maxY, trunk.maxY + Math.max(0, lengthM * dy)),
+  };
 }
 
 /** Smallest gap between consecutive crossings that is worth testing, as a segment fraction. */
@@ -729,8 +802,10 @@ export function shadedFraction(segment: Segment, index: ShadowIndex, zFrom = NaN
  * {@link shadedFraction} of the segment from `a` to `b`, already in the index's local meters,
  * so a path of many segments projects each of its points once.
  * On an index made with `terrain`, `zA` and `zB` are the ground's elevations at `a` and `b`, linear between them:
- * buildings on known ground then shade it in 3D (see {@link wallIntervals}); trees' shadows stay flat.
- * Without them (or `NaN`), every shadow is flat, as is a building's whose own ground isn't known.
+ * buildings and trees on known ground then shade it in 3D (see {@link wallIntervals} and `crownInterval`).
+ * Without them (or `NaN`), every shadow is flat, as is any of a building or tree whose own ground isn't known.
+ * A tree whose ground is exactly that of both ends is tested by its flat shadow polygon too,
+ * so on level ground the result is the same as on an index without terrain.
  */
 export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: ShadowIndex, zA = NaN, zB = NaN): number {
   if (index.allShade) {
@@ -843,6 +918,20 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
   for (const hit of treeHits) {
     const shadow = index.treeShadows[hit];
     if (shadow === undefined) {
+      continue;
+    }
+    const crown = relief === null ? null : relief.crowns[hit] ?? null;
+    // A point has one ground: `zA`.
+    const zEnd = degenerate ? zA : zB;
+    if (relief !== null && crown !== null && !(zA === crown.groundM && zEnd === crown.groundM)) {
+      if (crownInterval(ax, ay, bx, by, zA, zEnd, crown, ux, uy, relief.tanAltitude, relief.maxShadowLengthM)) {
+        if (degenerate) {
+          light *= 1 - shadow.opacity;
+        } else if (crownFound.hi - crownFound.lo > MIN_PARAMETER_GAP) {
+          treeFound.opacities[treeFound.count] = shadow.opacity;
+          addInterval(treeFound, crownFound.lo, crownFound.hi);
+        }
+      }
       continue;
     }
     if (degenerate) {

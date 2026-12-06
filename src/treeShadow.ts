@@ -219,3 +219,202 @@ export function mergedTreeShadows(
     ),
   }));
 }
+
+/**
+ * A tree's crown on uneven ground, for routing: the ellipsoid of the module comment,
+ * standing on the ground at the trunk, `groundM` meters of elevation.
+ */
+export interface Crown {
+  /** The trunk, in local meters. */
+  x: number;
+  y: number;
+  groundM: number;
+  /** Elevations of the crown's bottom and top, in meters. */
+  bottomM: number;
+  topM: number;
+  radiusM: number;
+}
+
+/**
+ * Where `w * w * q2 + w * q1 + q0 <= 0`, for a quadratic with `q2 >= 0` that is `0` only when `q1` is too
+ * (a sum of squares of linear functions, minus a constant): `[lo, hi]` of `out`, or false when nowhere.
+ */
+function convexNonpositive(q2: number, q1: number, q0: number, out: { lo: number; hi: number }): boolean {
+  if (q2 === 0) {
+    out.lo = -Infinity;
+    out.hi = Infinity;
+    return q0 <= 0;
+  }
+  const discriminant = q1 * q1 - 4 * q2 * q0;
+  if (discriminant < 0) {
+    return false;
+  }
+  // The root of larger size first, then the other from their product, to keep the smaller one accurate.
+  const big = -0.5 * (q1 + (q1 >= 0 ? Math.sqrt(discriminant) : -Math.sqrt(discriminant)));
+  if (big === 0) {
+    out.lo = 0;
+    out.hi = 0;
+    return true;
+  }
+  const first = big / q2;
+  const second = q0 / big;
+  out.lo = Math.min(first, second);
+  out.hi = Math.max(first, second);
+  return true;
+}
+
+/** Scratch space for {@link crownInterval}. */
+const root = { lo: 0, hi: 0 };
+
+/** The interval {@link crownInterval} found, when it returns true. */
+export const crownFound = { lo: 0, hi: 0 };
+
+/**
+ * Whether a stretch is under a crown, and where: the part of `P(w) = A + w (B - A)`, `w` in `[0, 1]`,
+ * with its ground linear from `zA` to `zB`, whose ray toward the sun passes through the crown
+ * no more than `maxShadowLengthM` (along the ground) ahead of it, into {@link crownFound}.
+ * `(dx, dy)` is the unit vector along the shadows and `t` the tangent of the sun's altitude.
+ *
+ * A point `P` at height `z` sees the sun along `Q(s) = (P - s d, z + s t)`, `s >= 0`.
+ * With `D = P - trunk`, `h = z - center` (the crown's middle), `r` its radius and `c` its half height,
+ * `Q(s)` is in the crown where `F(s) = |D - s d|^2 / r^2 + (h + s t)^2 / c^2 - 1 <= 0`,
+ * `F(s) = a s^2 + b s + k` with `a = 1 / r^2 + t^2 / c^2`, `b = 2 (h t / c^2 - (D . d) / r^2)`, and `k = F(0)`.
+ * The line meets the crown (`s-` to `s+`) when `b^2 - 4 a k >= 0`, which works out to
+ * `G = ((D x d) / r)^2 + ((D . d) t + h)^2 / (c^2 + t^2 r^2) - 1 <= 0`: inside the crown's shadow cylinder,
+ * whose cut by a level plane is the flat shadow ellipse.
+ * It meets it ahead (`s+ >= 0`) when `b <= 0` (the chord's middle is ahead) or `k <= 0` (`P` is in the crown),
+ * and within the cap (`s- <= cap`) when the same holds for `P` moved `cap` toward the sun: `b + 2 a cap >= 0` or `F(cap) <= 0`.
+ * The points that are shaded so make the crown swept `cap` away from the sun, which is convex,
+ * so a stretch (a straight line in 3D, the ground being linear) meets them in at most one interval.
+ * Along the stretch `D`, `h`, `b` are linear in `w`, and `G`, `k`, and `F(cap)` are sums of squares of linear functions minus 1,
+ * so each condition holds on an interval, found in closed form:
+ * `{G <= 0, b <= 0}` and `{k <= 0}` are each an interval whose union is convex, so it is their hull, and likewise for the cap.
+ */
+export function crownInterval(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  zA: number,
+  zB: number,
+  crown: Crown,
+  dx: number,
+  dy: number,
+  t: number,
+  maxShadowLengthM: number,
+): boolean {
+  const r = crown.radiusM;
+  const c = (crown.topM - crown.bottomM) / 2;
+  const center = (crown.topM + crown.bottomM) / 2;
+  const ir = 1 / (r * r);
+  const ic = 1 / (c * c);
+  const iq = 1 / (c * c + t * t * r * r);
+  const a = ir + t * t * ic;
+  // Along (`al`) and across (`ac`) the shadows from the trunk, and the height above the crown's middle, at `w = 0` and per unit of `w`.
+  const px = ax - crown.x;
+  const py = ay - crown.y;
+  const ex = bx - ax;
+  const ey = by - ay;
+  const al0 = px * dx + py * dy;
+  const al1 = ex * dx + ey * dy;
+  const ac0 = px * dy - py * dx;
+  const ac1 = ex * dy - ey * dx;
+  const h0 = zA - center;
+  const h1 = zB - zA;
+  // `G`: the cylinder.
+  const m0 = al0 * t + h0;
+  const m1 = al1 * t + h1;
+  const inCylinder = convexNonpositive(
+    ac1 * ac1 * ir + m1 * m1 * iq,
+    2 * (ac0 * ac1 * ir + m0 * m1 * iq),
+    ac0 * ac0 * ir + m0 * m0 * iq - 1,
+    root,
+  );
+  if (!inCylinder) {
+    return false;
+  }
+  const cylinderLo = Math.max(root.lo, 0);
+  const cylinderHi = Math.min(root.hi, 1);
+  if (cylinderLo > cylinderHi) {
+    return false;
+  }
+  // `b / 2`, linear in `w`.
+  const half0 = h0 * t * ic - al0 * ir;
+  const half1 = h1 * t * ic - al1 * ir;
+  // Ahead: `{G <= 0, b <= 0}` hulled with `{k <= 0}`.
+  let lo = Infinity;
+  let hi = -Infinity;
+  if (clipLinear(half0, half1, cylinderLo, cylinderHi, -1)) {
+    lo = clip.lo;
+    hi = clip.hi;
+  }
+  if (crownNonpositive(al0, al1, ac0, ac1, h0, h1, ir, ic)) {
+    lo = Math.min(lo, root.lo);
+    hi = Math.max(hi, root.hi);
+  }
+  lo = Math.max(lo, 0);
+  hi = Math.min(hi, 1);
+  if (!(lo <= hi)) {
+    return false;
+  }
+  // Within the cap: the same for the point moved `cap` toward the sun, where `b / 2` grows by `a cap`.
+  const cap = maxShadowLengthM;
+  let capLo = Infinity;
+  let capHi = -Infinity;
+  if (clipLinear(half0 + a * cap, half1, cylinderLo, cylinderHi, 1)) {
+    capLo = clip.lo;
+    capHi = clip.hi;
+  }
+  if (crownNonpositive(al0 - cap, al1, ac0, ac1, h0 + cap * t, h1, ir, ic)) {
+    capLo = Math.min(capLo, root.lo);
+    capHi = Math.max(capHi, root.hi);
+  }
+  lo = Math.max(lo, capLo);
+  hi = Math.min(hi, capHi);
+  if (!(lo <= hi)) {
+    return false;
+  }
+  crownFound.lo = lo;
+  crownFound.hi = hi;
+  return true;
+}
+
+/** Scratch space for {@link clipLinear}. */
+const clip = { lo: 0, hi: 0 };
+
+/**
+ * The part of `[lo, hi]` where `sign * (c0 + c1 w) >= 0`, into {@link clip}, or false when none of it.
+ */
+function clipLinear(c0: number, c1: number, lo: number, hi: number, sign: 1 | -1): boolean {
+  const s0 = sign * c0;
+  const s1 = sign * c1;
+  if (s1 > 0) {
+    lo = Math.max(lo, -s0 / s1);
+  } else if (s1 < 0) {
+    hi = Math.min(hi, -s0 / s1);
+  } else if (s0 < 0) {
+    return false;
+  }
+  clip.lo = lo;
+  clip.hi = hi;
+  return lo <= hi;
+}
+
+/** Where the point along the stretch is inside the crown (`k <= 0`, see {@link crownInterval}), into `root`. */
+function crownNonpositive(
+  al0: number,
+  al1: number,
+  ac0: number,
+  ac1: number,
+  h0: number,
+  h1: number,
+  ir: number,
+  ic: number,
+): boolean {
+  return convexNonpositive(
+    (al1 * al1 + ac1 * ac1) * ir + h1 * h1 * ic,
+    2 * ((al0 * al1 + ac0 * ac1) * ir + h0 * h1 * ic),
+    (al0 * al0 + ac0 * ac0) * ir + h0 * h0 * ic - 1,
+    root,
+  );
+}
