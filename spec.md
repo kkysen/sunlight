@@ -315,6 +315,8 @@ Packages and scripts run with `bun`
 - `bun run typecheck`: `tsc --noEmit` for the app (`tsconfig.json`, without Node's types),
   then for the config files, which run in Node (`tsconfig.node.json`).
 - `bun run test`: unit tests with `vitest`, only `src/**/*.test.ts` (`vitest.config.ts`).
+  Tests on real data (`readLocalData` in `src/localTiles.ts`) read `$SUNLIGHT_DATA_DIR/<kind>/`
+  (CI sets it to the downloaded `public/data`) or else `.scratch/<kind>/tiles/`, and skip without it.
 - `bun run perf`: shadow timings (`src/**/*.perf.ts`, `vitest.perf.config.ts`).
 
 ## Deployment

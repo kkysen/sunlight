@@ -120,7 +120,11 @@ jobs:
             echo "The shed build failed and release $TAG has no sheds.json: deploying without sheds."
           fi
       - run: bun run typecheck
+      # Real-data tests read the downloaded data, which they skip without.
       - run: bun run test
+        env:
+          SUNLIGHT_DATA_DIR: ${{ github.workspace }}/public/data
+          SUNLIGHT_TILES_DIR: ${{ github.workspace }}/public/data/buildings
       - run: bun run build
       - uses: actions/configure-pages@v6
       - uses: actions/upload-pages-artifact@v5

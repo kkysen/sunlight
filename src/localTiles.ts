@@ -1,6 +1,7 @@
 /**
  * Test and timing helper: read the locally built tiles from `pipeline/`,
- * from `$SUNLIGHT_TILES_DIR` or else `.scratch/buildings/tiles/` in the repo.
+ * from `$SUNLIGHT_TILES_DIR` or else `.scratch/buildings/tiles/` in the repo (`readLocal`),
+ * or any kind's, from `$SUNLIGHT_DATA_DIR` or else `.scratch/<kind>/tiles/` (`readLocalData`).
  */
 
 interface ReadFile {
@@ -20,8 +21,15 @@ function tilesDir(): URL {
   return new URL("../.scratch/buildings/tiles/", import.meta.url);
 }
 
-/** A file under the tiles directory, or null when it isn't there. */
-export async function readLocal(path: string): Promise<Uint8Array | null> {
+function dataDir(kind: string): URL {
+  const fromEnv: unknown = import.meta.env["SUNLIGHT_DATA_DIR"];
+  if (typeof fromEnv === "string" && fromEnv !== "") {
+    return new URL(`${kind}/`, `file://${fromEnv.replace(/\/?$/, "/")}`);
+  }
+  return new URL(`../.scratch/${kind}/tiles/`, import.meta.url);
+}
+
+async function readFrom(dir: URL, path: string): Promise<Uint8Array | null> {
   // `node:fs` without Node's types in the app's `tsconfig.json`, so it's narrowed instead.
   const specifier = "node:fs/promises";
   const fs: unknown = await import(/* @vite-ignore */ specifier);
@@ -29,8 +37,22 @@ export async function readLocal(path: string): Promise<Uint8Array | null> {
     return null;
   }
   try {
-    return await fs.readFile(new URL(path, tilesDir()));
+    return await fs.readFile(new URL(path, dir));
   } catch {
     return null;
   }
+}
+
+/** A file under the tiles directory, or null when it isn't there. */
+export function readLocal(path: string): Promise<Uint8Array | null> {
+  return readFrom(tilesDir(), path);
+}
+
+/**
+ * A file of one kind's tiles (`terrain`, `trees`, `walk`, ...), or null when it isn't there:
+ * `<path>` under `$SUNLIGHT_DATA_DIR/<kind>/` (an absolute path to a `public/data`, as CI's)
+ * or else under `.scratch/<kind>/tiles/` in the repo.
+ */
+export function readLocalData(kind: string, path: string): Promise<Uint8Array | null> {
+  return readFrom(dataDir(kind), path);
 }
