@@ -306,11 +306,12 @@ export interface GridBox {
  * Heights are meters above NAVD88, never below {@link GROUND_FLOOR_M}.
  */
 export class TerrainField {
-  private readonly tiles = new Map<string, DecodedTerrainTile>();
+  /** Keyed by `tileKey`: a number, since a string made for every lookup costs more than the lookup. */
+  private readonly tiles = new Map<number, DecodedTerrainTile>();
 
   constructor(tiles: Iterable<DecodedTerrainTile>) {
     for (const tile of tiles) {
-      this.tiles.set(`${tile.x}/${tile.y}`, tile);
+      this.tiles.set(tileKey(tile.x, tile.y), tile);
     }
   }
 
@@ -323,7 +324,7 @@ export class TerrainField {
   groundAt(X: number, Y: number): number {
     const tx = Math.floor(X / TILE_UNITS);
     const ty = Math.floor(Y / TILE_UNITS);
-    const tile = this.tiles.get(`${tx}/${ty}`);
+    const tile = this.tiles.get(tileKey(tx, ty));
     if (tile === undefined) {
       return NaN;
     }
@@ -351,7 +352,7 @@ export class TerrainField {
     const block = BLOCK_CELLS * CELL_UNITS;
     for (let ty = Math.floor(box.minY / TILE_UNITS); ty <= Math.floor(box.maxY / TILE_UNITS); ty++) {
       for (let tx = Math.floor(box.minX / TILE_UNITS); tx <= Math.floor(box.maxX / TILE_UNITS); tx++) {
-        const tile = this.tiles.get(`${tx}/${ty}`);
+        const tile = this.tiles.get(tileKey(tx, ty));
         if (tile === undefined) {
           continue;
         }
@@ -374,6 +375,11 @@ export class TerrainField {
     }
     return { minM: Math.max(lo / 10, GROUND_FLOOR_M), maxM: Math.max(hi / 10, GROUND_FLOOR_M) };
   }
+}
+
+/** A tile address as one number: the world has 2^15 tiles a side at zoom 15, so a row's worth of columns is below 2^16. */
+function tileKey(x: number, y: number): number {
+  return y * 65536 + x;
 }
 
 /** The block a position (in blocks from the tile's edge) falls in, kept inside the tile. */
