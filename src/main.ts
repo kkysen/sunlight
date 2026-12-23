@@ -1,4 +1,3 @@
-import { registerSW } from "virtual:pwa-register";
 import { cloudCover, describeClouds } from "./clouds";
 import { formatDepartureLabel, getDepartureDate, getDepartureMs, onDepartureChange } from "./departure";
 import { createMap } from "./map";
@@ -7,6 +6,7 @@ import { addShadowLayer } from "./shadowLayer";
 import { addShedLayer } from "./shedLayer";
 import { sunPosition } from "./sun";
 import { addSunPanel } from "./sunPanel";
+import { offerUpdates } from "./update";
 import "./style.css";
 
 const mapElement = document.getElementById("map");
@@ -59,22 +59,4 @@ document.addEventListener("visibilitychange", () => {
   }
 });
 
-const UPDATE_CHECK_INTERVAL_MS = 60 * 60 * 1000;
-
-registerSW({
-  immediate: true,
-  onRegisteredSW(_swScriptUrl, registration) {
-    if (registration === undefined) {
-      return;
-    }
-    const checkForUpdate = (): void => {
-      void registration.update();
-    };
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") {
-        checkForUpdate();
-      }
-    });
-    setInterval(checkForUpdate, UPDATE_CHECK_INTERVAL_MS);
-  },
-});
+offerUpdates(panels);

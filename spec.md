@@ -48,8 +48,9 @@ using MapLibre GL JS.
   their manifests and `data/sheds/sheds.json` (`NetworkFirst`, 3 s timeout),
   OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
   and OpenFreeMap's style, sprites, and fonts (`StaleWhileRevalidate`).
-  `src/main.ts` registers it, checks for a new version whenever the app comes to the foreground and every hour,
-  and reloads into a new version once it's installed.
+  `src/update.ts` registers it, and checks for a new version whenever the app comes to the foreground and every hour.
+  Once one is installed, the app says "New version available." under the panels, with a "Reload" button;
+  otherwise the new version waits until every open copy of the app is closed.
 
 ## Routing
 

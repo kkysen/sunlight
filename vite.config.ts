@@ -71,7 +71,7 @@ export default defineConfig({
   plugins: [
     versionFile(),
     VitePWA({
-      registerType: "autoUpdate",
+      // `src/update.ts` registers the service worker, and offers new versions.
       injectRegister: false,
       // `globPatterns` already precaches the icons.
       includeManifestIcons: false,
@@ -99,11 +99,7 @@ export default defineConfig({
         ],
       },
       workbox: {
-        // `registerType: "autoUpdate"` only turns these on with the plugin's own registration,
-        // not with `injectRegister: false`. Without them a new version waits
-        // until every open copy of the app is closed, which an installed app rarely is,
-        // so `src/main.ts` never saw it activate and never reloaded into it.
-        skipWaiting: true,
+        // So the tiles loaded on the first visit are cached, not just those after the app is reopened.
         clientsClaim: true,
         // Precache the app shell only. The building data (about 28 MB) is cached at runtime,
         // tile by tile, as the map needs it.
