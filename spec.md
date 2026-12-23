@@ -43,7 +43,7 @@ using MapLibre GL JS.
   Cloud cover doesn't change which route is chosen or the "Flexible by" comparison.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`,
-  with a hash of each in its URL in the manifest, so installed apps get new ones;
+  with a hash of each in its URL in the manifest and `index.html`, so installed apps and browser tabs get new ones;
   the sun in it is a photo by NASA's Solar Dynamics Observatory, in the public domain),
   and a service worker that precaches the app shell (never `data/`, and never `version.json`, see "Deployment").
   At runtime it caches building, walking, and tree tiles (`CacheFirst`, 300 entries each, 90 days),

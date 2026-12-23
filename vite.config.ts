@@ -38,12 +38,23 @@ function commitTime(): string | undefined {
 }
 
 /**
- * An icon's URL in the manifest, with a hash of the icon,
- * since Chrome only updates an installed app's icon if its URL changes.
+ * An icon's URL, with a hash of the icon, since Chrome only updates an installed app's icon if its URL changes,
+ * and browsers keep showing the tab icon they saved for a URL.
  */
 function iconUrl(name: string): string {
   const hash = createHash("sha256").update(readFileSync(`public/${name}`)).digest("hex");
   return `${name}?v=${hash.slice(0, 16)}`;
+}
+
+/** Gives the icons `index.html` links to their {@link iconUrl}s. */
+function versionIconLinks(): Plugin {
+  return {
+    name: "sunlight-version-icon-links",
+    transformIndexHtml(html) {
+      return html.replace(/(<link rel="(?:icon|apple-touch-icon)" href="\/sunlight\/)([^"]+)"/g,
+        (_link, start: string, name: string) => `${start}${iconUrl(name)}"`);
+    },
+  };
 }
 
 /**
@@ -80,6 +91,7 @@ export default defineConfig({
   worker: { format: "es" },
   plugins: [
     versionFile(),
+    versionIconLinks(),
     VitePWA({
       // `src/update.ts` registers the service worker, and offers new versions.
       injectRegister: false,
