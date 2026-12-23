@@ -15,7 +15,7 @@ import {
   type RouteMode,
 } from "./route";
 import { createProjection } from "./projection";
-import { buildingBases, treeBases, walkGroundFor, type WalkGround } from "./ground";
+import { bridgeChainNodes, buildingBases, treeBases, walkGroundFor, type WalkGround } from "./ground";
 import { isSunUp, type FootprintCache } from "./shadow";
 import { createShadowIndex, type IndexTerrain, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
@@ -394,7 +394,7 @@ export async function planRoute(
   const shadeTiles = prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
   if (terrain !== null && buildings !== null) {
     const terrainStartMs = performance.now();
-    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices), walkMemo.field);
+    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices), { graph, edges: usable.edges }, walkMemo.field);
     walkMemo.field = planTerrain?.field ?? null;
     t.terrainMs = performance.now() - terrainStartMs;
     t.terrainTiles = planTerrain?.tiles ?? 0;
@@ -660,6 +660,9 @@ function terrainKey(x: number, y: number): number {
  * and the tiles high enough to shade `area` themselves.
  * Null when no terrain under `area` could be read: the plan's shadows are then flat.
  * A tile that fails to load leaves its ground unknown, and what stands there casts its flat shadow.
+ * With `streets`, the ones the plan can use, the terrain under both ends of their bridges is read too, wherever they are,
+ * since a bridge's height is taken from its ends, and a bridge lower than the area's ground lowers the floor.
+ * So all the ground the plan reads is loaded where there is any, and a field with more tiles gives the same plan.
  * `previous`, an earlier plan's field, is used again when it has every tile read, with all that was worked out on it.
  */
 export async function loadPlanTerrain(
@@ -668,6 +671,7 @@ export async function loadPlanTerrain(
   trees: TreeData | null,
   area: Bounds,
   suns: readonly SunPosition[],
+  streets: { graph: WalkGraph; edges: readonly number[] } | null = null,
   previous: TerrainField | null = null,
 ): Promise<PlanTerrain | null> {
   const listed = new Map(terrain.manifest.tiles.map((tile) => [terrainKey(tile.x, tile.y), tile]));
@@ -687,6 +691,12 @@ export async function loadPlanTerrain(
       under.push({ x, y });
     }
   }
+  if (streets !== null) {
+    const { graph, edges } = streets;
+    for (const node of bridgeChainNodes(graph, edges)) {
+      under.push({ x: Math.floor((graph.nodeX[node] ?? 0) / TILE_UNITS), y: Math.floor((graph.nodeY[node] ?? 0) / TILE_UNITS) });
+    }
+  }
   await load(under);
   // Grid Y grows southward.
   const floor = new TerrainField(loaded.values()).rangeIn({
@@ -698,8 +708,9 @@ export async function loadPlanTerrain(
   if (floor === null) {
     return null;
   }
-  const floorM = floor.minM;
   let field = new TerrainField(loaded.values());
+  const deckM = streets === null ? Infinity : walkGroundFor(streets.graph, field).lowestDeckM(streets.edges);
+  const floorM = Math.min(floor.minM, deckM);
   const reach: ReachTerrain = {
     floorM,
     tileTopM: (x, y) => {
@@ -712,7 +723,7 @@ export async function loadPlanTerrain(
   // Ground high enough to shade the area itself, taken as something of no height standing on each tile's highest ground.
   const hills = {
     maxHeightM: 0,
-    tiles: terrain.manifest.tiles.map(({ x, y }) => ({ x, y, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS })),
+    tiles: terrain.manifest.tiles.map(({ x, y }) => ({ x, y, minX: 0, minY: 0, maxX: TILE_UNITS - 1, maxY: TILE_UNITS - 1 })),
   };
   const shading = new Map<number, { x: number; y: number }>();
   for (const sun of suns) {
@@ -721,11 +732,16 @@ export async function loadPlanTerrain(
       ...tilesReaching(buildings.manifest, area, sun, MAX_DRAWN_SHADOW_M, reach),
       ...(trees === null ? [] : tilesReaching(treeReachManifest(trees), area, sun, MAX_DRAWN_SHADOW_M, reach)),
     ];
-    for (const { x, y } of reaching) {
-      shading.set(terrainKey(x, y), { x, y });
+    for (const tile of reaching) {
+      // A building that pokes into the next tile over stands on that tile's ground too.
+      for (let y = tile.y + Math.floor(tile.minY / TILE_UNITS); y <= tile.y + Math.floor(tile.maxY / TILE_UNITS); y++) {
+        for (let x = tile.x + Math.floor(tile.minX / TILE_UNITS); x <= tile.x + Math.floor(tile.maxX / TILE_UNITS); x++) {
+          shading.set(terrainKey(x, y), { x, y });
+        }
+      }
     }
   }
   await load(shading.values());
   field = previous !== null && previous.hasAll(loaded.values()) ? previous : new TerrainField(loaded.values());
-  return { field, index: { ground: field, floorM, caster: field }, reach, tiles: loaded.size };
+  return { field, index: { ground: field, floorM, deckM, caster: field }, reach, tiles: loaded.size };
 }

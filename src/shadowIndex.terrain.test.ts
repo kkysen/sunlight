@@ -196,6 +196,23 @@ describe("shadedFractionBetween on terrain", () => {
     expect(30 / t).toBeCloseTo(119.3, 1);
   });
 
+  it("shades a bridge's deck lower than the terrain around it", () => {
+    const ground = new FormulaGround([[0, 20]]);
+    const from: MetricPoint = [45, -3];
+    const to: MetricPoint = [45, 3];
+    const shade = (deckM?: number): number => shadedFractionBetween(
+      from, to,
+      createShadowIndex([rectangle(-10, -10, 10, 10, 10)], sun(270, 20), {
+        reference: REF,
+        terrain: { ground, floorM: 10, ...(deckM === undefined ? {} : { deckM }) },
+      }),
+      10, 10,
+    );
+    // The roof is 20 m over the deck, so its shadow is 54.9 m long there, and 27.5 m on the terrain.
+    expect(shade(10)).toBe(1);
+    expect(shade()).toBe(0);
+  });
+
   it("gives a building on unknown ground, or a stretch with unknown ends, its flat shadow", () => {
     const unknown = new FormulaGround([[0, 40], [50, 15]], 0, -20);
     const building = rectangle(-30, -10, -10, 10, 20);

@@ -76,6 +76,11 @@ export interface IndexTerrain {
    * it bounds how far a shadow can reach, which keeps the boxes short where the ground below is higher.
    */
   floorM: number;
+  /**
+   * The lowest bridge among those stretches, which may be lower than the terrain around it (its height is taken from its ends);
+   * absent when there is none. `floorM` is no higher.
+   */
+  deckM?: number;
   /** The terrain to cast its own shadow, for loaded tiles; absent to leave it out. */
   caster?: TerrainField;
 }
@@ -240,7 +245,7 @@ function gridBox(projection: LocalProjection, minX: number, minY: number, maxX: 
 /**
  * The lowest ground a shadow from the box `minX` to `maxY` (local meters), reaching up to `reachM` along `(dx, dy)`, can fall on:
  * the terrain's lower bound over the box swept that far (`lowestIn`), less {@link PROFILE_TOLERANCE_M} (a walk's ground is linear between breakpoints
- * within that of the terrain), but never below `floorM`, the lowest ground any stretch queried has.
+ * within that of the terrain) or the lowest bridge's deck, but never below `floorM`, the lowest ground any stretch queried has.
  * A point it shades is no farther than `reachM` (which assumes `floorM`), so it is inside that swept box, on ground this low or higher.
  */
 function lowestGround(
@@ -258,7 +263,7 @@ function lowestGround(
     box.maxX + Math.max(0, reachM * dx),
     box.maxY + Math.max(0, reachM * dy),
   ));
-  return Number.isNaN(lowM) ? terrain.floorM : Math.max(terrain.floorM, lowM - PROFILE_TOLERANCE_M);
+  return Number.isNaN(lowM) ? terrain.floorM : Math.max(terrain.floorM, Math.min(lowM - PROFILE_TOLERANCE_M, terrain.deckM ?? Infinity));
 }
 
 /**

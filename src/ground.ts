@@ -154,6 +154,20 @@ export class WalkGround {
     return profile;
   }
 
+  /** The lowest known height of any bridge among `edges`, or `Infinity` without one. */
+  lowestDeckM(edges: readonly number[]): number {
+    let lowestM = Infinity;
+    for (const edge of edges) {
+      if (this.isBridge(edge)) {
+        // Linear in between.
+        for (const heightM of this.profile(edge).heightM) {
+          lowestM = heightM < lowestM ? heightM : lowestM;
+        }
+      }
+    }
+    return lowestM;
+  }
+
   private checkNode(node: number): void {
     if (!(node >= 0 && node < this.nodeCount)) {
       throw new RangeError(`node ${node} is not one of the ${this.nodeCount} this WalkGround was built with (use walkGroundFor after addEndpoints)`);
@@ -445,6 +459,29 @@ function popMin(heap: Array<[number, number]>): [number, number] {
     heap[i] = lastItem;
   }
   return top;
+}
+
+/**
+ * The nodes of every bridge chain that any of `edges` is part of (see {@link WalkGround}), ends included:
+ * the ground of those edges is known only with the terrain under all of these.
+ */
+export function bridgeChainNodes(graph: WalkGraph, edges: readonly number[]): number[] {
+  const isBridge = (edge: number): boolean => ((graph.edgeFlags[edge] ?? 0) & WALK_FLAGS.bridge) !== 0;
+  const nodes = new Set<number>();
+  for (const edge of edges) {
+    if (isBridge(edge)) {
+      nodes.add(graph.edgeA[edge] ?? 0).add(graph.edgeB[edge] ?? 0);
+    }
+  }
+  // Nodes added while iterating are visited too.
+  for (const node of nodes) {
+    for (const edge of graph.adjacency[node] ?? []) {
+      if (isBridge(edge)) {
+        nodes.add(graph.edgeA[edge] ?? 0).add(graph.edgeB[edge] ?? 0);
+      }
+    }
+  }
+  return [...nodes];
 }
 
 const walkGroundCache = new WeakMap<WalkGraph, WeakMap<TerrainField, WalkGround>>();

@@ -93,7 +93,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   With the terrain (from `data/terrain/`, when it loads), shadows fall in 3D (see "In 3D, for routing" below):
   the worker reads the terrain tiles under the walk's area, whose lowest ground bounds how far shadows reach down onto it,
   and under every building and tree tile whose shadows can reach it, lengthened by their ground's drop to that lowest ground
-  (`loadPlanTerrain`, `ReachTerrain` in `src/tileSource.ts`).
+  (`loadPlanTerrain`, `ReachTerrain` in `src/tileSource.ts`),
+  and under both ends of every bridge the walk can use, however far, since a bridge's height comes from its ends.
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
   then bisects `w` (at most 7 A* runs in all),
   keeping the route with the most sun or shade within the allowed detour.
