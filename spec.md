@@ -95,8 +95,12 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   and under every building and tree tile whose shadows can reach it, lengthened by their ground's drop to that lowest ground
   (`loadPlanTerrain`, `ReachTerrain` in `src/tileSource.ts`).
 - **Detour:** after the shortest route, `chooseRoute` tries a large `w`,
-  then bisects `w` (at most 6 A* runs in all),
+  then bisects `w` (at most 7 A* runs in all),
   keeping the route with the most sun or shade within the allowed detour.
+  The walking distances from the start and to the end (`routeBounds`) rule out every edge
+  that no route within the detour can take, and the distance to the end is the A* heuristic.
+  When the large `w`'s route is too long, it also tries that `w` dropping each path as soon as it's too long to finish within the detour (`strict`),
+  which finds routes right at the limit that the bisection stops short of.
 - **Worker** (`src/routePlanner.ts`, `src/routeWorker.ts`): routing runs off the main thread,
   keeping only the newest request.
   With the sun down or no building data, it routes by length and says so.

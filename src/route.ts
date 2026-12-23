@@ -277,6 +277,11 @@ class Heap {
     return this.nodes.length;
   }
 
+  /** The smallest key, of the node {@link pop} would return. */
+  get topKey(): number {
+    return this.keys[0] ?? Infinity;
+  }
+
   push(node: number, key: number): void {
     let i = this.nodes.length;
     this.nodes.push(node);
@@ -328,11 +333,66 @@ function penalty(mode: RouteMode, shade: number): number {
   return mode === "sun" ? shade : 1 - shade;
 }
 
+/** What {@link findRoute} may rule nodes out by. */
+export interface RouteBounds {
+  /** Per node, the walking distance from the start, and to the end, in meters (`Infinity` where unreachable). */
+  fromStartM: Float64Array;
+  toEndM: Float64Array;
+  /** The longest route wanted, in meters. */
+  maxLengthM: number;
+}
+
+/** The walking distance from `source` to every node within `limitM` (`Infinity` for the rest). */
+export function walkingDistances(graph: WalkGraph, source: number, limitM = Infinity): Float64Array {
+  const distances = new Float64Array(graph.nodeX.length).fill(Infinity);
+  const heap = new Heap();
+  distances[source] = 0;
+  heap.push(source, 0);
+  while (heap.size > 0) {
+    const key = heap.topKey;
+    const node = heap.pop();
+    if (key > (distances[node] as number)) {
+      continue;
+    }
+    const edges = graph.adjacency[node] ?? [];
+    for (let i = 0; i < edges.length; i++) {
+      const edge = edges[i] as number;
+      const a = graph.edgeA[edge] as number;
+      const next = a === node ? graph.edgeB[edge] as number : a;
+      const distance = key + (graph.edgeLengthM[edge] as number);
+      if (distance <= limitM && distance < (distances[next] as number)) {
+        distances[next] = distance;
+        heap.push(next, distance);
+      }
+    }
+  }
+  return distances;
+}
+
+/** The {@link RouteBounds} of routes from `start` to `end` of at most `maxLengthM`. */
+export function routeBounds(graph: WalkGraph, start: number, end: number, maxLengthM: number): RouteBounds {
+  // A little slack, so float noise never rules out a route of exactly the longest length.
+  const limitM = maxLengthM + 1e-6;
+  return {
+    fromStartM: walkingDistances(graph, start, limitM),
+    toEndM: walkingDistances(graph, end, limitM),
+    maxLengthM: limitM,
+  };
+}
+
 /**
  * A* from `start` to `end`, each edge costing `length * (1 + weight * penalty)`,
  * with its shade taken in the slice at which the walk reaches it
  * (from the length walked along the best path so far).
- * Straight-line distance is the heuristic: no edge costs less than its length.
+ * The heuristic is the walking distance left (`bounds.toEndM`, see {@link walkingDistances}): no edge costs less than its length.
+ * Being exact for the length alone, it is never lower than a straight line, so fewer edges are reached and shaded.
+ * Any heuristic like that finds the same route (but for ties), since a node's best path doesn't depend on it.
+ * Edges that no route of `bounds.maxLengthM` or less can take are skipped,
+ * so a route that comes out longer than that is one the search without `bounds` would also find too long.
+ * With `strict`, an edge is also skipped where the best path to it is already too long to finish in time.
+ * The route found is then always short enough (each path kept can still finish by the shortest way),
+ * but not always the cheapest that is: a shorter path that a cheaper one displaced is not taken up again.
+ * Without `bounds`, the heuristic is the straight line, and no node is skipped.
  */
 export function findRoute(
   graph: WalkGraph,
@@ -341,6 +401,8 @@ export function findRoute(
   mode: RouteMode,
   weight: number,
   shade: EdgeShade,
+  bounds: RouteBounds | null = null,
+  strict = false,
 ): Route | null {
   const n = graph.nodeX.length;
   const cost = new Float64Array(n).fill(Infinity);
@@ -349,8 +411,9 @@ export function findRoute(
   const done = new Uint8Array(n);
   const endX = graph.nodeX[end] ?? 0;
   const endY = graph.nodeY[end] ?? 0;
-  const heuristic = (node: number): number =>
-    Math.hypot((graph.nodeX[node] ?? 0) - endX, (graph.nodeY[node] ?? 0) - endY) * graph.metersPerUnit;
+  const heuristic = (node: number): number => bounds !== null
+    ? bounds.toEndM[node] as number
+    : Math.hypot((graph.nodeX[node] ?? 0) - endX, (graph.nodeY[node] ?? 0) - endY) * graph.metersPerUnit;
   const heap = new Heap();
   cost[start] = 0;
   heap.push(start, heuristic(start));
@@ -373,6 +436,12 @@ export function findRoute(
         continue;
       }
       const length = graph.edgeLengthM[edge] ?? 0;
+      if (bounds !== null) {
+        const walkedM = strict ? nodeWalked : bounds.fromStartM[node] as number;
+        if (walkedM + length + (bounds.toEndM[next] as number) > bounds.maxLengthM) {
+          continue;
+        }
+      }
       const edgeCost = weight === 0 ? length : length * (1 + weight * penalty(mode, shade(edge, slice)));
       const nextCost = nodeCost + edgeCost;
       if (nextCost < (cost[next] ?? Infinity)) {
@@ -434,7 +503,9 @@ export interface RouteChoice {
  * whose length is at most `1 + detour` times the shortest's.
  * Tries the largest weight, then bisects the weight between the largest within the detour
  * and the smallest beyond it, keeping the best route within the detour.
+ * When the largest weight's route is too long, it's also tried `strict` (see {@link findRoute}).
  * `checkpoint` runs between A* runs; when it resolves true, the search is abandoned (returns null).
+ * `knownBounds`, when given, are the {@link routeBounds} for this detour, for a caller that made them already.
  */
 export async function chooseRoute(
   graph: WalkGraph,
@@ -444,6 +515,7 @@ export async function chooseRoute(
   detour: number,
   shade: EdgeShade,
   checkpoint: () => Promise<boolean> = () => Promise.resolve(false),
+  knownBounds: RouteBounds | null = null,
 ): Promise<RouteChoice | null> {
   const shortest = findRoute(graph, start, end, mode, 0, shade);
   if (shortest === null) {
@@ -454,6 +526,7 @@ export async function chooseRoute(
     return best;
   }
   const maxLengthM = shortest.lengthM * (1 + detour);
+  const bounds = knownBounds ?? routeBounds(graph, start, end, maxLengthM);
   const share = (route: Route): number => (route.lengthM === 0 ? 0 : route.targetM / route.lengthM);
   let low = 0;
   let high = MAX_WEIGHT;
@@ -463,7 +536,7 @@ export async function chooseRoute(
     if (await checkpoint()) {
       return null;
     }
-    const route = findRoute(graph, start, end, mode, weight, shade);
+    const route = findRoute(graph, start, end, mode, weight, shade, bounds);
     runs += 1;
     if (route === null) {
       break;
@@ -478,6 +551,14 @@ export async function chooseRoute(
       low = weight;
     } else {
       high = weight;
+      if (step === 0) {
+        // A route right at the longest length, which the bisection's may stop well short of.
+        const strict = findRoute(graph, start, end, mode, weight, shade, bounds, true);
+        runs += 1;
+        if (strict !== null && share(strict) > share(best.route)) {
+          best = { route: strict, shortest, weight, runs };
+        }
+      }
     }
   }
   return { ...best, runs };
