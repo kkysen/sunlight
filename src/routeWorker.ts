@@ -61,8 +61,13 @@ function startLoading(): {
 }
 void startLoading().walk.catch(() => undefined);
 
-/** The last walk's graph and shade, for planning it again with other settings. */
+/**
+ * The last walk's graph and shade, for planning it again with other settings,
+ * dropped after {@link MEMO_IDLE_MS} without a request: a 5 km walk's takes 110 to 250 MB.
+ */
 const memo = emptyMemo();
+const MEMO_IDLE_MS = 60 * 1000;
+let memoTimer: ReturnType<typeof setTimeout> | undefined;
 
 let latest: RouteRequest | null = null;
 let running = false;
@@ -97,6 +102,7 @@ async function run(): Promise<void> {
     return;
   }
   running = true;
+  clearTimeout(memoTimer);
   try {
     while (latest !== null) {
       const request = latest;
@@ -115,6 +121,9 @@ async function run(): Promise<void> {
     }
   } finally {
     running = false;
+    memoTimer = setTimeout(() => {
+      memo.walk = null;
+    }, MEMO_IDLE_MS);
   }
 }
 
