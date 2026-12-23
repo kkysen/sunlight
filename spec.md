@@ -79,7 +79,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   with one shadow index per 10 minutes of walking (at most 12).
   Each index has every building whose shadow (up to 1000 m) may reach an edge that a route within the detour can have got to by then
   (`StreetCover` and `usableEdges` in `src/streetCover.ts`, by strips 16 m wide along the shadows),
-  and likewise every street tree (from `data/trees/`, when it loads).
+  and likewise every tree (from `data/trees/`, when it loads).
   A stretch in a building's shadow counts as fully shaded;
   elsewhere, a stretch under trees counts as the share of sun they block together on that date,
   `1 - product(1 - opacity)` (see "Leaves" below), so a bare tree in winter half shades it.
@@ -179,7 +179,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Tree shade:** the same worker loads `data/trees/` (`src/treeTiles.ts`) and unions the shadows
   of the trees that reach the view, one group per opacity (`mergedTreeShadows`),
   for at most 6,000 trees, the ones with the largest crowns when more are in view
-  (a zoom-15 view holds about 1,100 in Midtown and 4,700 in Park Slope).
+  (a zoom-15 view holds about 1,800 in Midtown, and over 6,000 in Park Slope and by large parks).
   The map draws them under the building shadows, in the same color
   at 0.2 times the share of sun they block (building shadows are at 0.3):
   about 0.19 in full leaf and 0.1 under bare branches, so they're faint from late November to mid-April.
@@ -353,15 +353,23 @@ Tiles are published as `walk-tiles.tar.gz` on the same data release.
 
 `pipeline/tree_download.py` and `pipeline/tree_build.py` turn NYC Parks' Forestry Tree Points
 (dataset `hn5i-inap`, the live inventory, updated every two weeks)
-into crowns in the same zoom-15 tiles; see [`pipeline/TREES.md`](pipeline/TREES.md).
+into crowns in the same zoom-15 tiles,
+and `pipeline/canopy_*.py` add the trees everywhere else (parks, backyards, and campuses),
+found in NYC's 2017 LiDAR; see [`pipeline/TREES.md`](pipeline/TREES.md).
 
-- **Trees:** standing trees only (not stumps or dead trees), with a trunk diameter:
+- **Inventoried trees:** standing trees only (not stumps or dead trees), with a trunk diameter:
   886,159, mostly street trees plus some in parks, 19,608 of them evergreen.
 - **Crowns:** an ellipsoid from the trunk diameter and species,
   by the USDA Forest Service's Urban Tree Database equations for street trees measured in Queens
   (21 species, else the genus's, else a pooled fit): a radius, a base height, and a top height.
+- **Trees from LiDAR:** 2,015,124 crowns the inventory doesn't have,
+  split out of the canopy's heights where the city's 2017 land cover says there are trees, all taken as deciduous.
+  Central Park gets 20,984; its Conservancy counts 18,000.
 - **Format (`SLT1`):** trunk position, crown radius, base, and vertical extent in decimeters, and evergreen or not.
-- **Size:** 1,007 tiles, 7.2 MB (5.4 MB gzipped), median tile 7.5 KB.
+- **Size:** 1,116 tiles, 23.6 MB (20.0 MB gzipped), median tile 21 KB.
+- **Cost** of the added trees: planning a walk through Central Park takes 1.4 to 2.1 times the instructions,
+  and one by Morningside Park 1.1 times.
+  A map view's tree shadows take 1.5 to 2.2 times as long, up to the 6,000 trees drawn.
 
 Tiles are published as `tree-tiles.tar.gz` on the same data release.
 

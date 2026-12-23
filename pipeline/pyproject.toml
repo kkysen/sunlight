@@ -3,7 +3,13 @@ name = "sunlight-pipeline"
 version = "0.1.0"
 requires-python = "==3.15.*"
 dependencies = [
+    "laspy==2.7.0",
+    "lazrs==0.9.0",
     "numpy==2.5.5",
     "osmium==4.3.2",
+    "pyproj==3.8.0",
+    "rasterio==1.5.2",
+    "scikit-image==0.27.0rc1",
+    "scipy==1.18.1",
     "shapely==2.2.0",
 ]

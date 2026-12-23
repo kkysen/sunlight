@@ -107,20 +107,8 @@ which a phone handles in well under a second.
       Bridge and tunnel edges (the walking graph's `bridge` and `tunnel` flags) must not take their ground height from the terrain tiles:
       the DEM is topobathymetric, so it reads the water below a bridge, down to about -15 m in the East River.
       Built, for routing and the map (see [`spec.md`](spec.md)).
-   3. **Open-area trees:** crowns found in NYC's 2017 classified LiDAR point cloud
-      (NYC Open Data `7sc8-jtbz`, flown May 2017, about half leaf-off, 10.75 first returns per m²)
-      everywhere outside building footprints, not just parks: parks, backyards, campuses.
-      The point cloud has no vegetation or building classes, only ground,
-      so canopy height is the highest return minus the ground, with our footprints masked out,
-      split into crowns (position, radius, top, and base if the returns show it),
-      dropping crowns already covered by inventoried trees, all treated as deciduous,
-      and written into the existing tree tiles.
-      The 109 GB zip stores its 1,894 LAZ tiles uncompressed,
-      so each (about 58 MB) is fetched by HTTP range request, processed, and deleted.
-      Crown splitting is checked against known counts:
-      the Central Park Conservancy's 18,000 trees,
-      and Ma et al. 2023's segmentation (<https://doi.org/10.1038/s41597-023-02000-w>, 217/ha in Morningside Park),
-      used only to cross-check since its data has no stated license.
+   3. **Open-area trees:** crowns everywhere outside building footprints, not just parks, from NYC's 2017 LiDAR.
+      Built (see [`pipeline/TREES.md`](pipeline/TREES.md)); the data release with them isn't published yet.
 
 ## Later
 

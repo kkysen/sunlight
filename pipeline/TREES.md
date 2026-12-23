@@ -1,6 +1,6 @@
-# Street tree pipeline
+# Tree pipeline
 
-Turns NYC Parks' tree inventory into small binary tiles of tree crowns,
+Turns NYC Parks' tree inventory, and the trees the 2017 LiDAR shows everywhere else, into small binary tiles of tree crowns,
 which the app fetches around a view or a walk to add tree shade to building shade.
 It shares the building tiles' tile scheme, coordinate grid, and varints ([`README.md`](README.md)).
 
@@ -10,8 +10,13 @@ It shares the building tiles' tile scheme, coordinate grid, and varints ([`READM
 cd pipeline
 S=../.scratch/trees
 uv run python tree_download.py $S/raw                    # about 90 MB of CSV, resumable
-uv run python tree_build.py $S/raw $S/tiles $S/debug     # tiles and manifest.json in $S/tiles, about 10 s
-uv run python -m unittest tree_test                      # crown model and format round trip
+uv run python tree_build.py $S/raw $S/street $S/debug    # the inventory's tiles, about 10 s
+L=../.scratch/lidar                                      # with the two zips of "Trees from LiDAR" below
+uv run python canopy_raster.py $L/TopoBathymetric_Classified_LAZ.zip $L/canopy --workers 4  # 5.8 GB, about 1 h, resumable
+uv run python canopy_cover.py $L/Land_Cover.zip $L/cover          # 0.5 GB, about 7 min
+uv run python canopy_crowns.py $L/canopy $L/cover $L/crowns       # about 11 min
+uv run python canopy_merge.py $S/street $L/crowns ../.scratch/buildings/tiles $S/tiles $S/debug  # the served tiles, about 3 min
+uv run python -m unittest tree_test canopy_test          # crown model, format round trip, and crown splitting
 uv run python measure.py $S/tiles                        # raw and gzip sizes
 tar -czf $S/tree-tiles.tar.gz -C $S/tiles .              # the data release's `tree-tiles.tar.gz`
 ```
@@ -45,6 +50,45 @@ genus fallbacks, a pooled fit for everything else (158,171 trees, 18%),
 and which genera are evergreen (19,608 trees).
 A median tree's crown is 3.5 m in radius and its top 9.1 m up;
 the largest are 16.5 m and 34.2 m.
+
+## Trees from LiDAR
+
+The inventory has few of the trees in parks, and none in backyards or on campuses.
+Those come from the LiDAR the terrain is made from ([`TERRAIN.md`](TERRAIN.md)), flown in May 2017 with leaves about half out:
+
+- the classified point cloud, `TopoBathymetric_Classified_LAZ.zip` (109 GB, NYC Open Data `7sc8-jtbz`),
+  1,894 LAZ tiles of 2,500 by 2,500 ft with about 35 returns per m², read inside the zip,
+- the 6 in land cover made from the same flight, `Land_Cover.zip` (1.3 GB, NYC Open Data `he6d-2qns`),
+  whose "Tree Canopy" class says what is a tree. The point cloud has no class for vegetation,
+  and elevated tracks and scaffolds let pulses through as leaves do.
+  It unpacks to 98 GB, so it's streamed, not unpacked.
+
+The steps:
+
+1. **Heights** (`canopy_raster.py`): in cells of 1.5625 ft (0.476 m), the highest return above the ground,
+   which is the mean ground return of each cell, filled from the nearest one, from 2 to 45 m.
+2. **Mask** (`canopy_cover.py`): the canopy class at each cell's middle.
+3. **Crowns** (`canopy_crowns.py`): a crown's top is the highest point within 2 m plus 0.12 m per meter of its height,
+   and a watershed gives each canopy cell to a top.
+   A crown becomes an ellipsoid of the same area at the middle of its cells,
+   from the height a tenth of its returns are below up to its highest cell.
+   Strips under 2.4 m wide that stand over 5 m above what's beside them are flattened to it first: walls seen past a tree's edge.
+   Crowns under 3 m high or 7 m² are left out.
+   Tiles are split with 19 m of their neighbors around them, and each keeps the crowns whose middle it holds.
+4. **Merge** (`canopy_merge.py`): crowns the inventory already has are left out
+   (their middle is under an inventoried tree's crown, or an inventoried trunk is within their radius),
+   and those over 41 m, about the height of the city's tallest known tree, or in a building's footprint.
+
+Of 2,854,699 crowns, 787,153 are in the inventory, 51,991 in buildings, and 431 too tall, which adds 2,015,124 trees.
+The crowns cover 164 km², and the land cover's canopy 173 km².
+
+**Check:** Central Park gets 20,984 crowns, where the Central Park Conservancy says it has 18,000 trees;
+Ma et al. 2023 (<https://doi.org/10.1038/s41597-023-02000-w>) segmented 58,784 there from older LiDAR.
+Morningside Park gets 1,065 (Ma et al.: 2,668).
+Large crowns are sometimes split in two, which hardly changes their shade.
+
+**Limits:** all are taken as deciduous, since nothing here tells an evergreen,
+and trees cut down or planted since 2017 are wrong unless the inventory has them.
 
 ## Tiles
 
@@ -84,7 +128,7 @@ and content bounds (`minX`, `minY`, `maxX`, `maxY`, tile-local grid units) cover
 
 ## Size
 
-From `measure.py` on the 2026-11-28 build: 1,007 tiles, 7.2 MB (5.4 MB gzipped), about 8 bytes per tree;
-the median tile is 7.5 KB (5.6 KB gzipped) and the largest 41 KB.
-That's about a quarter of the building tiles,
-and `tree-tiles.tar.gz` is 5.0 MB.
+From `measure.py` on the 2026-12-23 build: 1,116 tiles, 23.6 MB (20.0 MB gzipped), about 8 bytes per tree;
+the median tile is 21 KB (17 KB gzipped) and the largest 96 KB,
+and `tree-tiles.tar.gz` is 20 MB.
+The inventory alone was 1,007 tiles and 7.2 MB.
