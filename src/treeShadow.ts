@@ -4,12 +4,10 @@ import {
   convexWinding,
   DEFAULT_MAX_SHADOW_LENGTH_M,
   isSunUp,
+  mergeOutlines,
   shadowDirection,
-  snap,
-  unionAll,
   type MetricRing,
   type MultiPolygonCoordinates,
-  type PolygonClippingPolygon,
   type ShadowOptions,
   type ShadowPiece,
 } from "./shadow";
@@ -203,20 +201,18 @@ export function mergedTreeShadows(
   }
   const reference = options.reference ?? { lng: first.lng, lat: first.lat };
   const projection = createProjection(reference.lng, reference.lat);
-  const groups = new Map<number, PolygonClippingPolygon[]>();
+  const groups = new Map<number, MetricRing[][]>();
   for (const shadow of treeShadows(trees, projection, sun, date, options.maxShadowLengthM)) {
     let group = groups.get(shadow.opacity);
     if (group === undefined) {
       group = [];
       groups.set(shadow.opacity, group);
     }
-    group.push(shadow.piece.rings.map((ring) => ring.map(snap)));
+    group.push(shadow.piece.rings);
   }
   return [...groups].map(([opacity, polygons]) => ({
     opacity,
-    polygons: unionAll(polygons).map((polygon) =>
-      polygon.map((ring) => ring.map(([x, y]) => projection.unproject(x, y))),
-    ),
+    polygons: mergeOutlines(polygons, projection, options.clip),
   }));
 }
 

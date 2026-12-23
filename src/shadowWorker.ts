@@ -72,15 +72,14 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
     return { type: "tooMany", id, buildings: found.buildings.length };
   }
   const start = performance.now();
-  const merged = mergedShadow(found.buildings, sun, { maxShadowLengthM: MAX_DRAWN_SHADOW_M });
+  const options = { maxShadowLengthM: MAX_DRAWN_SHADOW_M, clip: area };
+  const merged = mergedShadow(found.buildings, sun, options);
   // Above `MAX_TREES` the largest crowns are drawn: they shade the most ground.
   // A full sort takes about 22 ms for 89,000 trees in a 4 km wide view of Park Slope.
   const drawnTrees = foundTrees.trees.length > MAX_TREES
     ? [...foundTrees.trees].sort((a, b) => b.radiusM - a.radiusM).slice(0, MAX_TREES)
     : foundTrees.trees;
-  const treeShade: TreeShade[] = mergedTreeShadows(drawnTrees, sun, new Date(dateMs), {
-    maxShadowLengthM: MAX_DRAWN_SHADOW_M,
-  });
+  const treeShade: TreeShade[] = mergedTreeShadows(drawnTrees, sun, new Date(dateMs), options);
   return {
     type: "shadow",
     id,

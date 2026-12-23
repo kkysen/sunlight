@@ -1,7 +1,7 @@
 import { union } from "polygon-clipping";
 import { describe, expect, it, vi } from "vitest";
 import type { Building } from "./buildings";
-import { buildingShadow, buildingShadows, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, safeUnion, shadowOffset, SweptShadow, widenFrameBox } from "./shadow";
+import { buildingShadow, buildingShadows, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, safeUnion, shadowOffset, shadowOutlines, SweptShadow, twiceArea, widenFrameBox } from "./shadow";
 import type { MultiPolygonCoordinates, PolygonClippingPolygon } from "./shadow";
 import type { MetricPoint } from "./projection";
 import type { SunPosition } from "./sun";
@@ -327,6 +327,40 @@ describe("mergedShadow against point sampling", () => {
         }
         // Points within a hair of an edge may differ; anything beyond that is a real error.
         expect(mismatches, `${shape.name} ${JSON.stringify(sunPosition)}`).toBeLessThanOrEqual(2);
+      }
+    }
+  });
+});
+
+describe("shadowOutlines", () => {
+  it("draws a building with one run of walls away from the sun as one polygon, whichever way it winds", () => {
+    for (const ring of [[[0, 0], [10, 0], [10, 10], [0, 10]], [[0, 10], [10, 10], [10, 0], [0, 0]]] satisfies MetricPoint[][]) {
+      const outlines = shadowOutlines(makePiece([ring]), [3, 4], (a, b) => [[a[0] + 3, a[1] + 4], [b[0] + 3, b[1] + 4]]);
+      expect(outlines).toHaveLength(1);
+      expect(Math.abs(twiceArea(outlines[0]?.[0] ?? [])) / 2).toBeCloseTo(100 + 30 + 40, 9);
+    }
+  });
+});
+
+describe("mergedShadow with a clip", () => {
+  it("draws the same shadows inside the box, and nothing outside", () => {
+    const next = random(5);
+    const buildings = SHAPES.map(toBuilding);
+    const [west, south] = projection.unproject(-20, -35);
+    const [east, north] = projection.unproject(45, 25);
+    const inside = (x: number, y: number, polygons: MultiPolygonCoordinates): boolean =>
+      polygons.some((polygon) => insideRings(x, y, polygon.map((ring) => ring.map(([lng, lat]) => projection.project(lng, lat)))));
+    for (const sunPosition of SUNS) {
+      for (const building of buildings) {
+        const whole = merged([building], sunPosition);
+        const cut = mergedShadow([building], sunPosition, { reference: REF, clip: { west, south, east, north } });
+        const polygons = cut.allShade ? [] : cut.polygons;
+        for (let i = 0; i < 300; i++) {
+          const x = (next() - 0.5) * 160;
+          const y = (next() - 0.5) * 160;
+          const within = x > -20 && x < 45 && y > -35 && y < 25;
+          expect(inside(x, y, polygons), `${x}, ${y}`).toBe(within && inside(x, y, whole));
+        }
       }
     }
   });
