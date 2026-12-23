@@ -295,7 +295,7 @@ describe("3D building shade on real data (skipped without local building and ter
   };
 
   /**
-   * Each point, at its time, as a zero-length segment: shaded in 3D (buildings only; the terrain's own shadow is part 5)
+   * Each point, at its time, as a zero-length segment: shaded in 3D (buildings only; the terrain's own shadow is tested in `src/terrainShadow.test.ts`)
    * and on flat ground, as `.scratch/3d-design/ref3d.py` sampled them for the design.
    */
   const cases: Array<{ name: string; lng: number; lat: number; at: string; in3d: number; flat: number }> = [

@@ -1,5 +1,5 @@
 import { heightAlong, type EdgeProfile, type WalkGround } from "./ground";
-import { shadedFractionBetween, type Blocker, type ShadowIndex } from "./shadowIndex";
+import { castsNothing, shadedFractionBetween, type Blocker, type ShadowIndex } from "./shadowIndex";
 import type { ShadowPiece } from "./shadow";
 import { gridToLat, gridToLng } from "./tiles";
 import type { WalkGraph } from "./walkGraph";
@@ -166,8 +166,8 @@ function edgeShade(
   if (index.allShade || ((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
     return 1;
   }
-  // No buildings or trees to cast shade: skip projecting the points.
-  if (index.tree === null && index.treeTree === null) {
+  // Nothing to cast shade: skip projecting the points.
+  if (castsNothing(index)) {
     return 0;
   }
   const profile = index.relief === null ? null : profileOf(edge);

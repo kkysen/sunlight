@@ -255,6 +255,18 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   down to the lowest ground of the walk's area (`floorM`), or if higher, the lowest terrain (less 0.25 m) in its footprint's box swept that far;
   each tree's likewise, from its top.
   Without the terrain, every result is the flat one to the bit.
+- **The ground's own shadow, for routing** (`TerrainShadow` in `src/terrainShadow.ts`):
+  a point is in it when its ray toward the sun passes more than 0.1 m under the terrain within the shadow length cap.
+  The ray starts at the path's ground, or at the terrain where that's higher, so a bridge's deck is above the ground it crosses.
+  Each block of 8 by 8 cells (about 29 m) is first checked as a whole:
+  none of it is shaded when no slope within two blocks is as steep as the sun is high,
+  and no block farther toward the sun is high enough.
+  Only stretches in the other blocks are followed, sampled every half cell (about 1.8 m), with the shadow's edges placed by bisection.
+  A ray moves on by half cells, or farther where it's too high over the ground to meet it sooner at the block's steepest slope,
+  and skips the blocks and tiles it's wholly above.
+  The shaded parts count fully, merged with the buildings', over the trees'.
+  `loadPlanTerrain` also reads the terrain tiles high enough to shade the walk's area.
+  The map doesn't draw these shadows yet.
 - **Tests in 3D** (`src/shadowIndex.terrain.test.ts`, `src/route.test.ts`): against a 3D reference
   (`pointInPrismShadow`, which clips the ray's track against the footprint; `pointUnderCrown`, which scales the crown to a sphere;
   `bisectedFraction`, which bisects each change of a sampled stretch), within 1e-6 of a stretch,

@@ -33,7 +33,7 @@ import {
   type TileCache,
   type TileExtent,
 } from "./tileSource";
-import { gridToLat, gridToLng, latToTileY, lngToTileX } from "./tiles";
+import { gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS } from "./tiles";
 import { shedsForArea, type ShedData } from "./sheds";
 import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, latToGrid, lngToGrid, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
@@ -656,7 +656,8 @@ function terrainKey(x: number, y: number): number {
  * Read the terrain a plan needs, and make its ground: the tiles under `area`, whose lowest ground is the floor
  * that bounds how far shadows can reach down onto it,
  * then the tiles under every building and tree tile whose shadows reach `area` under any of `suns`,
- * lengthened by their highest ground's drop to that floor (for those buildings' and trees' own bases).
+ * lengthened by their highest ground's drop to that floor (for those buildings' and trees' own bases),
+ * and the tiles high enough to shade `area` themselves.
  * Null when no terrain under `area` could be read: the plan's shadows are then flat.
  * A tile that fails to load leaves its ground unknown, and what stands there casts its flat shadow.
  * `previous`, an earlier plan's field, is used again when it has every tile read, with all that was worked out on it.
@@ -708,9 +709,15 @@ export async function loadPlanTerrain(
     buildingBases: (tile) => buildingBases(tile, field),
     treeBases: (tile) => treeBases(tile, field),
   };
+  // Ground high enough to shade the area itself, taken as something of no height standing on each tile's highest ground.
+  const hills = {
+    maxHeightM: 0,
+    tiles: terrain.manifest.tiles.map(({ x, y }) => ({ x, y, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS })),
+  };
   const shading = new Map<number, { x: number; y: number }>();
   for (const sun of suns) {
     const reaching = [
+      ...tilesReaching(hills, area, sun, MAX_DRAWN_SHADOW_M, reach),
       ...tilesReaching(buildings.manifest, area, sun, MAX_DRAWN_SHADOW_M, reach),
       ...(trees === null ? [] : tilesReaching(treeReachManifest(trees), area, sun, MAX_DRAWN_SHADOW_M, reach)),
     ];
@@ -720,5 +727,5 @@ export async function loadPlanTerrain(
   }
   await load(shading.values());
   field = previous !== null && previous.hasAll(loaded.values()) ? previous : new TerrainField(loaded.values());
-  return { field, index: { ground: field, floorM }, reach, tiles: loaded.size };
+  return { field, index: { ground: field, floorM, caster: field }, reach, tiles: loaded.size };
 }

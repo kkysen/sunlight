@@ -20,7 +20,8 @@ import {
 } from "./shadow";
 import type { ShedPolygon } from "./sheds";
 import type { SunPosition } from "./sun";
-import type { Ground, GridBox } from "./terrainTiles";
+import { TerrainShadow } from "./terrainShadow";
+import type { Ground, GridBox, TerrainField } from "./terrainTiles";
 import { TileBuilding, type DecodedTile } from "./tiles";
 import { crownFound, crownInterval, treeShadows, type Crown, type TreeShadow } from "./treeShadow";
 import type { Tree } from "./treeTiles";
@@ -63,6 +64,8 @@ export interface Relief {
   maxShadowLengthM: number;
   /** Per tree shadow, in the same order, its crown, or null for a tree on unknown ground (tested as on flat ground). */
   crowns: ReadonlyArray<Crown | null>;
+  /** The terrain's own shadow, or null to leave it out. */
+  ground: TerrainShadow | null;
 }
 
 /** The ground shadows fall on, for an index in 3D. */
@@ -73,6 +76,8 @@ export interface IndexTerrain {
    * it bounds how far a shadow can reach, which keeps the boxes short where the ground below is higher.
    */
   floorM: number;
+  /** The terrain to cast its own shadow, for loaded tiles; absent to leave it out. */
+  caster?: TerrainField;
 }
 
 export interface ShadowIndexOptions extends ShadowOptions {
@@ -215,7 +220,12 @@ export function createShadowIndex(
     tree: frameIndex(shadows, along),
     treeShadows: trees,
     treeTree: boxIndex(crownBoxes),
-    relief: { tanAltitude, maxShadowLengthM, crowns },
+    relief: {
+      tanAltitude,
+      maxShadowLengthM,
+      crowns,
+      ground: terrain.caster === undefined ? null : new TerrainShadow(terrain.caster, sun, maxShadowLengthM, projection),
+    },
   };
 }
 
@@ -755,6 +765,11 @@ function combinedShade(buildingIntervals: Intervals, treeIntervals: TreeInterval
 const buildingFound = intervals();
 const treeFound: TreeIntervals = { ...intervals(), opacities: [] };
 
+/** Counts a part of a stretch in the terrain's shadow like one in a building's. */
+function addGroundPart(from: number, to: number): void {
+  addInterval(buildingFound, from, to);
+}
+
 /** R-tree hits, collected by {@link collectHit} instead of into a new array per query. */
 let hitBuffer = new Uint32Array(64);
 let hitCount = 0;
@@ -795,6 +810,11 @@ function shadowOf(index: ShadowIndex, footprint: ShadowPiece): BuildingShadow | 
     shadowsByFootprint.set(index, byFootprint);
   }
   return byFootprint.get(footprint);
+}
+
+/** Whether an index has no shadow of any kind, so every stretch is in the sun. */
+export function castsNothing(index: ShadowIndex): boolean {
+  return index.tree === null && index.treeTree === null && (index.relief?.ground ?? null) === null;
 }
 
 /** Whether the intervals, which it merges, cover all of `[0, 1]`. */
@@ -882,7 +902,7 @@ export function shadedFraction(segment: Segment, index: ShadowIndex, zFrom = NaN
   if (index.allShade) {
     return 1;
   }
-  if (index.tree === null && index.treeTree === null) {
+  if (castsNothing(index)) {
     return 0;
   }
   return shadedFractionBetween(
@@ -898,7 +918,8 @@ export function shadedFraction(segment: Segment, index: ShadowIndex, zFrom = NaN
  * {@link shadedFraction} of the segment from `a` to `b`, already in the index's local meters,
  * so a path of many segments projects each of its points once.
  * On an index made with `terrain`, `zA` and `zB` are the ground's elevations at `a` and `b`, linear between them:
- * buildings and trees on known ground then shade it in 3D (see {@link wallIntervals} and `crownInterval`).
+ * buildings and trees on known ground then shade it in 3D (see {@link wallIntervals} and `crownInterval`),
+ * and so does the terrain itself, with a `caster` (see {@link TerrainShadow}).
  * Without them (or `NaN`), every shadow is flat, as is any of a building or tree whose own ground isn't known.
  * A tree whose ground is exactly that of both ends is tested by its flat shadow polygon too,
  * so on level ground the result is the same as on an index without terrain.
@@ -910,7 +931,7 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
     return 1;
   }
   const tree = index.tree;
-  if (tree === null && index.treeTree === null) {
+  if (castsNothing(index)) {
     return 0;
   }
   const [ax, ay] = a;
@@ -966,6 +987,13 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
       if (blocker !== null && shadow.footprint !== undefined) {
         blocker.footprint = shadow.footprint;
       }
+      return 1;
+    }
+  }
+  if (relief !== null && relief.ground !== null) {
+    const before = buildingFound.count;
+    relief.ground.shadedParts(ax, ay, bx, by, zA, degenerate ? zA : zB, addGroundPart);
+    if (buildingFound.count > before && coversAll(buildingFound)) {
       return 1;
     }
   }

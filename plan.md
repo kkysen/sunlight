@@ -106,7 +106,7 @@ which a phone handles in well under a second.
       Routing scores each stretch at its own ground height, and the map draws shadows where they land.
       Bridge and tunnel edges (the walking graph's `bridge` and `tunnel` flags) must not take their ground height from the terrain tiles:
       the DEM is topobathymetric, so it reads the water below a bridge, down to about -15 m in the East River.
-      Routing's buildings and trees are built (see [`spec.md`](spec.md)); the terrain's own shadow, and the map, are left.
+      Routing is built (see [`spec.md`](spec.md)); the map is left.
    3. **Open-area trees:** crowns found in NYC's 2017 classified LiDAR point cloud
       (NYC Open Data `7sc8-jtbz`, flown May 2017, about half leaf-off, 10.75 first returns per m²)
       everywhere outside building footprints, not just parks: parks, backyards, campuses.

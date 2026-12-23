@@ -343,6 +343,15 @@ export class TerrainField implements Ground {
     }
   }
 
+  /** The tile at a tile address, if it's loaded. */
+  tileAt(tx: number, ty: number): DecodedTerrainTile | undefined {
+    return this.tiles.get(tileKey(tx, ty));
+  }
+
+  loadedTiles(): Iterable<DecodedTerrainTile> {
+    return this.tiles.values();
+  }
+
   /** Whether every one of `tiles` (the very same decoded ones) is loaded. */
   hasAll(tiles: Iterable<DecodedTerrainTile>): boolean {
     for (const tile of tiles) {
