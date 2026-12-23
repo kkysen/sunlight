@@ -26,6 +26,81 @@ from tree_crown import crown, species_for
 # and the 0.1% of rows above 51 inches end in values like 244, 830, and 2,427, which are entry errors.
 MAX_DBH_IN = 100
 
+# A tree with what orders it in its tile: its trunk's Morton code, then its ID.
+KeyedTree = tuple[int, int, trf.Tree]
+
+# The street trees' source, in the manifest.
+INVENTORY = {
+    "dataset": "NYC Parks Forestry Tree Points (hn5i-inap)",
+    "url": "https://data.cityofnewyork.us/d/hn5i-inap",
+}
+
+
+def quantiles(a: np.ndarray) -> dict[str, float]:
+    return {str(q): float(a[min(len(a) - 1, int(q * len(a)))]) for q in (0, 0.1, 0.5, 0.9, 0.99, 1)}
+
+
+def write_tiles(out_dir: Path, tiles: dict[tuple[int, int], list[KeyedTree]], source: dict[str, str]) -> dict[str, object]:
+    """Write each tile's trees in order of their keys, and the manifest; returns the crowns' sizes for `stats.json`."""
+    tile_dir = out_dir / str(tf.TILE_ZOOM)
+    # Drop tiles from an earlier build that this one no longer has.
+    shutil.rmtree(tile_dir, ignore_errors=True)
+    manifest_tiles: list[dict[str, int]] = []
+    max_top_dm = 0
+    max_radius_dm = 0
+    radii: list[int] = []
+    tops: list[int] = []
+    for tx, ty in sorted(tiles):
+        trees = [e[2] for e in sorted(tiles[(tx, ty)], key=lambda e: (e[0], e[1]))]
+        data = trf.encode_tile(tx, ty, trees)
+        path = tile_dir / str(tx) / f"{ty}.bin"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+        # Content bounds cover every crown, not just the trunks.
+        per_m = 1 / tf.meters_per_unit(tile_center_lat(tx, ty))
+        ox = tx * tf.TILE_UNITS
+        oy = ty * tf.TILE_UNITS
+        lo_x = min(t.x - ox - math.ceil(t.radius_dm / 10 * per_m) for t in trees)
+        lo_y = min(t.y - oy - math.ceil(t.radius_dm / 10 * per_m) for t in trees)
+        hi_x = max(t.x - ox + math.ceil(t.radius_dm / 10 * per_m) for t in trees)
+        hi_y = max(t.y - oy + math.ceil(t.radius_dm / 10 * per_m) for t in trees)
+        max_top_dm = max(max_top_dm, max(t.base_dm + t.crown_dm for t in trees))
+        max_radius_dm = max(max_radius_dm, max(t.radius_dm for t in trees))
+        radii += [t.radius_dm for t in trees]
+        tops += [t.base_dm + t.crown_dm for t in trees]
+        manifest_tiles.append(
+            {
+                "x": tx,
+                "y": ty,
+                "trees": len(trees),
+                "bytes": len(data),
+                "minX": lo_x,
+                "minY": lo_y,
+                "maxX": hi_x,
+                "maxY": hi_y,
+            }
+        )
+
+    manifest = {
+        "format": "SLT1",
+        "tileZoom": tf.TILE_ZOOM,
+        "coordZoom": tf.COORD_ZOOM,
+        "source": {**source, "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+        "trees": len(radii),
+        "maxTopM": max_top_dm / 10,
+        "maxRadiusM": max_radius_dm / 10,
+        "tiles": manifest_tiles,
+    }
+    out_dir.mkdir(parents=True, exist_ok=True)
+    (out_dir / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
+
+    return {
+        "kept": len(radii),
+        "tiles": len(manifest_tiles),
+        "crown_radius_m_quantiles": quantiles(np.sort(np.array(radii)) / 10),
+        "top_m_quantiles": quantiles(np.sort(np.array(tops)) / 10),
+    }
+
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
@@ -34,7 +109,7 @@ def main() -> None:
     parser.add_argument("debug_dir", type=Path, help="directory for `stats.json`")
     args = parser.parse_args()
 
-    tiles: dict[tuple[int, int], list[tuple[int, int, trf.Tree]]] = {}
+    tiles: dict[tuple[int, int], list[KeyedTree]] = {}
     dropped: collections.Counter[str] = collections.Counter()
     equations: collections.Counter[str] = collections.Counter()
     rows = 0
@@ -83,78 +158,13 @@ def main() -> None:
         kept = sum(len(v) for v in tiles.values())
         print(f"{page.name}: {kept} kept, {len(tiles)} tiles, {time.monotonic() - started:.0f} s", flush=True)
 
-    tile_dir = args.out_dir / str(tf.TILE_ZOOM)
-    # Drop tiles from an earlier build that this one no longer has.
-    shutil.rmtree(tile_dir, ignore_errors=True)
-    manifest_tiles: list[dict[str, int]] = []
-    max_top_dm = 0
-    max_radius_dm = 0
-    radii: list[int] = []
-    tops: list[int] = []
-    for tx, ty in sorted(tiles):
-        trees = [e[2] for e in sorted(tiles[(tx, ty)], key=lambda e: (e[0], e[1]))]
-        data = trf.encode_tile(tx, ty, trees)
-        path = tile_dir / str(tx) / f"{ty}.bin"
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
-        # Content bounds cover every crown, not just the trunks.
-        per_m = 1 / tf.meters_per_unit(tile_center_lat(tx, ty))
-        ox = tx * tf.TILE_UNITS
-        oy = ty * tf.TILE_UNITS
-        lo_x = min(t.x - ox - math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        lo_y = min(t.y - oy - math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        hi_x = max(t.x - ox + math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        hi_y = max(t.y - oy + math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        max_top_dm = max(max_top_dm, max(t.base_dm + t.crown_dm for t in trees))
-        max_radius_dm = max(max_radius_dm, max(t.radius_dm for t in trees))
-        radii += [t.radius_dm for t in trees]
-        tops += [t.base_dm + t.crown_dm for t in trees]
-        manifest_tiles.append(
-            {
-                "x": tx,
-                "y": ty,
-                "trees": len(trees),
-                "bytes": len(data),
-                "minX": lo_x,
-                "minY": lo_y,
-                "maxX": hi_x,
-                "maxY": hi_y,
-            }
-        )
-
-    kept = len(radii)
-    manifest = {
-        "format": "SLT1",
-        "tileZoom": tf.TILE_ZOOM,
-        "coordZoom": tf.COORD_ZOOM,
-        "source": {
-            "dataset": "NYC Parks Forestry Tree Points (hn5i-inap)",
-            "url": "https://data.cityofnewyork.us/d/hn5i-inap",
-            "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-        },
-        "trees": kept,
-        "maxTopM": max_top_dm / 10,
-        "maxRadiusM": max_radius_dm / 10,
-        "tiles": manifest_tiles,
-    }
-    args.out_dir.mkdir(parents=True, exist_ok=True)
-    (args.out_dir / "manifest.json").write_text(json.dumps(manifest, separators=(",", ":")) + "\n")
-
-    r = np.sort(np.array(radii)) / 10
-    h = np.sort(np.array(tops)) / 10
-
-    def quantiles(a: np.ndarray) -> dict[str, float]:
-        return {str(q): float(a[min(len(a) - 1, int(q * len(a)))]) for q in (0, 0.1, 0.5, 0.9, 0.99, 1)}
-
+    sizes = write_tiles(args.out_dir, tiles, INVENTORY)
     stats = {
         "rows": rows,
-        "kept": kept,
         "evergreen": evergreen,
         "dropped": dict(dropped),
         "equations": dict(equations.most_common()),
-        "crown_radius_m_quantiles": quantiles(r),
-        "top_m_quantiles": quantiles(h),
-        "tiles": len(manifest_tiles),
+        **sizes,
     }
     args.debug_dir.mkdir(parents=True, exist_ok=True)
     (args.debug_dir / "stats.json").write_text(json.dumps(stats, indent=2) + "\n")
