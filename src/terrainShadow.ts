@@ -12,7 +12,7 @@ import {
   type TerrainField,
 } from "./terrainTiles";
 import { TILE_UNITS } from "./tiles";
-import { latToGrid, lngToGrid, metersPerUnit } from "./walkGraph";
+import { latToGrid, lngToGrid } from "./walkGraph";
 
 /**
  * Shadows the ground casts on itself (a cliff over the park below it), for routing.
@@ -168,7 +168,8 @@ export class TerrainShadow {
     this.blocks = blocks;
     this.rise = Math.tan((sun.altitudeDeg * Math.PI) / 180);
     const [awayX, awayY] = shadowDirection(sun);
-    const unitM = metersPerUnit(projection.refLat);
+    // By the projection's own scale, as the buildings' shadows are, 0.1% from `metersPerUnit`'s.
+    const unitM = 1 / (lngToGrid(projection.unproject(1, 0)[0]) - lngToGrid(projection.refLng));
     // Toward the sun, and grid Y grows southward.
     this.dX = -awayX / unitM;
     this.dY = awayY / unitM;
@@ -293,7 +294,10 @@ export class TerrainShadow {
     return false;
   }
 
-  /** Whether any point on or above a block's ground can be in the terrain's shadow; never false when one is. */
+  /**
+   * Whether any point on or above a block's ground can be in the terrain's shadow.
+   * Never false when one is, but by a step right between two tiles, whose samples there differ only where they were filled for lack of data.
+   */
   private blockPossible(bx: number, by: number): boolean {
     const key = blockKey(bx, by);
     let possible = this.possible.get(key);
