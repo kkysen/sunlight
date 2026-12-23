@@ -1,5 +1,6 @@
 import { createProjection } from "./projection";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp } from "./shadow";
+import type { StreetCover } from "./streetCover";
 import type { SunPosition } from "./sun";
 import {
   checkedDecoder,
@@ -201,7 +202,8 @@ export function treeReachManifest(trees: Pick<TreeData, "manifest">): ReachManif
 
 /**
  * Fetch (or reuse) every tile reaching `area` and pick the trees whose shadows can reach it,
- * with `reach`, lengthened by the ground's drop from their trunk to the area's lowest ground.
+ * with `reach`, lengthened by the ground's drop from their trunk to the area's lowest ground,
+ * and with `cover`, only those whose shadow may reach one of its streets.
  */
 export async function treesForArea(
   data: { manifest: TreeManifest; tiles: TileGetter<DecodedTreeTile> },
@@ -209,6 +211,7 @@ export async function treesForArea(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
   reach?: ReachTerrain,
+  cover?: StreetCover,
 ): Promise<AreaTrees> {
   if (!isSunUp(sun)) {
     return { trees: [], failedTiles: 0 };
@@ -239,7 +242,8 @@ export async function treesForArea(
         east: tree.lng + halfM * lngPerM,
         north: tree.lat + halfM * latPerMeter,
       };
-      if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)) {
+      if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)
+          && (cover === undefined || cover.reaches(box.west, box.south, box.east, box.north, length))) {
         trees.push(tree);
       }
     }

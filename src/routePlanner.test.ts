@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { edgeShadeFromIndexes, SLICE_M } from "./route";
-import { chooseDeparture, edgeArea, prefetchShadeTiles, walkArea } from "./routePlanner";
+import { chooseDeparture, edgeArea, prefetchShadeTiles } from "./routePlanner";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { TileCache, type ManifestTile } from "./tileSource";
 import { decodeTile, gridToLat, gridToLng, TILE_UNITS } from "./tiles";
@@ -123,20 +123,17 @@ describe("edgeShadeFromIndexes with the sun down", () => {
 });
 
 describe("edgeArea", () => {
-  it("grows the walk area to cover an edge poking out of it, so its outer part gets shadows too", () => {
-    const area = walkArea([-73.98, 40.75], [-73.97, 40.76]);
+  it("is the box around just the edges asked for", () => {
     const graph = threeSlices().graph;
-    graph.edgeGeometry = [[
-      lngToGrid(area.west - 0.0002), latToGrid(area.north - 0.001),
-      lngToGrid(area.west + 0.001), latToGrid(area.north + 0.0003),
-    ]];
-    const grown = edgeArea(graph, area);
-    expect(grown.west).toBeCloseTo(area.west - 0.0002, 6);
-    expect(grown.north).toBeCloseTo(area.north + 0.0003, 6);
-    expect(grown.east).toBe(area.east);
-    expect(grown.south).toBe(area.south);
-    graph.edgeGeometry = [];
-    expect(edgeArea(graph, area)).toEqual(area);
+    const box = (west: number, south: number, east: number, north: number): number[] =>
+      [lngToGrid(west), latToGrid(north), lngToGrid(east), latToGrid(south)];
+    graph.edgeGeometry = [box(-73.99, 40.75, -73.98, 40.76), box(-73.985, 40.74, -73.97, 40.755), box(-74.1, 40.6, -73.9, 40.9)];
+    const area = edgeArea(graph, [0, 1]);
+    expect(area?.west).toBeCloseTo(-73.99, 9);
+    expect(area?.south).toBeCloseTo(40.74, 9);
+    expect(area?.east).toBeCloseTo(-73.97, 9);
+    expect(area?.north).toBeCloseTo(40.76, 9);
+    expect(edgeArea(graph, [])).toBeNull();
   });
 });
 

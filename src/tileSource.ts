@@ -1,6 +1,7 @@
 import type { Building } from "./buildings";
 import { createProjection } from "./projection";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp, shadowOffset } from "./shadow";
+import type { StreetCover } from "./streetCover";
 import type { SunPosition } from "./sun";
 import type { Tree } from "./treeTiles";
 import { decodeTile, gridToLat, gridToLng, TILE_UNITS, TILE_ZOOM, type DecodedTile } from "./tiles";
@@ -203,7 +204,8 @@ export function tilesReaching<T extends TileExtent>(
 
 /**
  * Buildings of the tiles whose own shadow (footprint swept by its offset) intersects `area`,
- * with `reach`, lengthened by their base's drop to the area's lowest ground.
+ * with `reach`, lengthened by their base's drop to the area's lowest ground,
+ * and with `cover`, only those whose shadow may reach one of its streets.
  */
 export function buildingsReaching(
   tiles: readonly DecodedTile[],
@@ -211,6 +213,7 @@ export function buildingsReaching(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
   reach?: ReachTerrain,
+  cover?: StreetCover,
 ): Building[] {
   const result: Building[] = [];
   if (!isSunUp(sun)) {
@@ -232,7 +235,8 @@ export function buildingsReaching(
         east: bounds[4 * i + 2] ?? 0,
         north: bounds[4 * i + 3] ?? 0,
       };
-      if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)) {
+      if (intersects(sweep(box, [unitLng * length, unitLat * length]), area)
+          && (cover === undefined || cover.reaches(box.west, box.south, box.east, box.north, length))) {
         result.push(tile.building(i));
       }
     }
@@ -487,6 +491,7 @@ export async function buildingsForArea(
   sun: SunPosition,
   maxShadowLengthM: number = DEFAULT_MAX_SHADOW_LENGTH_M,
   reach?: ReachTerrain,
+  cover?: StreetCover,
 ): Promise<AreaBuildings> {
   const entries = tilesReaching(data.manifest, area, sun, maxShadowLengthM, reach);
   const results = await Promise.allSettled(entries.map((entry) => data.tiles.get(entry.x, entry.y)));
@@ -497,7 +502,7 @@ export async function buildingsForArea(
     }
   }
   return {
-    buildings: buildingsReaching(tiles, area, sun, maxShadowLengthM, reach),
+    buildings: buildingsReaching(tiles, area, sun, maxShadowLengthM, reach, cover),
     tiles: entries.length,
     failedTiles: entries.length - tiles.length,
   };

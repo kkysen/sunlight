@@ -2,19 +2,24 @@ import {
   chooseRoute,
   edgeShadeFromIndexes,
   findRoute,
+  routeBounds,
   routeLine,
   SLICE_M,
+  sliceAt,
   SLICE_S,
   type EdgeShade,
   type Route,
   type ShadeStats,
+  type RouteBounds,
   type RouteChoice,
   type RouteMode,
 } from "./route";
+import { createProjection } from "./projection";
 import { buildingBases, walkGroundFor, type WalkGround } from "./ground";
 import { isSunUp, type FootprintCache } from "./shadow";
 import { createShadowIndex, type IndexTerrain, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
+import { StreetCover, usableEdges } from "./streetCover";
 import { sunPosition, type SunPosition } from "./sun";
 import { GROUND_FLOOR_M, TerrainField, type DecodedTerrainTile, type TerrainData } from "./terrainTiles";
 import {
@@ -166,16 +171,15 @@ export function walkArea(from: [number, number], to: [number, number]): Bounds {
 }
 
 /**
- * `area` grown to cover every edge of `graph`, for loading the buildings that shade it.
- * The graph keeps an edge by its midpoint, so a long edge near the border pokes out of `area`,
- * and its outer part needs the buildings whose shadows reach it too.
+ * The box around `edges` of `graph`, for loading the buildings that shade them, or null when there are none.
  */
-export function edgeArea(graph: WalkGraph, area: Bounds): Bounds {
+export function edgeArea(graph: WalkGraph, edges: readonly number[]): Bounds | null {
   let minX = Infinity;
   let minY = Infinity;
   let maxX = -Infinity;
   let maxY = -Infinity;
-  for (const geometry of graph.edgeGeometry) {
+  for (const edge of edges) {
+    const geometry = graph.edgeGeometry[edge] ?? [];
     for (let i = 0; i + 1 < geometry.length; i += 2) {
       const X = geometry[i] ?? 0;
       const Y = geometry[i + 1] ?? 0;
@@ -186,14 +190,14 @@ export function edgeArea(graph: WalkGraph, area: Bounds): Bounds {
     }
   }
   if (minX > maxX) {
-    return area;
+    return null;
   }
   // Grid Y grows southward.
   return {
-    west: Math.min(area.west, gridToLng(minX)),
-    south: Math.min(area.south, gridToLat(maxY)),
-    east: Math.max(area.east, gridToLng(maxX)),
-    north: Math.max(area.north, gridToLat(minY)),
+    west: gridToLng(minX),
+    south: gridToLat(maxY),
+    east: gridToLng(maxX),
+    north: gridToLat(minY),
   };
 }
 
@@ -258,36 +262,15 @@ export async function planRoute(
     return { type: "none", reason: "No walkable way nearby" };
   }
   const ends = addEndpoints(graph, start, end);
-  const shadeArea = edgeArea(graph, area);
-  const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
   // The slices read mostly the same tiles, often more than the caches hold: keep them for this plan.
   const planTrees = trees === null ? null : { manifest: trees.manifest, tiles: heldTiles(trees.tiles) };
   // Most slices find buildings with the same bounding box, so the same projection: project each footprint once.
   const footprints: FootprintCache = new Map();
+  // One origin for every slice, so they share the footprints.
+  const reference = { lng: centerLng, lat: centerLat };
+  const projection = createProjection(centerLng, centerLat);
   /** The ground, once loaded (before any slice is indexed); null without terrain data. */
   let planTerrain: PlanTerrain | null = null;
-  /** The building and tree shadows of one slice, and the sheds. */
-  const shadowIndex = async (data: BuildingSource, slice: number): Promise<ShadowIndex> => {
-    const sun = sunAt(slice);
-    const buildingsStartMs = performance.now();
-    const reach = planTerrain?.reach;
-    const [found, foundTrees] = await Promise.all([
-      buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach),
-      planTrees === null ? [] : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach).then((areaTrees) => areaTrees.trees),
-    ]);
-    const shadowsStartMs = performance.now();
-    t.buildingsMs += shadowsStartMs - buildingsStartMs;
-    const index = createShadowIndex(found.buildings, sun, {
-      maxShadowLengthM: MAX_DRAWN_SHADOW_M,
-      trees: { trees: foundTrees, date: sliceDate(slice) },
-      sheds: foundSheds,
-      footprints,
-      ...(planTerrain === null ? {} : { terrain: planTerrain.index }),
-    });
-    t.shadowsMs += performance.now() - shadowsStartMs;
-    t.indexes += 1;
-    return index;
-  };
   const lengthOnly = buildings === null ? "noShadowData" : sunUpAtDeparture ? null : "sunDown";
   const shortestStartMs = performance.now();
   t.graphMs = shortestStartMs - startMs;
@@ -298,6 +281,42 @@ export async function planRoute(
   }
   // Enough slices for the longest route allowed, with some slack.
   const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
+  // Only the streets that a route within the detour can use need shade.
+  const bounds = routeBounds(graph, ends.start, ends.end, shortest.lengthM * (1 + detour));
+  const usable = usableEdges(graph, bounds);
+  const shadeArea = edgeArea(graph, usable.edges) ?? area;
+  const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
+  /** The streets that any departure of the window can have got to by the end of one slice. */
+  const coverOf = (slice: number): StreetCover => {
+    // The first departure has walked farthest by then; it stays in its last slice from then on.
+    const include = (i: number): boolean =>
+      slice >= slices - 1 || sliceAt(usable.earliestM[i] as number) <= slice;
+    return new StreetCover(graph, usable.edges, include, sunAt(slice), projection);
+  };
+  /** The building and tree shadows of one slice, and the sheds. */
+  const shadowIndex = async (data: BuildingSource, slice: number): Promise<ShadowIndex> => {
+    const sun = sunAt(slice);
+    const buildingsStartMs = performance.now();
+    const reach = planTerrain?.reach;
+    const cover = coverOf(slice);
+    const [found, foundTrees] = await Promise.all([
+      buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach, cover),
+      planTrees === null ? [] : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach, cover).then((areaTrees) => areaTrees.trees),
+    ]);
+    const shadowsStartMs = performance.now();
+    t.buildingsMs += shadowsStartMs - buildingsStartMs;
+    const index = createShadowIndex(found.buildings, sun, {
+      maxShadowLengthM: MAX_DRAWN_SHADOW_M,
+      reference,
+      trees: { trees: foundTrees, date: sliceDate(slice) },
+      sheds: foundSheds,
+      footprints,
+      ...(planTerrain === null ? {} : { terrain: planTerrain.index }),
+    });
+    t.shadowsMs += performance.now() - shadowsStartMs;
+    t.indexes += 1;
+    return index;
+  };
   // Every slice's tiles at once, rather than a round of requests for each slice the sun moves into new ones.
   if (buildings !== null && await checkpoint()) {
     return null;
@@ -328,7 +347,7 @@ export async function planRoute(
       const sun = sunAt(slice);
       if (!isSunUp(sun)) {
         // All shade, with no buildings to load or shadows to cast.
-        return createShadowIndex([], sun, { reference: { lng: centerLng, lat: centerLat } });
+        return createShadowIndex([], sun, { reference });
       }
       const indexStartMs = performance.now();
       const index = await shadowIndex(planBuildings, slice);
@@ -338,7 +357,7 @@ export async function planRoute(
     const graphMs = performance.now() - startMs;
     const result = await chooseDeparture(
       graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint, stats,
-      walkGround,
+      walkGround, bounds,
     );
     if (result === null) {
       return null;
@@ -378,7 +397,7 @@ export async function planRoute(
     shade = edgeShadeFromIndexes(graph, indexes, stats, walkGround);
   }
   const loadMs = performance.now() - startMs;
-  const choice = await chooseRoute(graph, ends.start, ends.end, mode, lengthOnly === null ? detour : 0, shade, checkpoint);
+  const choice = await chooseRoute(graph, ends.start, ends.end, mode, lengthOnly === null ? detour : 0, shade, checkpoint, bounds);
   if (choice === null) {
     return null;
   }
@@ -502,7 +521,8 @@ export interface DepartureChoice {
  * `checkpoint` runs before each departure and between A* runs;
  * when it resolves true, this stops and returns null.
  * `stats`, when given, adds up the edge shades computed.
- * `ground`, when given, shades the edges in 3D on it (see `edgeShadeFromIndexes`).
+ * `ground`, when given, shades the edges in 3D on it (see `edgeShadeFromIndexes`),
+ * and `bounds` are the walk's `routeBounds`, when they're known already.
  */
 export async function chooseDeparture(
   graph: WalkGraph,
@@ -515,6 +535,7 @@ export async function chooseDeparture(
   checkpoint: () => Promise<boolean>,
   stats: ShadeStats | null = null,
   ground: WalkGround | null = null,
+  bounds: RouteBounds | null = null,
 ): Promise<DepartureChoice | null> {
   const { departures, stepSlices, slices } = steps;
   const indexes: ShadowIndex[] = [];
@@ -532,7 +553,7 @@ export async function chooseDeparture(
     const sunDown = indexes.slice(offset, offset + slices).every((index) => index.allShade);
     // Past the last slice, keep its shade, as a single departure does.
     const shade: EdgeShade = (edge, slice) => shared(edge, offset + Math.min(slice, slices - 1));
-    const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint);
+    const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint, bounds);
     if (choice === null) {
       return null;
     }

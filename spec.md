@@ -77,8 +77,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   changing it replans the route, and re-times the sun and shadows too).
   Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
   with one shadow index per 10 minutes of walking (at most 12).
-  Each index has every building whose shadow (up to 1000 m) reaches an edge of the graph,
-  including the parts of edges near the border that poke out of the margin,
+  Each index has every building whose shadow (up to 1000 m) may reach an edge that a route within the detour can have got to by then
+  (`StreetCover` and `usableEdges` in `src/streetCover.ts`, by strips 16 m wide along the shadows),
   and likewise every street tree (from `data/trees/`, when it loads).
   A stretch in a building's shadow counts as fully shaded;
   elsewhere, a stretch under trees counts as the share of sun they block together on that date,
