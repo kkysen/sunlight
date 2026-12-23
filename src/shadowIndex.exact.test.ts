@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
 import type { MetricPoint } from "./projection";
-import { createShadowIndex, shadedFraction, type Segment, type ShadowIndex } from "./shadowIndex";
+import type { FootprintCache } from "./shadow";
+import { createShadowIndex, shadedFraction, shadedFractionBetween, type Blocker, type Segment, type ShadowIndex } from "./shadowIndex";
 import { previousShadedFraction } from "./shadowIndexPrevious";
 import { random, SHAPES, SUNS, toBuilding } from "./shadowReference";
 import { projection, rectangle, REF } from "./testBuildings";
@@ -133,5 +134,31 @@ describe("shadedFraction matches its previous implementation to the bit", () => 
         expectSame(index, segmentsBetween(piecePoints(index).concat([[0, 0], [20, 20]]), next, 200), "sparse");
       }
     }
+  });
+
+  it("whatever blocker is tried first", () => {
+    const next = random(1123);
+    const buildings = SHAPES.map((shape, i) => toBuilding({
+      ...shape,
+      rings: shape.rings.map((ring) => ring.map(([x, y]): MetricPoint => [x + (i % 4) * 25, y + Math.floor(i / 4) * 25])),
+    }));
+    const trees = Array.from({ length: 30 }, (_, i) => treeAt([i * 4, 10], i % 2 === 0));
+    // The same footprints under every sun, as in a route, so a blocker carries over from one to the next.
+    const footprints: FootprintCache = new Map();
+    const blocker: Blocker = { footprint: null };
+    let whole = 0;
+    for (const sun of SUNS) {
+      const index = createShadowIndex(buildings, sun, { reference: REF, footprints, trees: { trees, date: winter } });
+      const coordinate = (): number => (next() - 0.2) * 150;
+      for (let k = 0; k < 400; k++) {
+        const a: MetricPoint = [coordinate(), coordinate()];
+        const b: MetricPoint = k % 9 === 0 ? a : [a[0] + (next() - 0.5) * 20, a[1] + (next() - 0.5) * 20];
+        const got = shadedFractionBetween(a, b, index, NaN, NaN, blocker);
+        expect(got).toBe(shadedFractionBetween(a, b, index));
+        whole += got === 1 ? 1 : 0;
+      }
+    }
+    expect(whole).toBeGreaterThan(100);
+    expect(blocker.footprint).not.toBeNull();
   });
 });

@@ -1,5 +1,6 @@
 import { heightAlong, type EdgeProfile, type WalkGround } from "./ground";
-import { shadedFractionBetween, type ShadowIndex } from "./shadowIndex";
+import { shadedFractionBetween, type Blocker, type ShadowIndex } from "./shadowIndex";
+import type { ShadowPiece } from "./shadow";
 import { gridToLat, gridToLng } from "./tiles";
 import type { WalkGraph } from "./walkGraph";
 import { ALWAYS_SHADED } from "./walkTiles";
@@ -106,7 +107,16 @@ export function edgeShadeFromIndexes(
       return profile;
     };
   }
-  const shadeOf = (g: WalkGraph, edge: number, index: ShadowIndex): number => edgeShade(g, edge, index, profileOf);
+  /** Per edge, the building that last shaded all of its last segment, tried first in the next slice. */
+  const blockers: Array<ShadowPiece | undefined> = [];
+  const blocker: Blocker = { footprint: null };
+  const shadeOf = (g: WalkGraph, edge: number, index: ShadowIndex): number => {
+    // An edge new to this search starts with the last edge's blocker: the search moves from one edge to the next.
+    blocker.footprint = blockers[edge] ?? blocker.footprint;
+    const shade = edgeShade(g, edge, index, profileOf, blocker);
+    blockers[edge] = blocker.footprint ?? undefined;
+    return shade;
+  };
   const compute = stats === null
     ? shadeOf
     : (g: WalkGraph, edge: number, index: ShadowIndex): number => {
@@ -150,6 +160,7 @@ function edgeShade(
   edge: number,
   index: ShadowIndex,
   profileOf: (edge: number) => EdgeProfile | null,
+  blocker: Blocker,
 ): number {
   // With the sun down, everything is in shade.
   if (index.allShade || ((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
@@ -161,7 +172,7 @@ function edgeShade(
   }
   const profile = index.relief === null ? null : profileOf(edge);
   if (profile !== null) {
-    return edgeShadeOnGround(graph, edge, index, profile);
+    return edgeShadeOnGround(graph, edge, index, profile, blocker);
   }
   const geometry = graph.edgeGeometry[edge] ?? [];
   let shaded = 0;
@@ -174,7 +185,7 @@ function edgeShade(
     const to = index.projection.project(gridToLng(X), gridToLat(Y));
     const units = Math.hypot(X - (geometry[i - 2] ?? 0), Y - (geometry[i - 1] ?? 0));
     if (units > 0) {
-      shaded += units * shadedFractionBetween(from, to, index);
+      shaded += units * shadedFractionBetween(from, to, index, NaN, NaN, blocker);
       total += units;
     }
     from = to;
@@ -193,7 +204,7 @@ const BREAKPOINT_SLACK_M = 1e-4;
  * so the ground is linear along each stretch, which is then shaded in 3D.
  * Each stretch counts by its length, as the polyline's segments do.
  */
-function edgeShadeOnGround(graph: WalkGraph, edge: number, index: ShadowIndex, profile: EdgeProfile): number {
+function edgeShadeOnGround(graph: WalkGraph, edge: number, index: ShadowIndex, profile: EdgeProfile, blocker: Blocker): number {
   const geometry = graph.edgeGeometry[edge] ?? [];
   let units = 0;
   for (let i = 2; i + 1 < geometry.length; i += 2) {
@@ -232,14 +243,14 @@ function edgeShadeOnGround(graph: WalkGraph, edge: number, index: ShadowIndex, p
           const breakW = (breakM - startM) / (endM - startM);
           const breakPoint = index.projection.project(gridToLng(X0 + breakW * (X1 - X0)), gridToLat(Y0 + breakW * (Y1 - Y0)));
           const breakZ = heightM[next] as number;
-          shaded += segmentUnits * (breakW - w) * shadedFractionBetween(point, breakPoint, index, z, breakZ);
+          shaded += segmentUnits * (breakW - w) * shadedFractionBetween(point, breakPoint, index, z, breakZ, blocker);
           w = breakW;
           point = breakPoint;
           z = breakZ;
         }
         next++;
       }
-      shaded += segmentUnits * (1 - w) * shadedFractionBetween(point, to, index, z, zTo);
+      shaded += segmentUnits * (1 - w) * shadedFractionBetween(point, to, index, z, zTo, blocker);
     }
     from = to;
     zFrom = zTo;

@@ -52,6 +52,8 @@ export interface ShadowPiece {
  */
 export interface BuildingShadow {
   pieces: ShadowPiece[];
+  /** The building's projected footprint (one object for every sun, with a {@link FootprintCache}); absent for a shed's. */
+  readonly footprint?: ShadowPiece;
   minX: number;
   minY: number;
   maxX: number;
@@ -321,7 +323,7 @@ export class SweptShadow implements BuildingShadow {
   private swept: ShadowPiece[] | null = null;
 
   constructor(
-    private readonly footprint: ShadowPiece,
+    readonly footprint: ShadowPiece,
     private readonly dx: number,
     private readonly dy: number,
   ) {

@@ -771,6 +771,102 @@ function collectHit(hit: number): boolean {
 }
 
 /**
+ * The building last found to shade a whole segment, by its projected footprint (which a route's slices share).
+ * The sun moves about 2.5 degrees a slice, and a sidewalk's next segment is beside the same buildings,
+ * so with a low sun that building usually shades the next slice, or the next edge, too,
+ * and one test of it replaces a search for every shadow and tree nearby.
+ */
+export interface Blocker {
+  footprint: ShadowPiece | null;
+}
+
+/** Each index's building shadows by footprint, made when a {@link Blocker} is first looked up. */
+const shadowsByFootprint = new WeakMap<ShadowIndex, Map<ShadowPiece, BuildingShadow>>();
+
+function shadowOf(index: ShadowIndex, footprint: ShadowPiece): BuildingShadow | undefined {
+  let byFootprint = shadowsByFootprint.get(index);
+  if (byFootprint === undefined) {
+    byFootprint = new Map();
+    for (const shadow of index.shadows) {
+      if (shadow.footprint !== undefined) {
+        byFootprint.set(shadow.footprint, shadow);
+      }
+    }
+    shadowsByFootprint.set(index, byFootprint);
+  }
+  return byFootprint.get(footprint);
+}
+
+/** Whether the intervals, which it merges, cover all of `[0, 1]`. */
+function coversAll(found: Intervals): boolean {
+  if (found.count === 0) {
+    return false;
+  }
+  mergeIntervals(found);
+  return found.count === 1 && (found.starts[0] as number) <= 0 && (found.ends[0] as number) >= 1;
+}
+
+/**
+ * Add to {@link buildingFound} the parameter intervals of the segment `a`-`b` (its box `minX` to `maxY`) that one building or shed shades:
+ * in 3D on known ground with `relief` (see {@link wallIntervals}), else by its flat shadow.
+ * A zero-length segment gets all of `[0, 1]` when its point is shaded; its one ground is `zA`.
+ */
+function addBuildingIntervals(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  minX: number,
+  minY: number,
+  maxX: number,
+  maxY: number,
+  zA: number,
+  zB: number,
+  shadow: BuildingShadow,
+  relief: Relief | null,
+  ux: number,
+  uy: number,
+): void {
+  if (shadow.maxX < minX || shadow.minX > maxX || shadow.maxY < minY || shadow.minY > maxY) {
+    return;
+  }
+  const degenerate = ax === bx && ay === by;
+  if (relief !== null && shadow instanceof WallShadow) {
+    const footprint = shadow.footprint;
+    if (!(footprint.maxX < minX || footprint.minX > maxX || footprint.maxY < minY || footprint.minY > maxY)) {
+      if (!degenerate) {
+        pieceIntervals(ax, ay, bx, by, footprint, buildingFound);
+      } else if (insideRings(ax, ay, footprint.rings)) {
+        addInterval(buildingFound, 0, 1);
+        return;
+      }
+    }
+    wallIntervals(ax, ay, bx, by, zA, degenerate ? zA : zB, shadow, ux, uy, relief.tanAltitude, relief.maxShadowLengthM, buildingFound);
+    return;
+  }
+  const pieces = shadow.pieces;
+  for (let i = 0; i < pieces.length; i++) {
+    const piece = pieces[i] as ShadowPiece;
+    if (piece.maxX < minX || piece.minX > maxX || piece.maxY < minY || piece.minY > maxY) {
+      continue;
+    }
+    if (degenerate) {
+      if (insideRings(ax, ay, piece.rings)) {
+        addInterval(buildingFound, 0, 1);
+        return;
+      }
+      continue;
+    }
+    const first = buildingFound.count;
+    pieceIntervals(ax, ay, bx, by, piece, buildingFound);
+    // One piece over the whole segment: the building's others can only repeat it.
+    if (buildingFound.count === first + 1 && buildingFound.starts[first] === 0 && buildingFound.ends[first] === 1) {
+      return;
+    }
+  }
+}
+
+/**
  * Fraction (0 to 1) of the segment's length that lies in shadow, computed exactly:
  * the segment is intersected with every nearby building's shadow pieces,
  * the covered stretches are merged where they overlap, and their lengths are summed.
@@ -806,8 +902,10 @@ export function shadedFraction(segment: Segment, index: ShadowIndex, zFrom = NaN
  * Without them (or `NaN`), every shadow is flat, as is any of a building or tree whose own ground isn't known.
  * A tree whose ground is exactly that of both ends is tested by its flat shadow polygon too,
  * so on level ground the result is the same as on an index without terrain.
+ * `blocker`, when given, is tried before anything else, and set to the building that completes the segment's shade:
+ * it only saves time, never changes the result.
  */
-export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: ShadowIndex, zA = NaN, zB = NaN): number {
+export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: ShadowIndex, zA = NaN, zB = NaN, blocker: Blocker | null = null): number {
   if (index.allShade) {
     return 1;
   }
@@ -832,6 +930,17 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
   const bv = by * ux - bx * uy;
   // The relief, when this stretch is tested in 3D.
   const relief = Number.isNaN(zA) || Number.isNaN(zB) ? null : index.relief;
+  // Last time's blocker first: it usually still covers the whole segment, which then needs no search.
+  if (blocker !== null && blocker.footprint !== null) {
+    const tried = shadowOf(index, blocker.footprint);
+    if (tried !== undefined) {
+      buildingFound.count = 0;
+      addBuildingIntervals(ax, ay, bx, by, minX, minY, maxX, maxY, zA, zB, tried, relief, ux, uy);
+      if (coversAll(buildingFound)) {
+        return 1;
+      }
+    }
+  }
   hitCount = 0;
   tree?.search(
     Math.min(au, bu) - CLEARANCE_M,
@@ -841,70 +950,23 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
     collectHit,
   );
   buildingFound.count = 0;
-  // Once one piece covers the whole segment, the rest can only add stretches inside `[0, 1]`,
-  // which merge into it to the same `[0, 1]`, so they aren't cut.
-  // With a low sun, a sidewalk segment is often wholly inside several overlapping pieces of each building's shadow.
-  shadows: for (let h = 0; h < hitCount; h++) {
+  for (let h = 0; h < hitCount; h++) {
     const shadow = index.shadows[hitBuffer[h] as number];
     if (shadow === undefined) {
       continue;
     }
-    if (relief !== null && shadow instanceof WallShadow) {
-      if (shadow.maxX < minX || shadow.minX > maxX || shadow.maxY < minY || shadow.minY > maxY) {
-        continue;
-      }
-      const footprint = shadow.footprint;
-      const inFootprint = !(footprint.maxX < minX || footprint.minX > maxX || footprint.maxY < minY || footprint.minY > maxY);
-      if (degenerate) {
-        if (inFootprint && insideRings(ax, ay, footprint.rings)) {
-          return 1;
-        }
-        // A point has one ground: `zA`. Its interval, if any, is all of `[0, 1]`.
-        const first = buildingFound.count;
-        wallIntervals(ax, ay, bx, by, zA, zA, shadow, ux, uy, relief.tanAltitude, relief.maxShadowLengthM, buildingFound);
-        if (buildingFound.count > first) {
-          return 1;
-        }
-        continue;
-      }
-      const first = buildingFound.count;
-      if (inFootprint) {
-        pieceIntervals(ax, ay, bx, by, footprint, buildingFound);
-      }
-      wallIntervals(ax, ay, bx, by, zA, zB, shadow, ux, uy, relief.tanAltitude, relief.maxShadowLengthM, buildingFound);
-      for (let i = first; i < buildingFound.count; i++) {
-        if (buildingFound.starts[i] === 0 && buildingFound.ends[i] === 1) {
-          buildingFound.starts[0] = 0;
-          buildingFound.ends[0] = 1;
-          buildingFound.count = 1;
-          break shadows;
-        }
-      }
+    const before = buildingFound.count;
+    addBuildingIntervals(ax, ay, bx, by, minX, minY, maxX, maxY, zA, zB, shadow, relief, ux, uy);
+    if (buildingFound.count === before) {
       continue;
     }
-    for (const piece of shadow.pieces) {
-      if (
-        piece.maxX < minX ||
-        piece.minX > maxX ||
-        piece.maxY < minY ||
-        piece.minY > maxY
-      ) {
-        continue;
+    // Once the stretches found cover the whole segment, the rest can only add stretches inside `[0, 1]`,
+    // so neither they nor the trees change its shade: a point (whose stretch is always all of `[0, 1]`) or a segment is all shaded.
+    if (coversAll(buildingFound)) {
+      if (blocker !== null && shadow.footprint !== undefined) {
+        blocker.footprint = shadow.footprint;
       }
-      if (degenerate) {
-        if (insideRings(ax, ay, piece.rings)) {
-          return 1;
-        }
-      } else {
-        const first = buildingFound.count;
-        pieceIntervals(ax, ay, bx, by, piece, buildingFound);
-        if (buildingFound.count === first + 1 && buildingFound.starts[first] === 0 && buildingFound.ends[first] === 1) {
-          buildingFound.starts[0] = 0;
-          buildingFound.ends[0] = 1;
-          buildingFound.count = 1;
-          break shadows;
-        }
-      }
+      return 1;
     }
   }
   // In the order of `treeShadows`, not the R-tree's, so the product of their light comes out the same,

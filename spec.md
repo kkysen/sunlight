@@ -231,6 +231,10 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   A segment inside a building footprint counts as shaded (arcades, passages).
   With trees, the index also holds each tree's shadow and opacity in a second `flatbush`,
   and tree-shaded stretches outside building shadows count by their opacity.
+- **Blockers** (`Blocker` in `src/shadowIndex.ts`): a building that shaded all of an edge is tried first the next time that edge is asked for,
+  since the sun moves only about 2.5 degrees in 10 minutes, and first for the next edge, which is usually beside it.
+  When it still shades the whole stretch, the shade is 1 without a search.
+  This never changes the result, except that a stretch wholly in buildings' shadow is exactly 1 under trees too.
 - **In 3D, for routing** (`src/shadowIndex.ts`, `src/route.ts`): an index made with the ground (`terrain`)
   tests each stretch of an edge between its ground profile's breakpoints (see "Walk heights" under "Terrain data"),
   with the ground linear from one end of the stretch to the other.
