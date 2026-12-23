@@ -13,3 +13,8 @@ dependencies = [
     "scipy==1.18.1",
     "shapely==2.2.0",
 ]
+
+[tool.uv]
+# `scikit-image` asks for Pillow, only to read and write images, which nothing here does.
+# Every version up to 13.0.0 has GHSA-rr9w-vmjp-9cg9, and no later one is out.
+exclude-dependencies = ["pillow"]
