@@ -171,7 +171,7 @@ export function walkArea(from: [number, number], to: [number, number]): Bounds {
 }
 
 /**
- * The box around `edges` of `graph`, for loading the buildings that shade them, or null when there are none.
+ * The box around `edges` of `graph` and about a meter more, for loading the buildings that shade them, or null when there are none.
  */
 export function edgeArea(graph: WalkGraph, edges: readonly number[]): Bounds | null {
   let minX = Infinity;
@@ -192,12 +192,13 @@ export function edgeArea(graph: WalkGraph, edges: readonly number[]): Bounds | n
   if (minX > maxX) {
     return null;
   }
-  // Grid Y grows southward.
+  // Grid Y grows southward. About a meter wider on each side, over the small differences between the projections that shadows are measured in.
+  const slackDeg = 1e-5;
   return {
-    west: gridToLng(minX),
-    south: gridToLat(maxY),
-    east: gridToLng(maxX),
-    north: gridToLat(minY),
+    west: gridToLng(minX) - slackDeg,
+    south: gridToLat(maxY) - slackDeg,
+    east: gridToLng(maxX) + slackDeg,
+    north: gridToLat(minY) + slackDeg,
   };
 }
 

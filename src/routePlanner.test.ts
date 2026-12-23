@@ -129,10 +129,10 @@ describe("edgeArea", () => {
       [lngToGrid(west), latToGrid(north), lngToGrid(east), latToGrid(south)];
     graph.edgeGeometry = [box(-73.99, 40.75, -73.98, 40.76), box(-73.985, 40.74, -73.97, 40.755), box(-74.1, 40.6, -73.9, 40.9)];
     const area = edgeArea(graph, [0, 1]);
-    expect(area?.west).toBeCloseTo(-73.99, 9);
-    expect(area?.south).toBeCloseTo(40.74, 9);
-    expect(area?.east).toBeCloseTo(-73.97, 9);
-    expect(area?.north).toBeCloseTo(40.76, 9);
+    expect(area?.west).toBeCloseTo(-73.99, 4);
+    expect(area?.south).toBeCloseTo(40.74, 4);
+    expect(area?.east).toBeCloseTo(-73.97, 4);
+    expect(area?.north).toBeCloseTo(40.76, 4);
     expect(edgeArea(graph, [])).toBeNull();
   });
 });
