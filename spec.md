@@ -126,9 +126,9 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   The button hides when the route is cleared, replanned, or fails.
 - **Credit:** the map's attribution is always expanded,
   showing "© OpenStreetMap contributors" linked to its copyright page,
-  then the app's version and commit, such as `sunlight v0.1.0 (8e2c48e)`
-  (`version` in `package.json` and the short commit, both injected at build time by `define` in `vite.config.ts`;
-  the commit is `dev` outside git).
+  then the app's version, commit, and when it was committed (New York time), such as `sunlight v0.2.1 (8e2c48e, 2026-12-23 15:37)`
+  (`version` in `package.json`, the short commit, and its time, all injected at build time by `define` in `vite.config.ts`;
+  outside git the commit is `dev`, with no time).
 - **Speed** (desktop, tiles loaded, the fastest of 3 runs, in June with tree shade, from 1 pm to 6 pm, before the ground's own shadow was added):
   a 2 km Midtown walk takes about 60 ms at 1 pm,
   a 5 km one 290 to 330 ms (flat: 210 to 240 ms), and its 2-hour window about 1.25 s (flat: 1.2 s).

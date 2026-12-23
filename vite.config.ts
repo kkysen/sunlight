@@ -21,6 +21,22 @@ function fullCommit(): string | undefined {
 const COMMIT = fullCommit();
 
 /**
+ * When `HEAD` was committed, in New York, such as `2026-12-23 15:37`, or `undefined` (no git).
+ * Not when it was built: the daily deploy for the sheds would then change the app, and offer a new version, every day.
+ */
+function commitTime(): string | undefined {
+  try {
+    return execSync('git show -s --format=%cd --date="format-local:%Y-%m-%d %H:%M" HEAD', {
+      encoding: "utf8",
+      env: { ...process.env, TZ: "America/New_York" },
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * Emits `version.json` at the site root, which CI reads from the live site
  * to refuse a push to `main` that didn't bump `version` in `package.json`.
  * The service worker neither precaches nor caches it (see `workbox` below).
@@ -44,6 +60,7 @@ export default defineConfig({
   define: {
     __APP_VERSION__: JSON.stringify(VERSION),
     __APP_COMMIT__: JSON.stringify(COMMIT === undefined ? "dev" : COMMIT.slice(0, 7)),
+    __APP_COMMIT_TIME__: JSON.stringify(commitTime() ?? ""),
   },
   build: {
     // MapLibre GL JS alone is about 1 MB minified.

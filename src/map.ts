@@ -14,7 +14,7 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 const OSM_CREDIT = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>';
 
 /** The app's version, shown next to the credit so a deployed copy can be told apart. */
-const VERSION_LABEL = `sunlight v${__APP_VERSION__} (${__APP_COMMIT__})`;
+const VERSION_LABEL = `sunlight v${__APP_VERSION__} (${[__APP_COMMIT__, __APP_COMMIT_TIME__].filter(Boolean).join(", ")})`;
 
 /** Bounding box of all five boroughs: [west, south, east, north]. */
 const NYC_BOUNDS: maplibregl.LngLatBoundsLike = [-74.26, 40.49, -73.7, 40.92];
