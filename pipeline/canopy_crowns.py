@@ -18,10 +18,10 @@ from pyproj import Transformer
 from scipy import ndimage
 from skimage.segmentation import watershed
 
-from canopy_raster import BIN_M, BINS, CELL_FT, CELLS, FT, TILE_FT
+from canopy_raster import BIN_M, BINS, CELL_FT, CELLS, FT, TILE_FT, replacing
 
 CELL_M = CELL_FT * FT
-# Cells read from the tiles around, 19 m: more than any crown's radius, so a crown on an edge is split the same from both sides.
+# Cells read from the tiles around, 19 m: more than nearly any crown's radius, so a crown on an edge is split the same from both sides.
 PAD = 40
 MIN_TOP_M = 3.0
 # A top is the highest point within this many meters, plus this much per meter of its height.
@@ -132,17 +132,16 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=4, help="each takes about 1 GB of memory")
     parser.add_argument("--only", help="tiles to build, as `x_y` separated by commas (default all)")
     args = parser.parse_args()
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     only = None if args.only is None else set(args.only.split(","))
     names = [p.stem for p in sorted(args.cover_dir.glob("*.npy")) if (args.canopy_dir / f"{p.stem}.npz").exists()]
     names = [n for n in names if only is None or n in only]
     started = time.monotonic()
     total = 0
-    with ProcessPoolExecutor(args.workers) as pool:
+    with replacing(args.out_dir) as out_dir, ProcessPoolExecutor(args.workers) as pool:
         jobs = {}
         for name in names:
             x, y = map(int, name.split("_"))
-            jobs[pool.submit(build, args.canopy_dir, args.cover_dir, x, y, args.out_dir / f"{name}.npy")] = name
+            jobs[pool.submit(build, args.canopy_dir, args.cover_dir, x, y, out_dir / f"{name}.npy")] = name
         for done, job in enumerate(as_completed(jobs), 1):
             total += job.result()
             if done % 20 == 0 or done == len(names):

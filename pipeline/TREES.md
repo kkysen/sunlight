@@ -72,14 +72,14 @@ The steps:
    and a watershed gives each canopy cell to a top.
    A crown becomes an ellipsoid of the same area at the middle of its cells,
    from the height a tenth of its returns are below up to its highest cell.
-   Strips under 2.4 m wide that stand over 5 m above what's beside them are flattened to it first: walls seen past a tree's edge.
+   Strips under 2.4 m wide are taken out first, if they stand alone or over 5 m above what's beside them: twigs, and walls seen past a tree's edge.
    Crowns under 3 m high or 7 m² are left out.
    Tiles are split with 19 m of their neighbors around them, and each keeps the crowns whose middle it holds.
 4. **Merge** (`canopy_merge.py`): crowns the inventory already has are left out
-   (their middle is under an inventoried tree's crown, or an inventoried trunk is within their radius),
+   (an inventoried trunk is within their radius, or all but at most a quarter of their width is inside an inventoried tree's crown),
    and those over 41 m, about the height of the city's tallest known tree, or in a building's footprint.
 
-Of 2,854,699 crowns, 787,153 are in the inventory, 51,991 in buildings, and 431 too tall, which adds 2,015,124 trees.
+Of 2,854,699 crowns, 683,092 are in the inventory, 53,942 in buildings, and 431 too tall, which adds 2,117,234 trees.
 The crowns cover 164 km², and the land cover's canopy 173 km².
 
 **Check:** Central Park gets 20,984 crowns, where the Central Park Conservancy says it has 18,000 trees;
@@ -87,7 +87,8 @@ Ma et al. 2023 (<https://doi.org/10.1038/s41597-023-02000-w>) segmented 58,784 t
 Morningside Park gets 1,065 (Ma et al.: 2,668).
 Large crowns are sometimes split in two, which hardly changes their shade.
 
-**Limits:** all are taken as deciduous, since nothing here tells an evergreen,
+**Limits:** an inventoried tree keeps its crown from its trunk's diameter even where the LiDAR's is larger;
+all others are taken as deciduous, since nothing here tells an evergreen,
 and trees cut down or planted since 2017 are wrong unless the inventory has them.
 
 ## Tiles
@@ -128,7 +129,7 @@ and content bounds (`minX`, `minY`, `maxX`, `maxY`, tile-local grid units) cover
 
 ## Size
 
-From `measure.py` on the 2026-12-23 build: 1,116 tiles, 23.6 MB (20.0 MB gzipped), about 8 bytes per tree;
-the median tile is 21 KB (17 KB gzipped) and the largest 96 KB,
-and `tree-tiles.tar.gz` is 20 MB.
+From `measure.py` on the 2026-12-23 build: 1,116 tiles, 24.4 MB (20.8 MB gzipped), about 8 bytes per tree;
+the median tile is 22 KB (18 KB gzipped) and the largest 97 KB,
+and `tree-tiles.tar.gz` is 21 MB.
 The inventory alone was 1,007 tiles and 7.2 MB.

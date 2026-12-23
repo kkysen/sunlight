@@ -27,7 +27,7 @@ import { loadTreeData, treesForArea, type TreeData } from "./treeTiles";
  * (see `.gitignore`).
  */
 const DATA_URL = `${import.meta.env.BASE_URL}data/buildings/`;
-/** The street trees, served the same way as `data/trees/`. */
+/** The trees, served the same way as `data/trees/`. */
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 /** The ground's heights, served the same way as `data/terrain/`. */
 const TERRAIN_URL = `${import.meta.env.BASE_URL}data/terrain/`;

@@ -14,9 +14,12 @@ import argparse
 import io
 import os
 import re
+import shutil
 import time
 import zipfile
+from collections.abc import Iterator
 from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import contextmanager
 from pathlib import Path
 
 import laspy
@@ -37,6 +40,17 @@ BIN_M = 2.0
 BINS = 23
 UNCLASSIFIED = 1
 GROUND = 2
+
+
+@contextmanager
+def replacing(out_dir: Path) -> Iterator[Path]:
+    """A new directory that takes the place of `out_dir` once all of it is written, so no stopped or earlier run's tiles are left in it."""
+    partial = out_dir.with_name(f"{out_dir.name}.part")
+    shutil.rmtree(partial, ignore_errors=True)
+    partial.mkdir(parents=True)
+    yield partial
+    shutil.rmtree(out_dir, ignore_errors=True)
+    partial.rename(out_dir)
 
 
 def ground_heights(cell: npt.NDArray[np.int64], z: npt.NDArray[np.float64]) -> npt.NDArray[np.float64]:

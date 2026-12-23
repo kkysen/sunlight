@@ -13,7 +13,7 @@ import numpy as np
 import rasterio
 from rasterio.windows import Window
 
-from canopy_raster import CELL_FT, CELLS, TILE_FT
+from canopy_raster import CELL_FT, CELLS, TILE_FT, replacing
 
 RASTER = "Land_Cover/NYC_2017_LiDAR_LandCover.img"
 TREE_CANOPY = 1
@@ -26,9 +26,8 @@ def main() -> None:
     parser.add_argument("zip_path", type=Path, help="Land_Cover.zip")
     parser.add_argument("out_dir", type=Path)
     args = parser.parse_args()
-    args.out_dir.mkdir(parents=True, exist_ok=True)
     started = time.monotonic()
-    with rasterio.open(f"/vsizip/{args.zip_path.resolve()}/{RASTER}") as source:
+    with replacing(args.out_dir) as out_dir, rasterio.open(f"/vsizip/{args.zip_path.resolve()}/{RASTER}") as source:
         if source.crs.to_epsg() != 2263:
             raise ValueError(f"expected EPSG:2263, got {source.crs}")
         left, bottom, right, top = source.bounds
@@ -49,7 +48,7 @@ def main() -> None:
             for i in range(last_x - first_x + 1):
                 mask = band[:, i * CELLS : (i + 1) * CELLS]
                 if mask.any():
-                    np.save(args.out_dir / f"{first_x + i}_{last_y - tile_row}.npy", np.packbits(mask, axis=1))
+                    np.save(out_dir / f"{first_x + i}_{last_y - tile_row}.npy", np.packbits(mask, axis=1))
                     count += 1
             band[:] = False
             return count

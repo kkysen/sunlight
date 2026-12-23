@@ -1,7 +1,7 @@
 """Add the LiDAR's crowns (`canopy_crowns.py`) to the street-tree tiles (`tree_build.py`).
 
-A crown is left out when the inventory already has it: when its middle is under an inventoried tree's crown,
-or an inventoried trunk is under it. It's also left out when its middle is in a building's footprint
+A crown is left out when the inventory already has it: when an inventoried trunk is under it,
+or it's well inside an inventoried tree's crown. It's also left out when its middle is in a building's footprint
 (a building newer than the 2017 flight, or a tree over a roof, whose shade the building's own mostly covers).
 Writes tiles and a manifest as `tree_build.py` does, and `<debug_dir>/canopy_stats.json`. See `TREES.md`.
 """
@@ -35,7 +35,10 @@ Tile = tuple[int, int]
 
 
 def in_inventory(crowns: Floats, trees: Floats) -> Bools:
-    """Which crowns the inventory has; each row of both is x, y, and radius, in the same units."""
+    """Which crowns the inventory has; each row of both is x, y, and radius, in the same units.
+
+    A trunk is under the crown, or the crown is inside a tree's, all but at most a quarter of its width.
+    """
     known = np.zeros(len(crowns), bool)
     if len(crowns) == 0 or len(trees) == 0:
         return known
@@ -43,7 +46,8 @@ def in_inventory(crowns: Floats, trees: Floats) -> Bools:
     pairs = cKDTree(crowns[:, :2]).sparse_distance_matrix(
         cKDTree(trees[:, :2]), max(crowns[:, 2].max(), trees[:, 2].max()), output_type="coo_matrix"
     )
-    near = pairs.data <= np.maximum(crowns[pairs.row, 2], trees[pairs.col, 2])
+    radius = crowns[pairs.row, 2]
+    near = (pairs.data <= radius) | (pairs.data + radius / 2 <= trees[pairs.col, 2])
     known[pairs.row[near]] = True
     return known
 

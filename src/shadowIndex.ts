@@ -85,7 +85,7 @@ export interface IndexTerrain {
 }
 
 export interface ShadowIndexOptions extends ShadowOptions {
-  /** Street trees to add, and the date that sets their leaves. */
+  /** Trees to add, and the date that sets their leaves. */
   trees?: { trees: readonly Tree[]; date: Date };
   /** Sidewalk shed bands, in shade whatever the sun does (see `src/sheds.ts`). */
   sheds?: readonly ShedPolygon[];

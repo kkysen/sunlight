@@ -362,11 +362,11 @@ found in NYC's 2017 LiDAR; see [`pipeline/TREES.md`](pipeline/TREES.md).
 - **Crowns:** an ellipsoid from the trunk diameter and species,
   by the USDA Forest Service's Urban Tree Database equations for street trees measured in Queens
   (21 species, else the genus's, else a pooled fit): a radius, a base height, and a top height.
-- **Trees from LiDAR:** 2,015,124 crowns the inventory doesn't have,
+- **Trees from LiDAR:** 2,117,234 crowns the inventory doesn't have,
   split out of the canopy's heights where the city's 2017 land cover says there are trees, all taken as deciduous.
-  Central Park gets 20,984; its Conservancy counts 18,000.
+  The LiDAR shows 20,984 in Central Park, inventoried ones included; its Conservancy counts 18,000.
 - **Format (`SLT1`):** trunk position, crown radius, base, and vertical extent in decimeters, and evergreen or not.
-- **Size:** 1,116 tiles, 23.6 MB (20.0 MB gzipped), median tile 21 KB.
+- **Size:** 1,116 tiles, 24.4 MB (20.8 MB gzipped), median tile 22 KB.
 - **Cost** of the added trees: planning a walk through Central Park takes 1.4 to 2.1 times the instructions,
   and one by Morningside Park 1.1 times.
   A map view's tree shadows take 1.5 to 2.2 times as long, up to the 6,000 trees drawn.

@@ -112,9 +112,10 @@ class GroundTest(unittest.TestCase):
 class InventoryTest(unittest.TestCase):
     def test_matches_a_trunk_under_a_crown_and_a_crown_under_a_tree(self) -> None:
         trees = np.array([[0, 0, 5.0], [100, 0, 1]])
-        crowns = np.array([[4.5, 0, 1.0], [103, 0, 4], [106, 0, 4], [50, 50, 9]])
-        self.assertEqual(in_inventory(crowns, trees).tolist(), [True, True, False, False])
-        self.assertEqual(in_inventory(crowns, trees[:0]).tolist(), [False] * 4)
+        # The third's middle is under the first tree's crown, but half of it isn't.
+        crowns = np.array([[4.5, 0, 1.0], [103, 0, 4], [0, 4.5, 3], [106, 0, 4], [50, 50, 9]])
+        self.assertEqual(in_inventory(crowns, trees).tolist(), [True, True, False, False, False])
+        self.assertEqual(in_inventory(crowns, trees[:0]).tolist(), [False] * 5)
         self.assertEqual(in_inventory(crowns[:0], trees).tolist(), [])
 
 
