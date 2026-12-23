@@ -8,7 +8,7 @@ import numpy as np
 
 import canopy_crowns as cc
 from canopy_merge import in_inventory
-from canopy_raster import BINS, CELL_FT, CELLS, TILE_FT, ground_heights
+from canopy_raster import BINS, CELL_FT, CELLS, TILE_FT, ground_heights, replacing
 
 CELL_M = cc.CELL_M
 
@@ -107,6 +107,20 @@ class GroundTest(unittest.TestCase):
         ground = ground_heights(cell, np.where(cols < CELLS // 2, 5.0, 9.0).reshape(-1))
         self.assertAlmostEqual(ground[800, CELLS // 2 - 15], 5)
         self.assertAlmostEqual(ground[800, CELLS // 2 + 15], 9)
+
+
+class ReplacingTest(unittest.TestCase):
+    def test_a_partial_run_keeps_the_other_tiles_and_a_full_one_does_not(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "crowns"
+            for keep, name, expected in [(True, "a", "a"), (True, "b", "ab"), (False, "c", "c")]:
+                with replacing(out, keep) as partial:
+                    (partial / name).write_text(name)
+                self.assertEqual("".join(sorted(p.name for p in out.iterdir())), expected)
+            with self.assertRaises(KeyError), replacing(out, True) as partial:
+                (partial / "d").write_text("d")
+                raise KeyError
+            self.assertEqual([p.name for p in out.iterdir()], ["c"])
 
 
 class InventoryTest(unittest.TestCase):

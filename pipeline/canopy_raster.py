@@ -43,11 +43,17 @@ GROUND = 2
 
 
 @contextmanager
-def replacing(out_dir: Path) -> Iterator[Path]:
-    """A new directory that takes the place of `out_dir` once all of it is written, so no stopped or earlier run's tiles are left in it."""
+def replacing(out_dir: Path, keep: bool = False) -> Iterator[Path]:
+    """A new directory that takes the place of `out_dir` once all of it is written, so no stopped or earlier run's tiles are left in it.
+
+    With `keep`, it starts with a copy of what `out_dir` has, for a run that rebuilds only some tiles.
+    """
     partial = out_dir.with_name(f"{out_dir.name}.part")
     shutil.rmtree(partial, ignore_errors=True)
-    partial.mkdir(parents=True)
+    if keep and out_dir.exists():
+        shutil.copytree(out_dir, partial)
+    else:
+        partial.mkdir(parents=True)
     yield partial
     shutil.rmtree(out_dir, ignore_errors=True)
     partial.rename(out_dir)

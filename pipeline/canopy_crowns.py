@@ -130,14 +130,14 @@ def main() -> None:
     parser.add_argument("cover_dir", type=Path)
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--workers", type=int, default=4, help="each takes about 1 GB of memory")
-    parser.add_argument("--only", help="tiles to build, as `x_y` separated by commas (default all)")
+    parser.add_argument("--only", help="tiles to build, as `x_y` separated by commas, keeping the others already built (default all)")
     args = parser.parse_args()
     only = None if args.only is None else set(args.only.split(","))
     names = [p.stem for p in sorted(args.cover_dir.glob("*.npy")) if (args.canopy_dir / f"{p.stem}.npz").exists()]
     names = [n for n in names if only is None or n in only]
     started = time.monotonic()
     total = 0
-    with replacing(args.out_dir) as out_dir, ProcessPoolExecutor(args.workers) as pool:
+    with replacing(args.out_dir, keep=only is not None) as out_dir, ProcessPoolExecutor(args.workers) as pool:
         jobs = {}
         for name in names:
             x, y = map(int, name.split("_"))
