@@ -108,7 +108,7 @@ which a phone handles in well under a second.
       the DEM is topobathymetric, so it reads the water below a bridge, down to about -15 m in the East River.
       Built, for routing and the map (see [`spec.md`](spec.md)).
    3. **Open-area trees:** crowns everywhere outside building footprints, not just parks, from NYC's 2017 LiDAR.
-      Built (see [`pipeline/TREES.md`](pipeline/TREES.md)); the data release with them isn't published yet.
+      Built (see [`pipeline/TREES.md`](pipeline/TREES.md)), in the `data-2026-12-23` release.
 
 ## Later
 
