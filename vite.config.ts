@@ -1,4 +1,5 @@
 import { execSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
@@ -34,6 +35,15 @@ function commitTime(): string | undefined {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * An icon's URL in the manifest, with a hash of the icon,
+ * since Chrome only updates an installed app's icon if its URL changes.
+ */
+function iconUrl(name: string): string {
+  const hash = createHash("sha256").update(readFileSync(`public/${name}`)).digest("hex");
+  return `${name}?v=${hash.slice(0, 16)}`;
 }
 
 /**
@@ -87,11 +97,11 @@ export default defineConfig({
         start_url: ".",
         scope: ".",
         icons: [
-          { src: "pwa-64x64.png", sizes: "64x64", type: "image/png" },
-          { src: "pwa-192x192.png", sizes: "192x192", type: "image/png" },
-          { src: "pwa-512x512.png", sizes: "512x512", type: "image/png" },
+          { src: iconUrl("pwa-64x64.png"), sizes: "64x64", type: "image/png" },
+          { src: iconUrl("pwa-192x192.png"), sizes: "192x192", type: "image/png" },
+          { src: iconUrl("pwa-512x512.png"), sizes: "512x512", type: "image/png" },
           {
-            src: "maskable-icon-512x512.png",
+            src: iconUrl("maskable-icon-512x512.png"),
             sizes: "512x512",
             type: "image/png",
             purpose: "maskable",
