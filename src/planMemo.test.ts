@@ -8,6 +8,7 @@ import { sunPosition } from "./sun";
 import { loadTerrainData, TerrainField } from "./terrainTiles";
 import { loadBuildingData, type Fetch } from "./tileSource";
 import { loadTreeData } from "./treeTiles";
+import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
 import { addEndpoints, loadWalkData, snapToGraph, walkGraphForArea } from "./walkGraph";
 import { WALK_FLAGS } from "./walkTiles";
 
@@ -96,5 +97,25 @@ describe("planRoute's memo", () => {
     for (const edge of bridges) {
       expect(ground.profile(edge).heightM[0], `edge ${edge}`).not.toBeNaN();
     }
+  });
+
+  it("keeps the ground of a tile that fails to load again (skipped without local tiles)", async (context) => {
+    if (await readLocal("manifest.json") === null || await readLocalData("terrain", "manifest.json") === null) {
+      context.skip();
+      return;
+    }
+    const buildings = await loadBuildingData("", from(readLocal));
+    const terrain = await loadTerrainData("", from((path) => readLocalData("terrain", path)));
+    // Across three tiles by Morningside Park, the last with the lowest ground.
+    const area = {
+      west: gridToLng(9651.5 * TILE_UNITS), east: gridToLng(9653.5 * TILE_UNITS),
+      north: gridToLat(12308.2 * TILE_UNITS), south: gridToLat(12308.8 * TILE_UNITS),
+    };
+    const first = await loadPlanTerrain(terrain, buildings, null, area, []);
+    const offline = await loadTerrainData("", from((path) => path === "15/9653/12308.bin" ? Promise.resolve(null) : readLocalData("terrain", path)));
+    const alone = await loadPlanTerrain(offline, buildings, null, area, []);
+    const again = await loadPlanTerrain(offline, buildings, null, area, [], null, first?.field ?? null);
+    expect(alone?.reach.floorM).toBeGreaterThan(first?.reach.floorM ?? NaN);
+    expect(again?.reach.floorM).toBe(first?.reach.floorM);
   });
 });
