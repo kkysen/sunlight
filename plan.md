@@ -151,10 +151,11 @@ Deferred from reviews; none breaks anything today.
   Subtracting the building shadows from tree shade cost 220 to 350 ms more per map update in Park Slope,
   and subtracting evergreens from bare crowns about 120 ms, so neither is done;
   a cheaper way would be drawing both kinds into one layer with a per-feature opacity.
-- **Slower single departures in 3D:** on the terrain, planning a single 5 km departure from nothing takes about 1.5 times the instructions it does on flat ground
-  (about 0.1 s more; a 2-hour window is within 3%), mostly from reading the ground along each edge once
-  and from finding each building's and tree's own ground.
-  Measure any fix with `perf stat -e instructions:u`, since wall time varies about 30% between runs.
+- **3D routes slower than flat ones:** on the terrain, planning a 5 km evening walk from nothing takes about 1.7 times the instructions it does on flat ground
+  (about 0.1 s more), and its 2-hour window 1.3 times.
+  For a single departure it's mostly reading the ground along each edge once and finding each building's and tree's own ground;
+  for a window, it's following rays for the ground's own shadow when the sun is lower than ordinary slopes.
+  Measure any fix with `perf stat -e instructions:u`, since wall time varies about 30% between runs, and more on a busy machine.
 - **Slower windows with trees:** a "Flexible by" window builds a tree index for every 10-minute slice,
   so trees add about 190 ms to a 2-hour window in June (650 to 800 ms in all), most of it indexing.
   Indexing the trees once per walk and only moving their shadows per slice

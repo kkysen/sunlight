@@ -129,12 +129,13 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   then the app's version and commit, such as `sunlight v0.1.0 (8e2c48e)`
   (`version` in `package.json` and the short commit, both injected at build time by `define` in `vite.config.ts`;
   the commit is `dev` outside git).
-- **Speed** (desktop, tiles loaded, the fastest of 3 runs, in June with tree shade, from 1 pm to 6 pm):
+- **Speed** (desktop, tiles loaded, the fastest of 3 runs, in June with tree shade, from 1 pm to 6 pm, before the ground's own shadow was added):
   a 2 km Midtown walk takes about 60 ms at 1 pm,
   a 5 km one 290 to 330 ms (flat: 210 to 240 ms), and its 2-hour window about 1.25 s (flat: 1.2 s).
   A 2-hour window across Morningside Park (835 m) on October 15 at 4 pm takes 85 ms.
   Planning a 5 km walk again takes about 25 ms after switching between Sun and Shade (50 ms with a 2-hour window),
   and 180 to 320 ms after changing the detour or the time.
+  The ground's own shadow adds about 3% to a single 5 km evening walk's instructions, and 22% to its window's.
   Sheds add no measurable time (a 1.7 by 2.8 km box of Midtown holds 725 shed bands);
   reading the city's `sheds.json` once takes 10 to 20 ms.
 
