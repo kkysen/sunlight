@@ -1,7 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { union } from "polygon-clipping";
+import { describe, expect, it, vi } from "vitest";
 import type { Building } from "./buildings";
-import { buildingShadow, buildingShadows, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, shadowOffset, SweptShadow, widenFrameBox } from "./shadow";
-import type { MultiPolygonCoordinates } from "./shadow";
+import { buildingShadow, buildingShadows, DEFAULT_MAX_SHADOW_LENGTH_M, makePiece, mergedShadow, safeUnion, shadowOffset, SweptShadow, widenFrameBox } from "./shadow";
+import type { MultiPolygonCoordinates, PolygonClippingPolygon } from "./shadow";
 import type { MetricPoint } from "./projection";
 import type { SunPosition } from "./sun";
 import { insideRings, pointInShadow, random, SHAPES, SUNS, toBuilding } from "./shadowReference";
@@ -328,5 +329,33 @@ describe("mergedShadow against point sampling", () => {
         expect(mismatches, `${shape.name} ${JSON.stringify(sunPosition)}`).toBeLessThanOrEqual(2);
       }
     }
+  });
+});
+
+describe("safeUnion", () => {
+  const square = (x: number): PolygonClippingPolygon => [[[x, 0], [x + 1, 0], [x + 1, 1], [x, 1]]];
+
+  it("unions the rest of a group when some of it fails", () => {
+    const squares = [0, 0.5, 5, 10, 10.5].map(square);
+    // Fails on any group with the first and last squares together.
+    const failing: typeof union = (first, ...rest) => {
+      const xs = [first, ...rest].flat(3);
+      if (JSON.stringify(xs).includes("[0,0]") && JSON.stringify(xs).includes("[10.5,0]")) {
+        throw new Error("Unable to complete output ring");
+      }
+      return union(first, ...rest);
+    };
+    expect(safeUnion(squares, failing)).toHaveLength(3);
+    expect(safeUnion(squares)).toHaveLength(3);
+  });
+
+  it("leaves a polygon it can't union as it is", () => {
+    const failing: typeof union = () => {
+      throw new Error("Unable to find segment");
+    };
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    expect(safeUnion([square(0), square(5)], failing)).toEqual([square(0), square(5)]);
+    expect(warn).toHaveBeenCalledTimes(2);
+    warn.mockRestore();
   });
 });

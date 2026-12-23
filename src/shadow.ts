@@ -595,6 +595,32 @@ export function snap([x, y]: MetricPoint): [number, number] {
 
 export type PolygonClippingPolygon = Array<Array<[number, number]>>;
 
+/**
+ * `union`, but for a group it fails on ("Unable to complete output ring"), which float error in nearly parallel edges can cause:
+ * then in halves, and two polygons it can't union even so are left as they are, overlapping.
+ */
+export function safeUnion(polygons: PolygonClippingPolygon[], unite: typeof union = union): PolygonClippingPolygon[] {
+  const [first, ...rest] = polygons;
+  if (first === undefined) {
+    return [];
+  }
+  try {
+    return unite(first, ...rest);
+  } catch (error) {
+    if (polygons.length === 1) {
+      console.warn("a shadow polygon couldn't be cleaned up", error);
+      return polygons;
+    }
+    const half = polygons.length >> 1;
+    const halves = [safeUnion(polygons.slice(0, half), unite), safeUnion(polygons.slice(half), unite)] as const;
+    try {
+      return unite(halves[0], halves[1]);
+    } catch {
+      return halves.flat();
+    }
+  }
+}
+
 const UNION_CHUNK = 200;
 const UNION_FAN_IN = 8;
 
@@ -606,18 +632,12 @@ const UNION_FAN_IN = 8;
 export function unionAll(polygons: PolygonClippingPolygon[]): PolygonClippingPolygon[] {
   let groups: PolygonClippingPolygon[][] = [];
   for (let i = 0; i < polygons.length; i += UNION_CHUNK) {
-    const [first, ...rest] = polygons.slice(i, i + UNION_CHUNK);
-    if (first !== undefined) {
-      groups.push(union(first, ...rest));
-    }
+    groups.push(safeUnion(polygons.slice(i, i + UNION_CHUNK)));
   }
   while (groups.length > 1) {
     const next: PolygonClippingPolygon[][] = [];
     for (let i = 0; i < groups.length; i += UNION_FAN_IN) {
-      const [first, ...rest] = groups.slice(i, i + UNION_FAN_IN);
-      if (first !== undefined) {
-        next.push(union(first, ...rest));
-      }
+      next.push(safeUnion(groups.slice(i, i + UNION_FAN_IN).flat()));
     }
     groups = next;
   }
