@@ -265,6 +265,36 @@ export class WalkGround {
   }
 
   /**
+   * Add the samples strictly between `t0` and `t1` (heights `h0` and `h1`) of the segment `a`-`b`, which begins `units` along its edge,
+   * until the midpoint is within {@link SAMPLE_TOLERANCE_M} of the chord.
+   */
+  private refine(
+    ax: number,
+    ay: number,
+    bx: number,
+    by: number,
+    units: number,
+    segment: number,
+    t0: number,
+    t1: number,
+    h0: number,
+    h1: number,
+    depth: number,
+    sampleU: number[],
+    sampleH: number[],
+  ): void {
+    const t = (t0 + t1) / 2;
+    const h = this.terrain.groundAt(ax + (bx - ax) * t, ay + (by - ay) * t);
+    if (depth >= MAX_REFINE_DEPTH || Math.abs(h - (h0 + h1) / 2) <= SAMPLE_TOLERANCE_M) {
+      return;
+    }
+    this.refine(ax, ay, bx, by, units, segment, t0, t, h0, h, depth + 1, sampleU, sampleH);
+    sampleU.push(units + segment * t);
+    sampleH.push(h);
+    this.refine(ax, ay, bx, by, units, segment, t, t1, h, h1, depth + 1, sampleU, sampleH);
+  }
+
+  /**
    * The terrain along the edge, cut down to breakpoints that keep it within {@link PROFILE_TOLERANCE_M}.
    * Sampled at the polyline's vertices and at every point where it crosses a cell column or row line:
    * between two of them it stays inside one cell, where the bilinear ground is a quadratic of the distance
@@ -288,43 +318,35 @@ export class WalkGround {
       const bx = geometry[i] as number;
       const by = geometry[i + 1] as number;
       const segment = Math.hypot(bx - ax, by - ay);
-      const heightAt = (t: number): number => this.terrain.groundAt(ax + (bx - ax) * t, ay + (by - ay) * t);
-      // Samples strictly between `t0` and `t1` (heights `h0` and `h1`) until the midpoint is within the sample tolerance of the chord.
-      const refine = (t0: number, t1: number, h0: number, h1: number, depth: number): void => {
-        const t = (t0 + t1) / 2;
-        const h = heightAt(t);
-        if (depth >= MAX_REFINE_DEPTH || Math.abs(h - (h0 + h1) / 2) <= SAMPLE_TOLERANCE_M) {
-          return;
-        }
-        refine(t0, t, h0, h, depth + 1);
-        sampleU.push(units + segment * t);
-        sampleH.push(h);
-        refine(t, t1, h, h1, depth + 1);
-      };
       // Where the segment crosses a cell column or row line, in order, between its two vertices.
-      const ts = [0, 1];
-      for (const [from, to] of [[ax, bx], [ay, by]] as const) {
-        const lo = Math.min(from, to);
-        const hi = Math.max(from, to);
-        for (let k = Math.floor(lo / CELL_UNITS) + 1; k * CELL_UNITS < hi; k++) {
-          ts.push((k * CELL_UNITS - from) / (to - from));
-        }
+      // The two sets of crossings are each in order already, so they are merged as they are sampled.
+      const columns = crossings(ax, bx);
+      const rows = crossings(ay, by);
+      let column = columns.first;
+      let row = rows.first;
+      let previous = 0;
+      let previousH = this.terrain.groundAt(ax, ay);
+      if (i === 2) {
+        sampleU.push(0);
+        sampleH.push(previousH);
       }
-      ts.sort((p, q) => p - q);
-      let previous = NaN;
-      let previousH = NaN;
-      for (const t of ts) {
-        if (t === previous) {
+      while (previous < 1) {
+        const columnT = column === columns.end ? 1 : (column * CELL_UNITS - ax) / (bx - ax);
+        const rowT = row === rows.end ? 1 : (row * CELL_UNITS - ay) / (by - ay);
+        const t = Math.min(columnT, rowT, 1);
+        if (columnT === t && column !== columns.end) {
+          column += columns.step;
+        }
+        if (rowT === t && row !== rows.end) {
+          row += rows.step;
+        }
+        if (t <= previous) {
           continue;
         }
-        const h = heightAt(t);
-        if (i === 2 || t > 0) {
-          if (!Number.isNaN(previous)) {
-            refine(previous, t, previousH, h, 0);
-          }
-          sampleU.push(units + segment * t);
-          sampleH.push(h);
-        }
+        const h = this.terrain.groundAt(ax + (bx - ax) * t, ay + (by - ay) * t);
+        this.refine(ax, ay, bx, by, units, segment, previous, t, previousH, h, 0, sampleU, sampleH);
+        sampleU.push(units + segment * t);
+        sampleH.push(h);
         previous = t;
         previousH = h;
       }
@@ -347,9 +369,19 @@ export class WalkGround {
   }
 }
 
+/** The cell lines strictly between two grid coordinates, in the order met from `from`: `first`, `first + step`, up to but not `end`. */
+function crossings(from: number, to: number): { first: number; end: number; step: 1 | -1 } {
+  const lowest = Math.floor(Math.min(from, to) / CELL_UNITS) + 1;
+  const beyond = Math.max(lowest, Math.ceil(Math.max(from, to) / CELL_UNITS));
+  return from <= to ? { first: lowest, end: beyond, step: 1 } : { first: beyond - 1, end: lowest - 1, step: -1 };
+}
+
 /** Indices of the points Douglas-Peucker keeps so the others are within `tolerance` of the line through their neighbors. */
 function simplify(x: Float64Array, y: Float64Array, tolerance: number): number[] {
   const last = x.length - 1;
+  if (last <= 1) {
+    return last === 1 ? [0, 1] : [0];
+  }
   const keep = new Uint8Array(x.length);
   keep[0] = 1;
   keep[last] = 1;
