@@ -1,4 +1,4 @@
-import { planRoute } from "./routePlanner";
+import { emptyMemo, planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
 import { loadTerrainData, type TerrainData } from "./terrainTiles";
@@ -61,6 +61,9 @@ function startLoading(): {
 }
 void startLoading().walk.catch(() => undefined);
 
+/** The last walk's graph and shade, for planning it again with other settings. */
+const memo = emptyMemo();
+
 let latest: RouteRequest | null = null;
 let running = false;
 /** Set by a cancel message while a request runs, so it aborts at its next check and posts nothing. */
@@ -85,7 +88,7 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   if (await superseded()) {
     return null;
   }
-  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain);
+  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain, memo);
   return plan === null ? null : { ...plan, id };
 }
 

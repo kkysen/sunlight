@@ -209,12 +209,57 @@ function straightDistanceM(from: [number, number], to: [number, number]): number
 }
 
 /**
+ * What a plan leaves for the next one of the same walk (the user toggles Sun and Shade, moves the detour slider, or picks another time):
+ * its graph, footprints, and ground, and, for the same departures and detour, the slices' shadows and edges' shade.
+ * It keeps one walk only, and nothing made from data that partly failed to load. Start with {@link emptyMemo}.
+ */
+export interface PlanMemo {
+  walk: WalkMemo | null;
+}
+
+export function emptyMemo(): PlanMemo {
+  return { walk: null };
+}
+
+interface WalkMemo {
+  /** The data and the ends it was made for. */
+  key: readonly unknown[];
+  graph: WalkGraph;
+  ends: { start: number; end: number };
+  footprints: FootprintCache;
+  field: TerrainField | null;
+  shade: ShadeMemo | null;
+}
+
+/** The slices' shadow indexes, from the first, as far as they were built, and the edges' shade read from them. */
+export interface SliceShade {
+  indexes: ShadowIndex[];
+  shade: EdgeShade;
+}
+
+/** {@link SliceShade} with no slices yet. `stats` and `ground` are `edgeShadeFromIndexes`'s. */
+export function sliceShade(graph: WalkGraph, stats: ShadeStats | null = null, ground: WalkGround | null = null): SliceShade {
+  const indexes: ShadowIndex[] = [];
+  return { indexes, shade: edgeShadeFromIndexes(graph, indexes, stats, ground) };
+}
+
+interface ShadeMemo extends SliceShade {
+  /** The request, sheds, and ground it was made for. */
+  key: readonly unknown[];
+}
+
+function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((value, i) => Object.is(value, b[i]));
+}
+
+/**
  * Plan a walk. `buildings` is null when there's no building data (shade can't be scored).
  * `checkpoint` runs between steps; when it resolves true, planning stops and this returns null.
  * `trees` adds street-tree shade when there's tree data (and building data),
  * and `sheds` the sidewalk sheds, in shade at any hour.
  * `timings`, when given, is filled in with where the time went.
  * `terrain`, when there's terrain data (and building data), casts the shadows in 3D on it (see {@link loadPlanTerrain}).
+ * `memo`, when given, is read and updated, so planning the same walk again is faster; the plan is the same without it.
  */
 export async function planRoute(
   walk: WalkData,
@@ -225,6 +270,7 @@ export async function planRoute(
   sheds: ShedData | null = null,
   timings: PlanTimings | null = null,
   terrain: TerrainData | null = null,
+  memo: PlanMemo = emptyMemo(),
 ): Promise<RoutePlan | null> {
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
@@ -255,17 +301,37 @@ export async function planRoute(
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
-  const { graph, failedTiles } = await walkGraphForArea(walk, area);
-  const start = snapToGraph(graph, ...from);
-  const end = snapToGraph(graph, ...to);
-  if (start === null || end === null || start.distanceM > MAX_SNAP_M || end.distanceM > MAX_SNAP_M) {
-    return { type: "none", reason: "No walkable way nearby" };
+  const walkKey = [walk, buildings, trees, terrain, ...from, ...to];
+  if (memo.walk !== null && !sameKey(memo.walk.key, walkKey)) {
+    // Freed before this walk's own is made, rather than after.
+    memo.walk = null;
   }
-  const ends = addEndpoints(graph, start, end);
+  let kept = memo.walk;
+  let failedTiles = 0;
+  if (kept === null) {
+    const loaded = await walkGraphForArea(walk, area);
+    failedTiles = loaded.failedTiles;
+    const start = snapToGraph(loaded.graph, ...from);
+    const end = snapToGraph(loaded.graph, ...to);
+    if (start === null || end === null || start.distanceM > MAX_SNAP_M || end.distanceM > MAX_SNAP_M) {
+      return { type: "none", reason: "No walkable way nearby" };
+    }
+    kept = {
+      key: walkKey,
+      graph: loaded.graph,
+      ends: addEndpoints(loaded.graph, start, end),
+      footprints: new Map(),
+      field: null,
+      shade: null,
+    };
+    if (failedTiles === 0) {
+      memo.walk = kept;
+    }
+  }
+  const walkMemo = kept;
+  const { graph, ends, footprints } = walkMemo;
   // The slices read mostly the same tiles, often more than the caches hold: keep them for this plan.
   const planTrees = trees === null ? null : { manifest: trees.manifest, tiles: heldTiles(trees.tiles) };
-  // Most slices find buildings with the same bounding box, so the same projection: project each footprint once.
-  const footprints: FootprintCache = new Map();
   // One origin for every slice, so they share the footprints.
   const reference = { lng: centerLng, lat: centerLat };
   const projection = createProjection(centerLng, centerLat);
@@ -301,14 +367,18 @@ export async function planRoute(
     const cover = coverOf(slice);
     const [found, foundTrees] = await Promise.all([
       buildingsForArea(data, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach, cover),
-      planTrees === null ? [] : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach, cover).then((areaTrees) => areaTrees.trees),
+      planTrees === null ? { trees: [], failedTiles: 0 } : treesForArea(planTrees, shadeArea, sun, MAX_DRAWN_SHADOW_M, reach, cover),
     ]);
+    if (found.failedTiles + foundTrees.failedTiles > 0) {
+      // Not kept, so that the next plan tries those tiles again.
+      walkMemo.shade = null;
+    }
     const shadowsStartMs = performance.now();
     t.buildingsMs += shadowsStartMs - buildingsStartMs;
     const index = createShadowIndex(found.buildings, sun, {
       maxShadowLengthM: MAX_DRAWN_SHADOW_M,
       reference,
-      trees: { trees: foundTrees, date: sliceDate(slice) },
+      trees: { trees: foundTrees.trees, date: sliceDate(slice) },
       sheds: foundSheds,
       footprints,
       ...(planTerrain === null ? {} : { terrain: planTerrain.index }),
@@ -324,7 +394,8 @@ export async function planRoute(
   const shadeTiles = prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
   if (terrain !== null && buildings !== null) {
     const terrainStartMs = performance.now();
-    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices));
+    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices), walkMemo.field);
+    walkMemo.field = planTerrain?.field ?? null;
     t.terrainMs = performance.now() - terrainStartMs;
     t.terrainTiles = planTerrain?.tiles ?? 0;
     if (planTerrain !== null) {
@@ -334,6 +405,11 @@ export async function planRoute(
   }
   // After `addEndpoints`, so the ground has the walk's own start and end.
   const walkGround = planTerrain === null ? null : walkGroundFor(graph, planTerrain.field);
+  const shadeKey = [departureMs, windowMs, detour, sheds, stats, planTerrain?.field];
+  if (walkMemo.shade === null || !sameKey(walkMemo.shade.key, shadeKey)) {
+    walkMemo.shade = { key: shadeKey, ...sliceShade(graph, stats, walkGround) };
+  }
+  const { indexes, shade: indexedShade } = walkMemo.shade;
   if (windowMs > 0 && buildings !== null) {
     if (await checkpoint()) {
       return null;
@@ -356,8 +432,8 @@ export async function planRoute(
     };
     const graphMs = performance.now() - startMs;
     const result = await chooseDeparture(
-      graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint, stats,
-      walkGround, bounds,
+      graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint,
+      { indexes, shade: indexedShade }, bounds,
     );
     if (result === null) {
       return null;
@@ -390,11 +466,10 @@ export async function planRoute(
       return null;
     }
     const planBuildings = { manifest: buildings.manifest, tiles: heldTiles(buildings.tiles) };
-    const indexes: ShadowIndex[] = [];
-    for (let slice = 0; slice < slices; slice++) {
+    for (let slice = indexes.length; slice < slices; slice++) {
       indexes.push(await shadowIndex(planBuildings, slice));
     }
-    shade = edgeShadeFromIndexes(graph, indexes, stats, walkGround);
+    shade = indexedShade;
   }
   const loadMs = performance.now() - startMs;
   const choice = await chooseRoute(graph, ends.start, ends.end, mode, lengthOnly === null ? detour : 0, shade, checkpoint, bounds);
@@ -520,8 +595,7 @@ export interface DepartureChoice {
  * A departure with the sun down throughout its walk is routed by length only, like a single sun-down one.
  * `checkpoint` runs before each departure and between A* runs;
  * when it resolves true, this stops and returns null.
- * `stats`, when given, adds up the edge shades computed.
- * `ground`, when given, shades the edges in 3D on it (see `edgeShadeFromIndexes`),
+ * `shared`, when given, is the slices' shade made so far, which this adds to,
  * and `bounds` are the walk's `routeBounds`, when they're known already.
  */
 export async function chooseDeparture(
@@ -533,13 +607,11 @@ export async function chooseDeparture(
   steps: DepartureSteps,
   indexAt: (slice: number) => Promise<ShadowIndex>,
   checkpoint: () => Promise<boolean>,
-  stats: ShadeStats | null = null,
-  ground: WalkGround | null = null,
+  shared: SliceShade = sliceShade(graph),
   bounds: RouteBounds | null = null,
 ): Promise<DepartureChoice | null> {
   const { departures, stepSlices, slices } = steps;
-  const indexes: ShadowIndex[] = [];
-  const shared = edgeShadeFromIndexes(graph, indexes, stats, ground);
+  const { indexes } = shared;
   const fractions: number[] = [];
   let best: DepartureChoice | null = null;
   for (let k = 0; k < departures; k++) {
@@ -552,7 +624,7 @@ export async function chooseDeparture(
     }
     const sunDown = indexes.slice(offset, offset + slices).every((index) => index.allShade);
     // Past the last slice, keep its shade, as a single departure does.
-    const shade: EdgeShade = (edge, slice) => shared(edge, offset + Math.min(slice, slices - 1));
+    const shade: EdgeShade = (edge, slice) => shared.shade(edge, offset + Math.min(slice, slices - 1));
     const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint, bounds);
     if (choice === null) {
       return null;
@@ -587,6 +659,7 @@ function terrainKey(x: number, y: number): number {
  * lengthened by their highest ground's drop to that floor (for those buildings' and trees' own bases).
  * Null when no terrain under `area` could be read: the plan's shadows are then flat.
  * A tile that fails to load leaves its ground unknown, and what stands there casts its flat shadow.
+ * `previous`, an earlier plan's field, is used again when it has every tile read, with all that was worked out on it.
  */
 export async function loadPlanTerrain(
   terrain: TerrainData,
@@ -594,6 +667,7 @@ export async function loadPlanTerrain(
   trees: TreeData | null,
   area: Bounds,
   suns: readonly SunPosition[],
+  previous: TerrainField | null = null,
 ): Promise<PlanTerrain | null> {
   const listed = new Map(terrain.manifest.tiles.map((tile) => [terrainKey(tile.x, tile.y), tile]));
   const loaded = new Map<number, DecodedTerrainTile>();
@@ -645,6 +719,6 @@ export async function loadPlanTerrain(
     }
   }
   await load(shading.values());
-  field = new TerrainField(loaded.values());
+  field = previous !== null && previous.hasAll(loaded.values()) ? previous : new TerrainField(loaded.values());
   return { field, index: { ground: field, floorM }, reach, tiles: loaded.size };
 }

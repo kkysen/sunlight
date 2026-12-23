@@ -104,6 +104,8 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Worker** (`src/routePlanner.ts`, `src/routeWorker.ts`): routing runs off the main thread,
   keeping only the newest request.
   With the sun down or no building data, it routes by length and says so.
+  It keeps the last walk's graph, footprints, and ground, and its slices' shade while the departure, window, and detour stay the same (`PlanMemo`),
+  so switching between Sun and Shade only searches again.
 - **Flexible window:** "Flexible by" (No, 1 h, 2 h, or 3 h; default No) asks the worker for a `windowMs`.
   It tries a departure every 10 minutes from the "Leave" time through "Leave" plus the window,
   both ends included (13 departures for 2 h, up to 19 for 3 h),

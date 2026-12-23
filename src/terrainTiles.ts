@@ -343,6 +343,16 @@ export class TerrainField implements Ground {
     }
   }
 
+  /** Whether every one of `tiles` (the very same decoded ones) is loaded. */
+  hasAll(tiles: Iterable<DecodedTerrainTile>): boolean {
+    for (const tile of tiles) {
+      if (this.tiles.get(tileKey(tile.x, tile.y)) !== tile) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /**
    * The ground at a world grid point, bilinear between the four samples around it (all in one tile),
    * or `NaN` outside the loaded tiles.

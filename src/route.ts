@@ -149,9 +149,9 @@ export function edgeShadeFromIndexes(
     if (!Number.isNaN(cached)) {
       return cached;
     }
-    const value = compute(graph, edge, index);
-    sliceCache[edge] = value;
-    return value;
+    // As stored, in 32 bits, so that the first read gives the same as every later one.
+    sliceCache[edge] = compute(graph, edge, index);
+    return sliceCache[edge] as number;
   };
 }
 
