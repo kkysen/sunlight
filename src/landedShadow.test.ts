@@ -114,6 +114,15 @@ describe("mergedLandedShadow", () => {
     expect(polygons.some((rings) => rings.length > 1)).toBe(true);
   });
 
+  it("traces the hills without crawling along block edges under a sun due east", () => {
+    const ridge = fieldOf((x) => Math.max(0, 60 - Math.abs(x)));
+    const start = performance.now();
+    const polygons = local(polygonsOf(mergedLandedShadow([], { azimuthDeg: 90, altitudeDeg: 4 }, ridge, areaAround(300), options)));
+    expect(inside(-150, 0, polygons)).toBe(true);
+    // About 50 ms; it took over 20 s.
+    expect(performance.now() - start).toBeLessThan(5_000);
+  });
+
   it("agrees with routing's shade on rolling ground, away from the edges", () => {
     const field = fieldOf((x, y) => 25 + 15 * Math.sin(x / 45) + 10 * Math.cos(y / 60 + x / 200));
     const next = random(7);

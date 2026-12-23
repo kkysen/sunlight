@@ -235,7 +235,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   `safeUnion` then unions the group in halves, and at worst leaves two results overlapping, which draws a little darker.
 - **For drawing, on the terrain** (`src/landedShadow.ts`): the map draws the shadows routing computes, where they land.
   Each wall's shadow ends where the rays past its top meet the ground (`TerrainShadow.landingM`):
-  at the wall's corners, every 15 m or less between them, and down to 3.6 m where the ground bends the line,
+  at the wall's corners, every 15 m or less between them, and closer (halving spans over 3.6 m) where the ground bends the line,
   keeping only the points that move it more than 1 m.
   A tree's 12 corners each move along the shadow to where their ray, from where it grazes the crown, meets the ground.
   The hills' own shadow is sampled every 7 m over the view and traced into outlines placed within about 0.2 m,

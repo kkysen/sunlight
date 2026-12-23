@@ -388,7 +388,7 @@ describe("safeUnion", () => {
       throw new Error("Unable to find segment");
     };
     const warn = vi.spyOn(console, "warn").mockImplementation(() => undefined);
-    expect(safeUnion([square(0), square(5)], failing)).toEqual([square(0), square(5)]);
+    expect(safeUnion([square(0), square(5)], failing)).toEqual([square(0), square(5)].map((polygon) => polygon.map((ring) => [...ring, ...ring.slice(0, 1)])));
     expect(warn).toHaveBeenCalledTimes(2);
     warn.mockRestore();
   });

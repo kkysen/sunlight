@@ -244,6 +244,7 @@ export function mergedTreeShadows(
   const maxShadowLengthM = options.maxShadowLengthM ?? DEFAULT_MAX_SHADOW_LENGTH_M;
   const terrain = field === null ? null : new TerrainShadow(field, sun, maxShadowLengthM, projection);
   const shadows = treeShadows(trees, projection, sun, date, maxShadowLengthM);
+  const shared = treeSun(sun);
   for (const [i, shadow] of shadows.entries()) {
     let group = groups.get(shadow.opacity);
     if (group === undefined) {
@@ -252,7 +253,7 @@ export function mergedTreeShadows(
     }
     const tree = trees[i] as Tree;
     group.push(shadow.piece.rings.map((ring) =>
-      (field === null || terrain === null ? ring : landedRing(ring, tree, field, terrain, projection, treeSun(sun), maxShadowLengthM))));
+      (field === null || terrain === null ? ring : landedRing(ring, tree, field, terrain, projection, shared, maxShadowLengthM))));
   }
   return [...groups].map(([opacity, polygons]) => ({
     opacity,

@@ -37,10 +37,17 @@ function blockKey(bx: number, by: number): number {
   return by * 2 ** 20 + bx;
 }
 
+/**
+ * Slower than this, in grid units per meter, a ray never leaves its square on that side: it drifts under 0.1 mm in 1,000 m.
+ * With the sun due east, rounding makes the southward part about 1e-14 instead of 0,
+ * and a ray starting right on an edge would then cross it only by thousands of 1 mm steps.
+ */
+const STILL = 1e-6;
+
 /** Meters until a ray going `(dX, dY)` grid units per meter from `(x, y)` is just past its square of a grid `size` units wide. */
 function leaves(x: number, y: number, dX: number, dY: number, size: number): number {
   const left = (at: number, d: number): number =>
-    d > 0 ? ((Math.floor(at / size) + 1) * size - at) / d : d < 0 ? (Math.floor(at / size) * size - at) / d : Infinity;
+    d > STILL ? ((Math.floor(at / size) + 1) * size - at) / d : d < -STILL ? (Math.floor(at / size) * size - at) / d : Infinity;
   return Math.min(left(x, dX), left(y, dY)) + 1e-3;
 }
 

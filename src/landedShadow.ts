@@ -35,7 +35,7 @@ import { latToGrid, lngToGrid } from "./walkGraph";
 /** How far a drawn shadow's edge may stray from where it lands, in meters: under a pixel at zoom 16. */
 const TOLERANCE_M = 1;
 
-/** A wall's landing is sampled at least this often, in meters, and halved down to a terrain cell where it bends. */
+/** A wall's landing is sampled at least this often, in meters, and where it bends, spans over a terrain cell are halved. */
 const WALL_SAMPLE_M = 15;
 const MIN_WALL_SAMPLE_M = 3.6;
 
@@ -52,7 +52,7 @@ interface Landing {
   reachM: number;
 }
 
-/** Keep the ends and enough points between that no dropped one's reach is over {@link TOLERANCE_M} from the line between its neighbors kept. */
+/** Push enough points between `from` and `to`, whose ends the caller keeps, that no dropped one's reach is over {@link TOLERANCE_M} from the line between its neighbors kept. */
 function thinned(landings: readonly Landing[], from: number, to: number, kept: Landing[]): void {
   const a = landings[from] as Landing;
   const b = landings[to] as Landing;
@@ -114,9 +114,8 @@ function simplifyBetween(ring: MetricRing, from: number, to: number, kept: Metri
   let at = -1;
   for (let i = from + 1; i < to; i++) {
     const [x, y] = ring[i] as MetricPoint;
-    const off = lengthM === 0
-      ? Math.hypot(x - ax, y - ay)
-      : Math.abs((x - ax) * (by - ay) - (y - ay) * (bx - ax)) / lengthM;
+    const along = lengthM === 0 ? 0 : Math.min(Math.max(((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / lengthM ** 2, 0), 1);
+    const off = Math.hypot(x - ax - along * (bx - ax), y - ay - along * (by - ay));
     if (off > worst) {
       worst = off;
       at = i;
@@ -221,8 +220,17 @@ export function hillShadow(shadow: TerrainShadow, projection: LocalProjection, a
     }
   }
   const [first, ...rest] = outlines;
-  // What is inside an odd number of outlines is in shadow, which makes holes of the lit patches.
-  return first === undefined ? [] : xor(first, ...rest);
+  if (first === undefined) {
+    return [];
+  }
+  try {
+    // What is inside an odd number of outlines is in shadow, which makes holes of the lit patches.
+    return xor(first, ...rest);
+  } catch (error) {
+    // Like `union`, it may fail on some shapes; the other shadows are still drawn.
+    console.warn("the hills' shadow couldn't be drawn", error);
+    return [];
+  }
 }
 
 /**

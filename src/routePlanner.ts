@@ -646,7 +646,7 @@ export interface PlanTerrain {
   reach: ReachTerrain;
   /** Terrain tiles read. */
   tiles: number;
-  /** Terrain tiles that failed to load. */
+  /** Terrain tiles that failed to load and weren't in the earlier plan's ground either. */
   failedTiles: number;
 }
 
@@ -679,19 +679,19 @@ export async function loadPlanTerrain(
 ): Promise<PlanTerrain | null> {
   const listed = new Map(terrain.manifest.tiles.map((tile) => [terrainKey(tile.x, tile.y), tile]));
   const loaded = new Map<number, DecodedTerrainTile>();
-  let failedTiles = 0;
+  const failed = new Set<number>();
   const load = async (wanted: Iterable<{ x: number; y: number }>): Promise<void> => {
     const fresh = [...wanted].filter(({ x, y }) => listed.has(terrainKey(x, y)) && !loaded.has(terrainKey(x, y)));
     const results = await Promise.allSettled(fresh.map(({ x, y }) => terrain.tiles.get(x, y)));
     results.forEach((result, i) => {
       const { x, y } = fresh[i] as { x: number; y: number };
-      if (result.status === "rejected") {
-        failedTiles++;
-      }
       // A tile that fails now may still be in the earlier plan's field, whose ground must count toward the floor if it's used again.
       const tile = result.status === "fulfilled" ? result.value : previous?.tileAt(x, y);
       if (tile !== undefined) {
         loaded.set(terrainKey(x, y), tile);
+        failed.delete(terrainKey(x, y));
+      } else {
+        failed.add(terrainKey(x, y));
       }
     });
   };
@@ -753,5 +753,5 @@ export async function loadPlanTerrain(
   }
   await load(shading.values());
   field = previous !== null && previous.hasAll(loaded.values()) ? previous : new TerrainField(loaded.values());
-  return { field, index: { ground: field, floorM, deckM, caster: field }, reach, tiles: loaded.size, failedTiles };
+  return { field, index: { ground: field, floorM, deckM, caster: field }, reach, tiles: loaded.size, failedTiles: failed.size };
 }

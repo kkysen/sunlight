@@ -82,7 +82,7 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   ]);
   const ground = terrain === null ? null : await loadPlanTerrain(terrain, loaded, treeSource, area, [sun], null, lastField);
   const field = ground?.field ?? null;
-  lastField = field;
+  lastField = field ?? lastField;
   const found = await buildingsForArea(loaded, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach);
   const foundTrees = treeSource === null
     ? { trees: [], failedTiles: 0 }
@@ -112,7 +112,9 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
     trees: treeShade,
     buildings: found.buildings.length,
     treeCount: drawnTrees.length,
-    failedTiles: found.failedTiles + foundTrees.failedTiles + (ground?.failedTiles ?? 0),
+    // There's terrain under every building, so none at all means that all of it failed to load.
+    failedTiles: found.failedTiles + foundTrees.failedTiles
+      + (ground?.failedTiles ?? (terrain !== null && found.buildings.length > 0 ? 1 : 0)),
     ms: performance.now() - start,
   };
 }
