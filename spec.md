@@ -127,19 +127,14 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   then the app's version and commit, such as `sunlight v0.1.0 (8e2c48e)`
   (`version` in `package.json` and the short commit, both injected at build time by `define` in `vite.config.ts`;
   the commit is `dev` outside git).
-- **Speed** (desktop, `src/route.perf.ts`): loading plus routing a 2 km Midtown walk in June
-  takes about 130 to 180 ms with its tiles loaded (about 40 ms of it for tree shade),
-  and a 2-hour window about 650 to 800 ms (about 190 ms of it for tree shade, mostly indexing each slice's trees).
-  At noon in late November, when shadows are longer, a 2-hour window takes about 800 to 1,200 ms,
-  and from 8 am or 3 pm, with a lower sun, about 1.5 or 2.5 times that.
+- **Speed** (desktop, tiles loaded, the fastest of 3 runs, in June with tree shade, from 1 pm to 6 pm):
+  a 2 km Midtown walk takes about 60 ms at 1 pm,
+  a 5 km one 290 to 330 ms (flat: 210 to 240 ms), and its 2-hour window about 1.25 s (flat: 1.2 s).
+  A 2-hour window across Morningside Park (835 m) on October 15 at 4 pm takes 85 ms.
+  Planning a 5 km walk again takes about 25 ms after switching between Sun and Shade (50 ms with a 2-hour window),
+  and 180 to 320 ms after changing the detour or the time.
   Sheds add no measurable time (a 1.7 by 2.8 km box of Midtown holds 725 shed bands);
   reading the city's `sheds.json` once takes 10 to 20 ms.
-  On the terrain, in one run against the same walks on flat ground in June at 1 pm and 6 pm:
-  a 2 km walk takes 125 to 186 ms (flat: 68 to 97 ms) and its 2-hour window 490 to 1,320 ms (flat: 320 to 820 ms);
-  a 5 km walk 900 to 1,410 ms (flat: 430 to 820 ms) and its window 2.1 to 8.5 s (flat: 1.4 to 5.5 s).
-  Reading the terrain takes 5 to 25 ms with its tiles cached, making the edges' ground profiles 20 to 390 ms,
-  and the rest is longer shadow boxes (down to the area's lowest ground) and more stretches per edge.
-  A walk across Morningside Park (835 m) on October 15 at 4 pm takes 41 ms, and its window 571 ms (flat: 18 and 278 ms).
 
 ## Shadows
 
@@ -391,7 +386,7 @@ The app loads and decodes them (`src/terrainTiles.ts`), and the route worker cas
   The tiles flag the High Line and the Riverside Drive Viaduct `bridge`, so they are chains too;
   the High Line's many stairs and elevators down to the street are ends, so its deck takes the street's height at each (see `plan.md`).
   Routing reads the building bases and the walks' ground; nothing reads `treeBases` yet
-  (the shadow index reads the ground at each trunk itself, since a route's trees come without their tile).
+  (the tile search uses them; the shadow index reads the ground at each trunk itself, since a route's trees come without their tile).
   Cost (`src/ground.perf.ts`, `bun run perf`): the bases of the densest Midtown building tile (1,460 buildings) take about 1.1 ms;
   in the 5 km Midtown area (33,059 edges), the bridge chains take about 1 ms and every edge's profile 160 ms
   (4.8 microseconds an edge, 2.3 breakpoints an edge).
