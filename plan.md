@@ -113,6 +113,17 @@ which a phone handles in well under a second.
 ## Later
 
 - **Shadow map:** a time slider to see shadows across the map.
+- **Overlapping shadows on the graphics card:** the shadow worker merges every shadow in view into one shape before drawing,
+  so overlaps aren't drawn darker, and that is most of the work in each map update
+  (0.6 to 1.5 s in all in a desktop browser at three test views, and slower on a phone).
+  Instead, send the shadows unmerged and let the graphics card merge them,
+  e.g. a MapLibre custom layer that draws them into an offscreen texture, keeping the darkest shade at each pixel,
+  then draws that texture over the map once.
+  - It could also let the map draw every tree: the 6,000-tree cap (`MAX_TREES`) is there because of the merging,
+    and views of Central Park and Morningside Park hit it, so their smallest trees aren't drawn.
+  - Keeping the darkest shade would also fix "Overlapping shade drawn darker" under "Known small issues".
+  - First measure how much of an update is merging and how much is finding where shadows land on the terrain,
+    which this wouldn't skip, and try it on a phone.
 - **Building base:** step 4.2 stands a building on the terrain's mean elevation under its outer ring.
   Later, compare that and the city's `ground_elevation` against an independent source (photos or survey points, say),
   and switch to whichever is more accurate, adding `ground_elevation` to the building tiles if it wins.
