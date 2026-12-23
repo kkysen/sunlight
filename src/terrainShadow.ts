@@ -15,7 +15,7 @@ import { TILE_UNITS } from "./tiles";
 import { latToGrid, lngToGrid } from "./walkGraph";
 
 /**
- * Shadows the ground casts on itself (a cliff over the park below it), for routing.
+ * Shadows the ground casts on itself (a cliff over the park below it), and where other shadows land on it.
  * A point is in one when its ray toward the sun passes under the terrain.
  * Rays are only followed from where that can happen: in most of the city no slope is as steep as the sun is high,
  * and nothing farther off is high enough, which is settled for a whole block of ground at a time.
@@ -29,9 +29,19 @@ const BLOCK_UNITS = BLOCK_CELLS * CELL_UNITS;
 /** Halvings that place an edge of a shadow between two samples, to about 2 mm. */
 const BISECTIONS = 10;
 
+/** How closely a landing is placed, in meters. */
+const LANDING_M = 0.05;
+
 /** A block's address as one number: zoom 15 has 2^15 tiles of 2^5 blocks a side. */
 function blockKey(bx: number, by: number): number {
   return by * 2 ** 20 + bx;
+}
+
+/** Meters until a ray going `(dX, dY)` grid units per meter from `(x, y)` is just past its square of a grid `size` units wide. */
+function leaves(x: number, y: number, dX: number, dY: number, size: number): number {
+  const left = (at: number, d: number): number =>
+    d > 0 ? ((Math.floor(at / size) + 1) * size - at) / d : d < 0 ? (Math.floor(at / size) * size - at) / d : Infinity;
+  return Math.min(left(x, dX), left(y, dY)) + 1e-3;
 }
 
 /** What the shadows of every sun need of a field's blocks, made as it's asked for. */
@@ -238,6 +248,69 @@ export class TerrainShadow {
       && this.rayMeetsGround(X, Y, groundM > zM ? groundM : zM);
   }
 
+  /** Whether the ground at the point is in the terrain's shadow; never where the ground isn't known. */
+  groundShaded(X: number, Y: number): boolean {
+    return this.blockPossible(Math.floor(X / BLOCK_UNITS), Math.floor(Y / BLOCK_UNITS))
+      && !Number.isNaN(this.field.groundAt(X, Y))
+      && this.shaded(X, Y, -Infinity);
+  }
+
+  /**
+   * Meters along the shadows from `(X, Y)` to where the ray through `topM` there meets the ground, at most `maxM`.
+   * It's 0 when the ground is already higher there. Ground that isn't known is taken as level, at `unknownM`.
+   */
+  landingM(X: number, Y: number, topM: number, maxM: number, unknownM: number): number {
+    const { field, blocks, rise } = this;
+    // Away from the sun, along which the ray falls.
+    const dX = -this.dX;
+    const dY = -this.dY;
+    const climbPerSlope = 1 / (10 * this.cellM);
+    /** The farthest the ray is known to be over the ground. */
+    let clearM = 0;
+    let s = 0;
+    while (s < maxM) {
+      const x = X + s * dX;
+      const y = Y + s * dY;
+      const rayM = topM - s * rise;
+      const tile = field.tileAt(Math.floor(x / TILE_UNITS), Math.floor(y / TILE_UNITS));
+      if (tile === undefined) {
+        const leavesM = leaves(x, y, dX, dY, TILE_UNITS);
+        const levelM = (topM - unknownM) / rise;
+        if (levelM <= s + leavesM) {
+          return Math.min(Math.max(levelM, s), maxM);
+        }
+        s += leavesM;
+        clearM = s;
+        continue;
+      }
+      const leavesM = leaves(x, y, dX, dY, BLOCK_UNITS);
+      const block = Math.floor((y % TILE_UNITS) / BLOCK_UNITS) * BLOCKS + Math.floor((x % TILE_UNITS) / BLOCK_UNITS);
+      if (Math.max((tile.blockMax[block] as number) / 10, GROUND_FLOOR_M) < rayM - leavesM * rise) {
+        s += leavesM;
+        clearM = s;
+        continue;
+      }
+      const aboveM = rayM - field.groundAt(x, y);
+      if (aboveM <= 0) {
+        let lo = Math.min(clearM, s);
+        let hi = s;
+        while (hi - lo > LANDING_M) {
+          const mid = (lo + hi) / 2;
+          if (field.groundAt(X + mid * dX, Y + mid * dY) >= topM - mid * rise) {
+            hi = mid;
+          } else {
+            lo = mid;
+          }
+        }
+        return hi;
+      }
+      clearM = s;
+      const closing = blocks.slope(tile, block) * climbPerSlope + rise;
+      s += Math.max(this.cellM / 2, Math.min(aboveM / closing, leavesM));
+    }
+    return maxM;
+  }
+
   /** Follow the ray from `(X, Y, zM)` toward the sun, by half cells or more where it's too high to meet the ground sooner. */
   private rayMeetsGround(X: number, Y: number, zM: number): boolean {
     const { field, blocks, rise, dX, dY } = this;
@@ -253,12 +326,12 @@ export class TerrainShadow {
       const tile = field.tileAt(Math.floor(x / TILE_UNITS), Math.floor(y / TILE_UNITS));
       // The ray only rises, so what it's above here it stays above.
       if (tile === undefined || blocks.tileTopM(tile) <= rayM) {
-        s += this.leaves(x, y, TILE_UNITS);
+        s += leaves(x, y, dX, dY, TILE_UNITS);
         continue;
       }
       const block = Math.floor((y % TILE_UNITS) / BLOCK_UNITS) * BLOCKS + Math.floor((x % TILE_UNITS) / BLOCK_UNITS);
       if ((tile.blockMax[block] as number) / 10 <= rayM) {
-        s += this.leaves(x, y, BLOCK_UNITS);
+        s += leaves(x, y, dX, dY, BLOCK_UNITS);
         continue;
       }
       const aboveM = rayM - field.groundAt(x, y);
@@ -268,17 +341,9 @@ export class TerrainShadow {
       // Until it leaves the block, the ray can't meet the ground before the ground has climbed that far, at the block's steepest.
       const climb = blocks.slope(tile, block) * climbPerSlope - rise;
       const clearM = climb > 0 ? aboveM / climb : Infinity;
-      s += Math.max(stepM, Math.min(clearM, this.leaves(x, y, BLOCK_UNITS)));
+      s += Math.max(stepM, Math.min(clearM, leaves(x, y, dX, dY, BLOCK_UNITS)));
     }
     return false;
-  }
-
-  /** Meters until the ray from `(x, y)` is just past its square of a grid `size` units wide. */
-  private leaves(x: number, y: number, size: number): number {
-    const { dX, dY } = this;
-    const left = (at: number, d: number): number =>
-      d > 0 ? ((Math.floor(at / size) + 1) * size - at) / d : d < 0 ? (Math.floor(at / size) * size - at) / d : Infinity;
-    return Math.min(left(x, dX), left(y, dY)) + 1e-3;
   }
 
   private anyPossible(minX: number, minY: number, maxX: number, maxY: number): boolean {

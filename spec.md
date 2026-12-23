@@ -168,11 +168,12 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   Rolling `data-release` back to an earlier tag would bring back that tag's version key,
   so a tile stored under it with the newer release's bytes would stay missing until it ages out.
 - **Shadow layer** (`src/shadowLayer.ts`, `src/shadowWorker.ts`):
-  a Web Worker computes `mergedShadow` (drawn shadows capped at 1,000 m),
+  a Web Worker computes `mergedLandedShadow` (drawn shadows capped at 1,000 m, and cut off at the padded view),
+  or `mergedShadow`, on flat ground, when the terrain data doesn't load,
   keeping only the newest request,
   and the map draws it as a translucent fill under the base style's buildings.
   It updates when the map stops moving and every minute, and pauses while the app is hidden.
-  Shadows show at zoom 15 and up, for at most 3,000 buildings in view;
+  Shadows show at zoom 15 and up, for at most 3,600 buildings that can shade the view;
   otherwise the panel says "Zoom in to see shadows".
   The panel also says when shadow data is unavailable or some tiles failed to load.
 - **Tree shade:** the same worker loads `data/trees/` (`src/treeTiles.ts`) and unions the shadows
@@ -228,6 +229,25 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   Evergreens block 95% all year.
 - **For drawing:** `mergedShadow` unions many buildings' shadows with `polygon-clipping`
   into GeoJSON MultiPolygon coordinates (snapped to 1 mm first, for robustness).
+  The union is most of the work, so `shadowOutlines` makes one polygon of each run of walls facing away from the sun,
+  or of the whole building when it has one such run and no courtyard, and `clip` cuts them off at the view before the union.
+  `polygon-clipping` still fails on some groups of nearly parallel edges ("Unable to complete output ring");
+  `safeUnion` then unions the group in halves, and at worst leaves two results overlapping, which draws a little darker.
+- **For drawing, on the terrain** (`src/landedShadow.ts`): the map draws the shadows routing computes, where they land.
+  Each wall's shadow ends where the rays past its top meet the ground (`TerrainShadow.landingM`):
+  at the wall's corners, every 15 m or less between them, and down to 3.6 m where the ground bends the line,
+  keeping only the points that move it more than 1 m.
+  A tree's 12 corners each move along the shadow to where their ray, from where it grazes the crown, meets the ground.
+  The hills' own shadow is sampled every 7 m over the view and traced into outlines placed within about 0.2 m,
+  then simplified by 1 m, leaving out patches under 50 m²; it's merged with the buildings' and drawn as one.
+  Where a ridge rises out of a building's shadow, the building's shadow stops there, and the ground behind is in the ridge's.
+  A building or tree on unknown ground casts its flat shadow.
+  Bridges aren't treated apart: shadows are drawn on the ground or water under them, but routing shades a deck at its own height.
+  On the terrain an update costs 0% to about 50% more than on flat ground, the most at a low sun in hilly Inwood and Morningside,
+  where hills shade more and longer shadows bring in more buildings
+  (`src/landedShadow.perf.ts`).
+  Tests compare the drawn shadow with `createShadowIndex`'s at random points over 2.5 m from an edge:
+  all agree on rolling ground, and over 99.5% in Morningside.
 - **For routing** (`src/shadowIndex.ts`):
   `createShadowIndex` builds a `flatbush` index of per-building shadows for one sun position,
   boxed in a frame turned along the shadows, so a low sun's long shadows on a diagonal stay narrow,
@@ -269,7 +289,6 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   and skips the blocks and tiles it's wholly above.
   The shaded parts count fully, merged with the buildings', over the trees'.
   `loadPlanTerrain` also reads the terrain tiles high enough to shade the walk's area.
-  The map doesn't draw these shadows yet.
 - **Tests in 3D** (`src/shadowIndex.terrain.test.ts`, `src/route.test.ts`): against a 3D reference
   (`pointInPrismShadow`, which clips the ray's track against the footprint; `pointUnderCrown`, which scales the crown to a sphere;
   `bisectedFraction`, which bisects each change of a sampled stretch), within 1e-6 of a stretch,
@@ -350,8 +369,8 @@ Tiles are published as `tree-tiles.tar.gz` on the same data release.
 
 `pipeline/terrain_download.py` and `pipeline/terrain_build.py` turn NYC's 2017 LiDAR bare-earth elevation model
 into ground elevations in the same zoom-15 tiles; see [`pipeline/TERRAIN.md`](pipeline/TERRAIN.md).
-The app loads and decodes them (`src/terrainTiles.ts`), and the route worker casts its shadows on them in 3D
-(see "In 3D, for routing"); the shadow worker doesn't read them yet, so the map's shadows are flat.
+The app loads and decodes them (`src/terrainTiles.ts`), and the route and shadow workers cast their shadows on them in 3D
+(see "In 3D, for routing" and "For drawing, on the terrain").
 
 - **Format (`SLE1`):** 257 by 257 elevations in decimeters on the corners of 256 by 256 cells of 256 grid units (about 3.6 m),
   as planar residuals, so a tile's last row and column repeat its neighbors' first.

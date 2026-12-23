@@ -12,7 +12,10 @@ import {
   type ShadowPiece,
 } from "./shadow";
 import type { SunPosition } from "./sun";
+import { TerrainShadow } from "./terrainShadow";
+import type { TerrainField } from "./terrainTiles";
 import type { Tree } from "./treeTiles";
+import { latToGrid, lngToGrid } from "./walkGraph";
 
 /**
  * Tree shadows: each crown is an ellipsoid, a circle of `radiusM` from `baseM` up to `topM`,
@@ -179,6 +182,40 @@ export function treeShadows(
   return trees.map((tree) => castTreeShadow(tree, projection, shared, maxShadowLengthM, tree.evergreen ? evergreen : deciduous));
 }
 
+/**
+ * A tree's shadow on the level of its trunk's ground, with each corner moved to where the ray through it lands.
+ * The ray is followed from where it grazes the crown, so ground rising past the trunk's shortens the shadow.
+ * Unchanged where the trunk's ground isn't known.
+ */
+function landedRing(
+  ring: MetricRing,
+  tree: Tree,
+  field: TerrainField,
+  terrain: TerrainShadow,
+  projection: LocalProjection,
+  { ux, uy, cotangent }: TreeSun,
+  maxShadowLengthM: number,
+): MetricRing {
+  const groundM = field.groundAt(lngToGrid(tree.lng), latToGrid(tree.lat));
+  if (Number.isNaN(groundM)) {
+    return ring;
+  }
+  const flatCotangent = Math.min(cotangent, maxShadowLengthM / tree.topM);
+  const middle = (tree.baseM + tree.topM) / 2;
+  const half = (tree.topM - tree.baseM) / 2;
+  const slant = (half * half * flatCotangent) / Math.hypot(tree.radiusM, half * flatCotangent);
+  return ring.map(([x, y], i) => {
+    // The corner's place around the ellipse sets how high its ray grazes the crown: highest at the far end.
+    const grazeM = middle + slant * (COS[i] ?? 0);
+    const backM = grazeM * flatCotangent;
+    const fromX = x - backM * ux;
+    const fromY = y - backM * uy;
+    const [lng, lat] = projection.unproject(fromX, fromY);
+    const reachM = terrain.landingM(lngToGrid(lng), latToGrid(lat), groundM + grazeM, maxShadowLengthM, groundM);
+    return [fromX + reachM * ux, fromY + reachM * uy];
+  });
+}
+
 /** Unioned tree shadows that block the same share of the sun, for drawing. */
 export interface TreeShade {
   opacity: number;
@@ -188,12 +225,14 @@ export interface TreeShade {
 /**
  * Tree shadows unioned per opacity (deciduous and evergreen, one group when they're equal),
  * as `[lng, lat]` polygons. Empty with the sun down, when the building shadows already cover everything.
+ * With a `field`, each corner is moved along the shadows to where its ray meets the terrain ({@link landedRing}).
  */
 export function mergedTreeShadows(
   trees: readonly Tree[],
   sun: SunPosition,
   date: Date,
   options: ShadowOptions = {},
+  field: TerrainField | null = null,
 ): TreeShade[] {
   const first = trees[0];
   if (!isSunUp(sun) || first === undefined) {
@@ -202,13 +241,18 @@ export function mergedTreeShadows(
   const reference = options.reference ?? { lng: first.lng, lat: first.lat };
   const projection = createProjection(reference.lng, reference.lat);
   const groups = new Map<number, MetricRing[][]>();
-  for (const shadow of treeShadows(trees, projection, sun, date, options.maxShadowLengthM)) {
+  const maxShadowLengthM = options.maxShadowLengthM ?? DEFAULT_MAX_SHADOW_LENGTH_M;
+  const terrain = field === null ? null : new TerrainShadow(field, sun, maxShadowLengthM, projection);
+  const shadows = treeShadows(trees, projection, sun, date, maxShadowLengthM);
+  for (const [i, shadow] of shadows.entries()) {
     let group = groups.get(shadow.opacity);
     if (group === undefined) {
       group = [];
       groups.set(shadow.opacity, group);
     }
-    group.push(shadow.piece.rings);
+    const tree = trees[i] as Tree;
+    group.push(shadow.piece.rings.map((ring) =>
+      (field === null || terrain === null ? ring : landedRing(ring, tree, field, terrain, projection, treeSun(sun), maxShadowLengthM))));
   }
   return [...groups].map(([opacity, polygons]) => ({
     opacity,

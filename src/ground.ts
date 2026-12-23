@@ -1,5 +1,6 @@
+import type { Building } from "./buildings";
 import { CELL_UNITS, type Ground, type TerrainField } from "./terrainTiles";
-import { type DecodedTile } from "./tiles";
+import { TileBuilding, type DecodedTile } from "./tiles";
 import { type DecodedTreeTile } from "./treeTiles";
 import { latToGrid, lngToGrid, type WalkGraph } from "./walkGraph";
 import { WALK_FLAGS } from "./walkTiles";
@@ -7,8 +8,8 @@ import { WALK_FLAGS } from "./walkTiles";
 /**
  * Ground heights, in meters above NAVD88, under buildings, trees, and walks.
  * Each is `NaN` where the terrain isn't loaded, which every consumer treats as flat ground.
- * Routing casts its shadows in 3D with the building bases and the walks' ground (`src/shadowIndex.ts`, `src/route.ts`);
- * the map's shadows don't use them yet.
+ * Routing casts its shadows in 3D with the building bases and the walks' ground (`src/shadowIndex.ts`, `src/route.ts`),
+ * and the map with the building bases (`src/landedShadow.ts`).
  */
 
 /** Per terrain field, per building tile, the bases already computed. */
@@ -39,6 +40,43 @@ export function buildingBases(tile: DecodedTile, terrain: Ground): Float32Array 
   }
   cacheFor(buildingBaseCache, terrain).set(tile, bases);
   return bases;
+}
+
+/** Read each building's base on `ground`, `NaN` where unknown. */
+export function buildingBaseReader(ground: Ground): (building: Building) => number {
+  // A tile's buildings come together, so its bases are kept at hand.
+  let lastTile: DecodedTile | null = null;
+  let lastBases: Float32Array = new Float32Array(0);
+  return (building) => {
+    if (!(building instanceof TileBuilding)) {
+      return buildingBaseM(building, ground);
+    }
+    if (building.tile !== lastTile) {
+      lastTile = building.tile;
+      lastBases = buildingBases(lastTile, ground);
+    }
+    return lastBases[building.index] ?? NaN;
+  };
+}
+
+/**
+ * A base for a building not from a tile, the same way `buildingBases` does for a tile's:
+ * the mean ground at its outer ring's corners, `NaN` where unknown.
+ */
+function buildingBaseM(building: Building, ground: Ground): number {
+  const ring = building.rings[0] ?? [];
+  const first = ring[0];
+  const last = ring[ring.length - 1];
+  // Without a repeated closing point, as a decoded tile stores rings.
+  const count = ring.length > 1 && first !== undefined && last !== undefined && first[0] === last[0] && first[1] === last[1]
+    ? ring.length - 1
+    : ring.length;
+  let sum = 0;
+  for (let i = 0; i < count; i++) {
+    const [lng, lat] = ring[i] as [number, number];
+    sum += ground.groundAt(lngToGrid(lng), latToGrid(lat));
+  }
+  return count > 0 ? sum / count : NaN;
 }
 
 /** The terrain at each tree's trunk, `NaN` outside the loaded terrain; cached per tile and terrain. */

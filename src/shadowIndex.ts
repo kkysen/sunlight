@@ -1,6 +1,6 @@
 import Flatbush from "flatbush";
 import type { Building } from "./buildings";
-import { buildingBases, PROFILE_TOLERANCE_M } from "./ground";
+import { buildingBaseReader, PROFILE_TOLERANCE_M } from "./ground";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import {
   buildingShadows,
@@ -22,7 +22,6 @@ import type { ShedPolygon } from "./sheds";
 import type { SunPosition } from "./sun";
 import { TerrainShadow } from "./terrainShadow";
 import type { Ground, GridBox, TerrainField } from "./terrainTiles";
-import { TileBuilding, type DecodedTile } from "./tiles";
 import { crownFound, crownInterval, treeShadows, type Crown, type TreeShadow } from "./treeShadow";
 import type { Tree } from "./treeTiles";
 import { latToGrid, lngToGrid } from "./walkGraph";
@@ -277,21 +276,10 @@ function castOnTerrain(
   tanAltitude: number,
   maxShadowLengthM: number,
 ): CastShadow {
-  // A tile's buildings come together, so its bases are kept at hand.
-  let lastTile: DecodedTile | null = null;
-  let lastBases: Float32Array = new Float32Array(0);
+  const baseOf = buildingBaseReader(terrain.ground);
   return (building, footprint, offset) => {
     const flat = new SweptShadow(footprint, offset[0], offset[1]);
-    let baseM: number;
-    if (building instanceof TileBuilding) {
-      if (building.tile !== lastTile) {
-        lastTile = building.tile;
-        lastBases = buildingBases(lastTile, terrain.ground);
-      }
-      baseM = lastBases[building.index] ?? NaN;
-    } else {
-      baseM = buildingBaseM(building, terrain.ground);
-    }
+    const baseM = baseOf(building);
     if (!Number.isFinite(baseM)) {
       return flat;
     }
@@ -303,26 +291,6 @@ function castOnTerrain(
       : Math.max(flatLengthM, Math.min(maxShadowLengthM, (roofM - lowestGround(terrain, projection, footprint, dx, dy, reachM)) / tanAltitude));
     return new WallShadow(footprint, flat, roofM, lengthM, dx, dy);
   };
-}
-
-/**
- * A base for a building not from a tile, the same way `buildingBases` does for a tile's:
- * the mean ground at its outer ring's corners, `NaN` where unknown.
- */
-function buildingBaseM(building: Building, ground: Ground): number {
-  const ring = building.rings[0] ?? [];
-  const first = ring[0];
-  const last = ring[ring.length - 1];
-  // Without a repeated closing point, as a decoded tile stores rings.
-  const count = ring.length > 1 && first !== undefined && last !== undefined && first[0] === last[0] && first[1] === last[1]
-    ? ring.length - 1
-    : ring.length;
-  let sum = 0;
-  for (let i = 0; i < count; i++) {
-    const [lng, lat] = ring[i] as [number, number];
-    sum += ground.groundAt(lngToGrid(lng), latToGrid(lat));
-  }
-  return count > 0 ? sum / count : NaN;
 }
 
 /**

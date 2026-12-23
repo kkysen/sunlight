@@ -15,12 +15,13 @@ export const MAX_DRAWN_SHADOW_M = 1000;
 
 /**
  * Most buildings to union for one view.
- * `mergedShadow` takes about 0.2 ms per building on a desktop (more with a low sun),
- * and a phone is several times slower, so this keeps one update to a few seconds at worst.
- * It allows zoom 15 in Midtown (about 1,200 buildings) but asks for a zoom-in
+ * `mergedLandedShadow` takes 0.2 to 0.6 ms per building on a desktop (about 1 ms with the sun at 4 degrees),
+ * and a phone is several times slower, so this keeps one update to several seconds at worst.
+ * It allows zoom 15 in Midtown (about 1,400 buildings, and 2,000 with a low sun) but asks for a zoom-in
  * over the densest blocks of small houses (5,000 at zoom 15, 1,400 at zoom 16).
+ * The terrain lengthens some shadows' reach, which adds up to a fifth more buildings than on flat ground.
  */
-export const MAX_BUILDINGS = 3000;
+export const MAX_BUILDINGS = 3600;
 
 /**
  * Most trees to union for one view; beyond it, the largest crowns are drawn.
