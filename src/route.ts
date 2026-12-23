@@ -386,9 +386,10 @@ export function routeBounds(graph: WalkGraph, start: number, end: number, maxLen
  * (from the length walked along the best path so far).
  * The heuristic is the walking distance left (`bounds.toEndM`, see {@link walkingDistances}): no edge costs less than its length.
  * Being exact for the length alone, it is never lower than a straight line, so fewer edges are reached and shaded.
- * Any heuristic like that finds the same route (but for ties), since a node's best path doesn't depend on it.
  * Edges that no route of `bounds.maxLengthM` or less can take are skipped,
- * so a route that comes out longer than that is one the search without `bounds` would also find too long.
+ * which nearly always leaves a route that is short enough as it was.
+ * It can differ, since an edge's shade depends on when it's reached:
+ * without a skipped edge, a node on the way may be reached by another path, and so at another time.
  * With `strict`, an edge is also skipped where the best path to it is already too long to finish in time.
  * The route found is then always short enough (each path kept can still finish by the shortest way),
  * but not always the cheapest that is: a shorter path that a cheaper one displaced is not taken up again.
