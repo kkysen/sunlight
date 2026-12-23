@@ -15,7 +15,7 @@ import {
   type RouteMode,
 } from "./route";
 import { createProjection } from "./projection";
-import { buildingBases, walkGroundFor, type WalkGround } from "./ground";
+import { buildingBases, treeBases, walkGroundFor, type WalkGround } from "./ground";
 import { isSunUp, type FootprintCache } from "./shadow";
 import { createShadowIndex, type IndexTerrain, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
@@ -35,7 +35,7 @@ import {
 } from "./tileSource";
 import { gridToLat, gridToLng, latToTileY, lngToTileX } from "./tiles";
 import { shedsForArea, type ShedData } from "./sheds";
-import { treeReachManifest, treesForArea, type Tree, type TreeData } from "./treeTiles";
+import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, latToGrid, lngToGrid, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
@@ -625,8 +625,6 @@ export async function loadPlanTerrain(
   }
   const floorM = floor.minM;
   let field = new TerrainField(loaded.values());
-  // Read again by every slice; only once the field is final (no tree tile reaches before then).
-  const trunks = new WeakMap<Tree, number>();
   const reach: ReachTerrain = {
     floorM,
     tileTopM: (x, y) => {
@@ -634,14 +632,7 @@ export async function loadPlanTerrain(
       return tile === undefined ? NaN : Math.max(tile.maxDm / 10, GROUND_FLOOR_M);
     },
     buildingBases: (tile) => buildingBases(tile, field),
-    treeGroundM: (tree) => {
-      let groundM = trunks.get(tree);
-      if (groundM === undefined) {
-        groundM = field.groundAt(lngToGrid(tree.lng), latToGrid(tree.lat));
-        trunks.set(tree, groundM);
-      }
-      return groundM;
-    },
+    treeBases: (tile) => treeBases(tile, field),
   };
   const shading = new Map<number, { x: number; y: number }>();
   for (const sun of suns) {

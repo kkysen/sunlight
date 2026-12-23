@@ -230,10 +230,13 @@ export async function treesForArea(
       failedTiles += 1;
       continue;
     }
-    for (const tree of result.value.trees) {
+    const tile = result.value;
+    const bases = reach?.treeBases(tile);
+    for (let i = 0; i < tile.trees.length; i++) {
+      const tree = tile.trees[i] as Tree;
       // The crown's box, swept by its top's shadow (the farthest any of the ellipse reaches),
       // grown by the polygon's overshoot (see `treeOvershootM`).
-      const topM = reach === undefined ? tree.topM : tree.topM + dropM(reach.treeGroundM(tree), reach);
+      const topM = bases === undefined ? tree.topM : tree.topM + dropM(bases[i] ?? NaN, reach);
       const length = Math.min(topM / tanAltitude, maxShadowLengthM);
       const halfM = tree.radiusM + treeOvershootM(tree.radiusM, length);
       const box: Bounds = {

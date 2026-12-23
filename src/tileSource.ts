@@ -3,8 +3,8 @@ import { createProjection } from "./projection";
 import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp, shadowOffset } from "./shadow";
 import type { StreetCover } from "./streetCover";
 import type { SunPosition } from "./sun";
-import type { Tree } from "./treeTiles";
-import { decodeTile, gridToLat, gridToLng, TILE_UNITS, TILE_ZOOM, type DecodedTile } from "./tiles";
+import type { DecodedTreeTile } from "./treeTiles";
+import { decodeTile, gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS, TILE_ZOOM, type DecodedTile } from "./tiles";
 
 /**
  * The building tiles' `manifest.json` (see `pipeline/README.md`, "Manifest"),
@@ -142,8 +142,8 @@ export interface ReachTerrain {
   tileTopM(x: number, y: number): number;
   /** The base of each building of a decoded tile (`buildingBases` in `src/ground.ts`), `NaN` where unknown. */
   buildingBases(tile: DecodedTile): Float32Array;
-  /** The ground at a tree's trunk, `NaN` where unknown. */
-  treeGroundM(tree: Tree): number;
+  /** The ground at each tree's trunk of a decoded tile (`treeBases` in `src/ground.ts`), `NaN` where unknown. */
+  treeBases(tile: DecodedTreeTile): Float32Array;
 }
 
 /** How much higher than `reach`'s floor something on `groundM` stands, or 0 without terrain or below the floor. */
@@ -177,7 +177,17 @@ export function tilesReaching<T extends TileExtent>(
   const unitOffset = offsetDegrees(1, { ...sun, altitudeDeg: 45 }, Infinity, lat);
   const [lngPerM, oneLat] = createProjection(0, lat).unproject(1, 1);
   const latPerM = oneLat - lat;
+  // Most of a city's tiles are farther than any shadow reaches: rule them out before working out their own reach.
+  // A building is in the tile of one point of it, so content may poke into the next tile over.
+  const farM = maxShadowLengthM + (manifest.slackM?.(maxShadowLengthM) ?? 0);
+  const farMinX = lngToTileX(area.west - farM * lngPerM) - 1;
+  const farMaxX = lngToTileX(area.east + farM * lngPerM) + 1;
+  const farMinY = latToTileY(area.north + farM * latPerM) - 1;
+  const farMaxY = latToTileY(area.south - farM * latPerM) + 1;
   return manifest.tiles.filter((tile) => {
+    if (tile.x < farMinX || tile.x > farMaxX || tile.y < farMinY || tile.y > farMaxY) {
+      return false;
+    }
     const drop = reach === undefined ? 0 : dropM(reach.tileTopM(tile.x, tile.y), reach);
     let tileOffset = offset;
     let tileSlackLng = slackLng;
