@@ -126,7 +126,6 @@ which a phone handles in well under a second.
 
 ## Later
 
-- **Shadow map:** a time slider to see shadows across the map.
 - **Choosing wider or finer shadows:** a button to wait for shadows in wider views than are drawn on their own,
   or for the hills and trees left out of them, if the automatic limits turn out too low.
 - **Building base:** step 4.2 stands a building on the terrain's mean elevation under its outer ring.

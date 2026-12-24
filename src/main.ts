@@ -1,62 +1,88 @@
-import { cloudCover, describeClouds } from "./clouds";
-import { formatDepartureLabel, getDepartureDate, getDepartureMs, onDepartureChange } from "./departure";
+import "@fontsource-variable/dm-sans";
+import { cloudCover } from "./clouds";
+import { getDepartureDate, getDepartureMs, onDepartureChange } from "./departure";
+import { rememberFirstView } from "./firstView";
 import { createMap } from "./map";
 import { addRouting } from "./routeLayer";
 import { addShadowLayer } from "./shadowLayer";
 import { addShedLayer } from "./shedLayer";
 import { sunPosition } from "./sun";
 import { addSunPanel } from "./sunPanel";
+import { addIcons, element } from "./ui";
 import { offerUpdates } from "./update";
 import "./style.css";
 
-const mapElement = document.getElementById("map");
-if (mapElement === null) {
-  throw new Error("missing #map element");
-}
-const { map, geolocate } = createMap(mapElement);
-const panels = document.createElement("div");
-panels.className = "panels";
-document.body.append(panels);
-const routing = addRouting(map, geolocate, panels);
-const sunPanel = addSunPanel(panels);
-const shadows = addShadowLayer(map, (note) => {
-  sunPanel.setNote(note);
+addIcons();
+rememberFirstView();
+offerUpdates(document.body);
+const map = createMap(element("map"));
+const routing = addRouting(map);
+const sunPanel = addSunPanel();
+const shadows = addShadowLayer(map, sunPanel.setNote);
+const showSheds = addShedLayer(map);
+const shadowButton = element("shadows");
+shadowButton.addEventListener("click", () => {
+  const enabled = shadowButton.getAttribute("aria-pressed") !== "true";
+  shadowButton.setAttribute("aria-pressed", String(enabled));
+  shadows.setVisible(enabled);
+  showSheds(enabled);
 });
-addShedLayer(map);
 
 const SUN_UPDATE_INTERVAL_MS = 60_000;
+let lastFrame = -Infinity;
+let trailing: number | undefined;
 
-/** The sun at the map center at the departure time (now, by default), in the panel and the shadows. */
-function updateSun(): void {
+/** Forecast completion doesn't change the shadows, and shouldn't ask for another mesh. */
+function updateClouds(): void {
   const center = map.getCenter();
-  const sun = sunPosition(getDepartureDate(), center.lat, center.lng);
-  const departure = getDepartureMs();
-  sunPanel.show(sun, departure === null ? null : formatDepartureLabel(departure));
-  const clouds = cloudCover(center.lat, center.lng, departure ?? Date.now(), () => {
-    updateSun();
-    // A route that finished before the forecast came gets its overcast note now.
+  sunPanel.setClouds(cloudCover(center.lat, center.lng, getDepartureMs() ?? Date.now(), () => {
+    updateClouds();
     routing.refreshStatus();
-  });
-  sunPanel.setClouds(clouds === null ? null : describeClouds(clouds));
-  // No shadow work in the background; catch up when the app comes back.
-  if (document.visibilityState === "visible") {
-    shadows.update(sun, getDepartureDate());
+  }));
+}
+
+/** Respond immediately to the scrubber, coalescing the expensive updates while it moves. */
+function updateSun(scrubbing = false): void {
+  const center = map.getCenter();
+  const date = getDepartureDate();
+  const sun = sunPosition(date, center.lat, center.lng);
+  sunPanel.show(sun, date, center.lat, center.lng);
+  updateClouds();
+  window.clearTimeout(trailing);
+  const remaining = 90 - (performance.now() - lastFrame);
+  const draw = (): void => {
+    lastFrame = performance.now();
+    shadows.update(sun, date, scrubbing);
+  };
+  if (scrubbing && remaining > 0) {
+    trailing = window.setTimeout(draw, Math.ceil(remaining));
+  } else {
+    draw();
   }
 }
 
 updateSun();
-map.on("moveend", updateSun);
-onDepartureChange(updateSun);
-window.setInterval(() => {
-  // A fixed time never changes, so only "now" needs the minute tick.
-  if (getDepartureMs() === null) {
-    updateSun();
-  }
-}, SUN_UPDATE_INTERVAL_MS);
-document.addEventListener("visibilitychange", () => {
-  if (document.visibilityState === "visible") {
-    updateSun();
+map.on("move", () => {
+  // A long drag can outrun the padded mesh. Start the next one before the pointer comes up.
+  if (!map.isZooming() && !map.isRotating() && performance.now() - lastFrame >= 125) {
+    const center = map.getCenter();
+    const date = getDepartureDate();
+    lastFrame = performance.now();
+    shadows.update(sunPosition(date, center.lat, center.lng), date);
   }
 });
+map.on("moveend", () => updateSun());
+onDepartureChange(() => updateSun(true));
 
-offerUpdates(panels);
+function refresh(): void {
+  if (!document.hidden) {
+    updateSun();
+    routing.refreshTime();
+  }
+}
+window.setInterval(() => {
+  if (getDepartureMs() === null) {
+    refresh();
+  }
+}, SUN_UPDATE_INTERVAL_MS);
+document.addEventListener("visibilitychange", refresh);

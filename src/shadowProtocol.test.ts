@@ -1,7 +1,14 @@
 import { describe, expect, it } from "vitest";
-import { areaKm2, isShadowRequest, isShadowResponse, shadowDetail } from "./shadowProtocol";
+import { areaKm2, isShadowCancel, isShadowRequest, isShadowResponse, shadowDetail } from "./shadowProtocol";
 
 describe("shadow worker messages", () => {
+  it("recognize cancellation separately from a new view", () => {
+    expect(isShadowCancel({ type: "cancel" })).toBe(true);
+    expect(isShadowRequest({ type: "cancel" })).toBe(false);
+    expect(isShadowCancel({ type: "shadow" })).toBe(false);
+    expect(isShadowCancel(null)).toBe(false);
+  });
+
   it("accept well-formed requests only", () => {
     const area = { west: -74, south: 40.7, east: -73.9, north: 40.8 };
     const sun = { azimuthDeg: 180, altitudeDeg: 30 };

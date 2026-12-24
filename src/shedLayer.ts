@@ -1,5 +1,6 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
+import { dataFetch } from "./firstView";
 import { layerBelow } from "./shadowLayer";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
 
@@ -30,12 +31,13 @@ function toGeoJson(data: ShedData): FeatureCollection<Polygon> {
  * and drops a copy that grew too old, so the map shows the sheds routes count.
  * Without shed data (none deployed, offline, or too old) the map just has no sheds.
  */
-export function addShedLayer(map: MapLibreMap): void {
-  const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
+export function addShedLayer(map: MapLibreMap): (visible: boolean) => void {
+  const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, dataFetch, nowMs));
   let shown: ShedData | null = null;
   let warned = false;
+  let visible = true;
   const load = (): void => {
-    if (map.getZoom() < MIN_SHED_ZOOM) {
+    if (!visible || map.getZoom() < MIN_SHED_ZOOM) {
       return;
     }
     void shedData().then((data) => {
@@ -51,7 +53,7 @@ export function addShedLayer(map: MapLibreMap): void {
       }
     });
   };
-  map.once("load", () => {
+  map.once("style.load", () => {
     map.addSource(SOURCE_ID, { type: "geojson", data: { type: "FeatureCollection", features: [] } });
     // Above the shadows (added before this), under the base map's buildings and labels.
     const below = layerBelow(map);
@@ -75,7 +77,17 @@ export function addShedLayer(map: MapLibreMap): void {
       },
       below,
     );
-    load();
+    setVisible(visible);
     map.on("moveend", load);
   });
+  function setVisible(enabled: boolean): void {
+    visible = enabled;
+    if (map.getLayer(FILL_LAYER_ID)) {
+      for (const layer of [FILL_LAYER_ID, LINE_LAYER_ID]) {
+        map.setLayoutProperty(layer, "visibility", visible ? "visible" : "none");
+      }
+      load();
+    }
+  }
+  return setVisible;
 }

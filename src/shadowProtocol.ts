@@ -50,6 +50,15 @@ export interface ShadowRequest {
   detail: ShadowDetail;
 }
 
+/** Drop a pending view when the map no longer needs shadows. */
+export interface ShadowCancel {
+  type: "cancel";
+}
+
+export function isShadowCancel(value: unknown): value is ShadowCancel {
+  return typeof value === "object" && value !== null && "type" in value && value.type === "cancel";
+}
+
 export type ShadowResponse =
   | {
     type: "shadow";

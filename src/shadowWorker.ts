@@ -1,6 +1,8 @@
 import { decksForArea, loadDeckData, type DeckData } from "./decks";
+import { dataFetch, recordFirstView } from "./firstView";
 import { loadPlanTerrain } from "./routePlanner";
 import {
+  isShadowCancel,
   isShadowRequest,
   MAX_DRAWN_SHADOW_M,
   type ShadowRequest,
@@ -14,8 +16,8 @@ import { loadTreeData, treesForArea, type TreeData } from "./treeTiles";
 /**
  * Web Worker that fetches and decodes building, tree, and terrain tiles and works out where their shadows land,
  * which can take hundreds of milliseconds and would freeze the map on the main thread.
- * Only the latest request matters: older ones still waiting are dropped,
- * and one superseded while its tiles load is dropped before its shadows are worked out.
+ * A new view can start while the last one's tiles are still loading.
+ * The tile caches share pending reads, and only the latest request continues after each load.
  */
 
 /**
@@ -41,17 +43,16 @@ const TREE_SHADE = 2 / 3;
 const TILES_KEPT = 200;
 
 let latest: ShadowRequest | null = null;
-let running = false;
 
 /** The building data, rechecked for a new release (see `releaseSource`); a failure is retried on the next request. */
-const buildingData = releaseSource((onMismatch) => loadBuildingData(DATA_URL, undefined, TILES_KEPT, onMismatch));
+const buildingData = releaseSource((onMismatch) => loadBuildingData(DATA_URL, dataFetch, TILES_KEPT, onMismatch));
 
 /** How long a failed tree or terrain data load is remembered before the next request retries it. */
 const FAILURE_RETRY_MS = 5 * 60 * 1000;
 
 /** The tree data, rechecked like the buildings; a failure is remembered for {@link FAILURE_RETRY_MS}, then retried. */
 const treeData = releaseSource(
-  (onMismatch) => loadTreeData(TREES_URL, undefined, TILES_KEPT, onMismatch).catch((error: unknown) => {
+  (onMismatch) => loadTreeData(TREES_URL, dataFetch, TILES_KEPT, onMismatch).catch((error: unknown) => {
     console.warn("tree data failed to load; retrying in 5 minutes", error);
     throw error;
   }),
@@ -60,7 +61,7 @@ const treeData = releaseSource(
 
 /** The terrain data, rechecked and retried like the trees. */
 const terrainData = releaseSource(
-  (onMismatch) => loadTerrainData(TERRAIN_URL, undefined, undefined, onMismatch).catch((error: unknown) => {
+  (onMismatch) => loadTerrainData(TERRAIN_URL, dataFetch, undefined, onMismatch).catch((error: unknown) => {
     console.warn("terrain data failed to load; retrying in 5 minutes", error);
     throw error;
   }),
@@ -69,15 +70,15 @@ const terrainData = releaseSource(
 
 /** The decks, rechecked and retried like the trees. */
 const deckData = releaseSource(
-  () => loadDeckData(DECKS_URL).catch((error: unknown) => {
+  () => loadDeckData(DECKS_URL, dataFetch).catch((error: unknown) => {
     console.warn("deck data failed to load; retrying in 5 minutes", error);
     throw error;
   }),
   { failureRetryMs: FAILURE_RETRY_MS },
 );
 
-/** The last update's terrain, used again while it holds every tile needed: what's worked out per field is then kept. */
-let lastField: TerrainField | null = null;
+/** Reuse earlier terrain only within its release, even if a tile from a newer one fails to load. */
+let lastGround: { version: string; field: TerrainField } | null = null;
 
 /** Let queued messages arrive, so a newer request can supersede this one. */
 function yieldToMessages(): Promise<void> {
@@ -87,26 +88,40 @@ function yieldToMessages(): Promise<void> {
 async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   const { id, area, sun, dateMs, detail } = request;
   let loaded: BuildingData;
+  let treeSource: TreeData | null;
+  let terrain: TerrainData | null;
+  let decks: DeckData | null;
   try {
-    loaded = await buildingData();
+    // Only the buildings are required. Start all the independent reads together.
+    [loaded, treeSource, terrain, decks] = await Promise.all([
+      buildingData(),
+      detail.trees ? treeData().catch(() => null) : null,
+      detail.terrain ? terrainData().catch(() => null) : null,
+      deckData().catch(() => null),
+    ]);
   } catch (error) {
     return { type: "unavailable", id, reason: String(error) };
   }
-  // Without tree data the building shadows are still drawn, and without terrain data they're drawn as on flat ground.
-  const [treeSource, terrain, decks]: [TreeData | null, TerrainData | null, DeckData | null] = await Promise.all([
-    detail.trees ? treeData().catch(() => null) : null,
-    detail.terrain ? terrainData().catch(() => null) : null,
-    deckData().catch(() => null),
-  ]);
-  const ground = terrain === null ? null : await loadPlanTerrain(terrain, loaded, treeSource, area, [sun], null, lastField);
+  if (latest !== request) {
+    return null;
+  }
+  const previous = terrain !== null && lastGround?.version === terrain.version ? lastGround.field : null;
+  const ground = terrain === null ? null : await loadPlanTerrain(terrain, loaded, treeSource, area, [sun], null, previous);
+  if (latest !== request) {
+    return null;
+  }
   const field = ground?.field ?? null;
-  lastField = field ?? lastField;
-  const found = await buildingsForArea(loaded, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach);
-  const foundTrees = treeSource === null
-    ? { trees: [], failedTiles: 0 }
-    : await treesForArea(treeSource, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach);
+  if (field !== null && terrain !== null) {
+    lastGround = { version: terrain.version, field };
+  }
+  const [found, foundTrees] = await Promise.all([
+    buildingsForArea(loaded, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach),
+    treeSource === null
+      ? { trees: [], failedTiles: 0 }
+      : treesForArea(treeSource, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach),
+  ]);
   await yieldToMessages();
-  if (latest !== null) {
+  if (latest !== request) {
     return null;
   }
   const start = performance.now();
@@ -133,36 +148,28 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   };
 }
 
-async function run(): Promise<void> {
-  if (running) {
-    return;
-  }
-  running = true;
+async function run(request: ShadowRequest): Promise<void> {
+  latest = request;
+  let response: ShadowResponse | null;
   try {
-    while (latest !== null) {
-      const request = latest;
-      latest = null;
-      let response: ShadowResponse | null;
-      try {
-        response = await handle(request);
-      } catch (error) {
-        response = { type: "error", id: request.id, message: String(error) };
-      }
-      if (response !== null) {
-        self.postMessage(
-          response,
-          response.type === "shadow" ? { transfer: [response.mesh.positions.buffer, response.mesh.indices.buffer] } : {},
-        );
-      }
-    }
-  } finally {
-    running = false;
+    response = await handle(request);
+  } catch (error) {
+    response = { type: "error", id: request.id, message: String(error) };
+  }
+  if (latest === request && response !== null) {
+    latest = null;
+    self.postMessage(
+      response,
+      response.type === "shadow" ? { transfer: [response.mesh.positions.buffer, response.mesh.indices.buffer] } : {},
+    );
   }
 }
 
 self.addEventListener("message", (event: MessageEvent<unknown>) => {
-  if (isShadowRequest(event.data)) {
-    latest = event.data;
-    void run();
+  if (recordFirstView(event)) return;
+  if (isShadowCancel(event.data)) {
+    latest = null;
+  } else if (isShadowRequest(event.data)) {
+    void run(event.data);
   }
 });

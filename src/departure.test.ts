@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   ceilToInputStep,
+  dayBounds,
   formatDepartureLabel,
   fromInputValue,
   getDepartureDate,
@@ -16,10 +17,21 @@ afterEach(() => {
 });
 
 describe("input values", () => {
-  it("round-trips a local time", () => {
-    const ms = new Date(2026, 10, 28, 15, 5).getTime();
+  it("round-trips a New York time independently of the device time zone", () => {
+    const ms = Date.parse("2026-11-28T15:05:00-05:00");
     expect(toInputValue(ms)).toBe("2026-11-28T15:05");
     expect(fromInputValue("2026-11-28T15:05")).toBe(ms);
+  });
+
+  it("uses elapsed daylight-saving days and rejects the spring gap", () => {
+    const march = dayBounds(Date.parse("2026-03-08T12:00:00Z"));
+    const november = dayBounds(Date.parse("2026-11-01T12:00:00Z"));
+    expect(march.end - march.start).toBe(23 * 3_600_000);
+    expect(november.end - november.start).toBe(25 * 3_600_000);
+    expect(fromInputValue("2026-03-08T02:15")).toBeNull();
+    expect(fromInputValue("2026-03-08T03:15")).toBe(Date.parse("2026-03-08T07:15Z"));
+    expect(fromInputValue("2026-11-01T01:15")).toBe(Date.parse("2026-11-01T05:15Z"));
+    expect(fromInputValue("2026-11-01T02:15")).toBe(Date.parse("2026-11-01T07:15Z"));
   });
 
   it("rejects empty and invalid values", () => {
@@ -27,6 +39,12 @@ describe("input values", () => {
     expect(fromInputValue("nonsense")).toBeNull();
     expect(fromInputValue("2026-02-31T10:00")).toBeNull();
     expect(fromInputValue("2026-11-28T25:00")).toBeNull();
+  });
+
+  it("survives a partly typed year", () => {
+    const ms = fromInputValue("0202-05-01T10:00");
+    expect(ms).not.toBeNull();
+    expect(toInputValue(ms ?? 0)).toBe("0202-05-01T10:00");
   });
 });
 
@@ -62,15 +80,15 @@ describe("ceilToInputStep", () => {
 });
 
 describe("formatDepartureLabel", () => {
-  const now = new Date(2026, 10, 28, 12, 0).getTime();
+  const now = Date.parse("2026-11-28T12:00:00-05:00");
 
   it("shows weekday and time within 6 days", () => {
-    const label = formatDepartureLabel(new Date(2026, 10, 28, 15, 5).getTime(), now);
+    const label = formatDepartureLabel(Date.parse("2026-11-28T15:05:00-05:00"), now);
     expect(label).toBe("Sat 3:05 pm");
   });
 
   it("adds the month and day beyond 6 days", () => {
-    const label = formatDepartureLabel(new Date(2026, 11, 10, 9, 30).getTime(), now);
+    const label = formatDepartureLabel(Date.parse("2026-12-10T09:30:00-05:00"), now);
     expect(label).toBe("Thu, Dec 10, 9:30 am");
   });
 });

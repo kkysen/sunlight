@@ -21,6 +21,7 @@
     "vitest": "^5.1.2"
   },
   "dependencies": {
+    "@fontsource-variable/dm-sans": "5.3.1",
     "earcut": "3.2.4",
     "flatbush": "4.9.0",
     "maplibre-gl": "^6.20.0",

@@ -6,15 +6,150 @@
       name="viewport"
       content="width=device-width, initial-scale=1, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#1d4e89" />
+    <meta name="theme-color" content="#fffdf8" />
     <meta name="description" content="Walk in the sun or the shade in New York City." />
-    <link rel="icon" href="/sunlight/favicon.ico" sizes="48x48" />
-    <link rel="icon" href="/sunlight/icon.svg" sizes="any" type="image/svg+xml" />
-    <link rel="apple-touch-icon" href="/sunlight/apple-touch-icon-180x180.png" />
-    <title>sunlight</title>
+    <link rel="icon" href="/favicon.ico" sizes="48x48" />
+    <link rel="icon" href="/icon.svg" sizes="any" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="/apple-touch-icon-180x180.png" />
+    <title>sunlight · NYC walking routes</title>
   </head>
   <body>
-    <div id="map"></div>
+    <div id="map" aria-label="New York City walking map"></div>
+    <main class="panels">
+      <section class="planner card" aria-label="Plan a walk" id="planner">
+        <header class="brand-row">
+          <h1>
+            <img class="brand-sun" src="/icon.svg" width="38" height="38" alt="" />
+            sunlight
+          </h1>
+          <button id="city" title="See all five boroughs" aria-label="Show all of New York City">
+            <i data-icon="pin"></i>NYC
+          </button>
+          <button id="fold" class="icon-button" aria-controls="plan" aria-expanded="true">
+            <span id="fold-label"></span><i data-icon="chevron"></i>
+          </button>
+        </header>
+        <div id="plan">
+          <div class="endpoints">
+            <div class="stops">
+              <button id="from" class="stop" aria-pressed="false">
+                <span class="origin-dot"></span><span id="from-name">Map center</span>
+              </button>
+              <button id="to" class="stop" aria-pressed="false">
+                <i data-icon="pin"></i><span id="to-name">Search or tap the map</span>
+              </button>
+            </div>
+            <button class="icon-button" id="swap" aria-label="Swap start and destination" title="Swap start and destination" disabled>
+              <i data-icon="swap"></i>
+            </button>
+          </div>
+          <div id="place-picker" role="search" hidden>
+            <div class="place-field">
+              <i data-icon="search"></i>
+              <input id="place-query" type="text" role="searchbox" placeholder="Search this map" autocomplete="off"
+                aria-label="Search places in the current map view" aria-controls="places" enterkeyhint="search" />
+              <button id="cancel-pick" class="icon-button" aria-label="Cancel picking a place"><i data-icon="close"></i></button>
+            </div>
+            <div id="places"></div>
+            <div id="place-note" role="status"></div>
+          </div>
+          <div class="mode-row">
+            <div class="route-modes" role="radiogroup" aria-label="Route preference">
+              <label><input type="radio" name="mode" value="sun" /><i data-icon="sun"></i>More sun</label>
+              <label><input type="radio" name="mode" value="shade" /><i data-icon="shade"></i>More shade</label>
+            </div>
+            <button id="options" class="icon-button" aria-controls="preferences" aria-expanded="false"
+              aria-label="Detour and departure options" title="Detour and departure options"><i data-icon="settings"></i></button>
+          </div>
+          <div id="preferences">
+            <label class="route-detour">
+              Max detour
+              <input id="detour" type="range" min="0" max="30" step="5" value="15" />
+              <output id="detour-value" for="detour">15%</output>
+            </label>
+            <div class="schedule">
+              <button id="leave" title="Change the departure time">
+                <i data-icon="clock"></i>Leave <b id="leave-time">now</b>
+              </button>
+              <label>Flexible by
+                <span class="choice">
+                  <select id="flex">
+                    <option value="0">Off</option>
+                    <option value="1">1 h</option>
+                    <option value="2">2 h</option>
+                    <option value="3">3 h</option>
+                  </select>
+                  <i data-icon="chevron"></i>
+                </span>
+              </label>
+            </div>
+          </div>
+          <div id="results" hidden>
+            <div class="result-head">
+              <button id="fit"><i data-icon="fit"></i>Fit route</button>
+              <button id="exposure" aria-label="Show sun and shade along the route" aria-pressed="false" hidden>
+                <i data-icon="shadow"></i><span>Sun</span><span aria-hidden="true">&amp;</span><span>Shade</span>
+              </button>
+              <button id="clear"><i data-icon="close"></i>Clear</button>
+            </div>
+            <div id="routes"></div>
+            <button id="use-time" hidden></button>
+          </div>
+          <div class="route-status" role="status" id="route-status"></div>
+        </div>
+      </section>
+      <div id="layers" class="card" role="group" aria-label="Map layers">
+        <button id="shadows" aria-pressed="true" title="Show or hide shadows">
+          <i data-icon="shadow"></i><span>Shadows</span>
+        </button>
+        <button id="transit" aria-pressed="false" title="Show or hide transit">
+          <i data-icon="train"></i><span>Transit</span>
+        </button>
+      </div>
+      <div id="notice" role="status"></div>
+      <section id="daylight" class="sun-panel card" aria-label="Sun and departure time">
+        <div class="time-head">
+          <button id="when" title="Edit departure date and time">
+            <i data-icon="calendar"></i><span id="day-label"></span><b id="time-label"></b><i data-icon="chevron"></i>
+          </button>
+          <button id="now" aria-label="Leave now"><span></span>Now</button>
+          <button class="icon-button" id="fold-time" aria-label="Collapse timeline" aria-expanded="true" aria-controls="timeline">
+            <i data-icon="chevron"></i>
+          </button>
+        </div>
+        <div id="time-edit" hidden>
+          <label>Leave at<input type="datetime-local" id="departure" min="2000-01-01T00:00" step="300" /></label>
+          <button id="done">Done</button>
+        </div>
+        <div id="timeline">
+          <div class="sky">
+            <svg id="arc" viewBox="0 0 480 54" preserveAspectRatio="none" aria-hidden="true">
+              <defs>
+                <linearGradient id="day-fill" x2="0" y2="1">
+                  <stop stop-color="#ffc339" stop-opacity=".40" />
+                  <stop offset="1" stop-color="#ffda6f" stop-opacity=".08" />
+                </linearGradient>
+              </defs>
+              <path id="daylight-fill" fill="url(#day-fill)" />
+              <path id="night-line" stroke="#a4adbf" stroke-dasharray="3 5" fill="none" />
+              <path id="day-line" stroke="#efa61b" fill="none" />
+            </svg>
+            <div class="orb" id="orb"><i data-icon="sun"></i></div>
+            <input id="scrub" aria-label="Time of day" type="range" min="0" max="1435" step="5" />
+          </div>
+          <div class="solar-times">
+            <span title="Sunrise"><i data-icon="sunrise"></i><span id="sunrise"></span></span>
+            <span id="position"></span>
+            <span title="Sunset"><i data-icon="sunset"></i><span id="sunset"></span></span>
+          </div>
+          <div class="conditions">
+            <span id="clouds"><i data-icon="cloud"></i><span id="cloud-text"></span></span>
+            <span id="shadow-note" role="status"></span>
+            <button id="noon" hidden>See daylight</button>
+          </div>
+        </div>
+      </section>
+    </main>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

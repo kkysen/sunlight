@@ -1,569 +1,428 @@
 import * as maplibregl from "maplibre-gl";
-import type { FeatureCollection } from "geojson";
-import { cachedCloudCover, isOvercast, OVERCAST_NOTE } from "./clouds";
-import {
-  ceilToInputStep,
-  fromInputValue,
-  getDepartureDate,
-  getDepartureMs,
-  lowercaseMeridiem,
-  onDepartureChange,
-  setDepartureMs,
-  toInputValue,
-} from "./departure";
-import { WALK_SPEED_MPS, type RouteMode } from "./route";
+import { ceilToInputStep, formatClock, getDepartureMs, onDepartureChange, toInputValue } from "./departure";
+import { includeFirstView } from "./firstView";
+import { addLocation, isResizing } from "./map";
+import { addPlacePicker } from "./placePicker";
+import { nearbyName, type Pin } from "./places";
+import { SLICE_S, type RouteMode } from "./route";
+import { addRouteMap, fitWalk, type Point } from "./routeMap";
 import { isRouteResponse, type RouteCancel, type RouteRequest, type RouteResponse } from "./routeProtocol";
-
-/**
- * Walking routes on the map: tap to set a destination, pick Sun or Shade and how far to detour,
- * and the route from your location (or the map center, or wherever you drag the start marker)
- * is computed in `src/routeWorker.ts`.
- */
-
-const SOURCE_ID = "sunlight-route";
-const LAYER_ID = "sunlight-route";
-/** The shortest route, drawn faintly under the chosen one. */
-const SHORTEST_SOURCE_ID = "sunlight-route-shortest";
-const SHORTEST_LAYER_ID = "sunlight-route-shortest";
-const COLORS: Record<RouteMode, string> = { sun: "#e8890c", shade: "#2b59c3" };
-
-/** Largest detour on the slider, and its default, in percent. */
-const MAX_DETOUR_PCT = 30;
-const DEFAULT_DETOUR_PCT = 15;
+import { routeResults } from "./routeResults";
+import { element, icon } from "./ui";
 
 /** A new location this far from the last route's start, in meters, replans the route. */
 const REPLAN_MOVE_M = 50;
+const MINUTE = 60_000;
+const HOUR = 60 * MINUTE;
+/** Allow a second click or a zoom to cancel an unprompted destination tap. */
+const TAP_DELAY_MS = 250;
 
-const HOUR_MS = 3_600_000;
+type Stop = "from" | "to";
 
-/** The worker tries a departure every 10 minutes of a window. */
-const DEPARTURE_STEP_MS = 600_000;
-
-const EMPTY: FeatureCollection = { type: "FeatureCollection", features: [] };
-
-/** Sun from October to April, when warmth is welcome; shade from May to September. */
+/** Sun from October to April, when warmth is welcome, and shade from May to September. */
 export function defaultMode(date: Date): RouteMode {
-  const month = date.getMonth() + 1;
+  const month = Number(toInputValue(date.getTime()).slice(5, 7));
   return month >= 5 && month <= 9 ? "shade" : "sun";
 }
 
-/** Whether two lines pass through the same points. */
-export function sameLine(a: Array<[number, number]>, b: Array<[number, number]>): boolean {
-  return a.length === b.length && a.every((point, i) => point[0] === b[i]?.[0] && point[1] === b[i]?.[1]);
-}
-
-/** The start marker's element: a 44 px square to grab on a phone, around a green dot (see `src/style.css`). */
-function startElement(): HTMLElement {
-  const element = document.createElement("div");
-  // Only the dot can be grabbed while it follows your location (see `src/style.css`).
-  element.className = "route-start following";
-  element.setAttribute("aria-label", "Start of the walk: drag to move it");
-  return element;
-}
-
-function distanceM(a: [number, number], b: [number, number]): number {
-  const lat = ((a[1] + b[1]) / 2) * (Math.PI / 180);
-  return Math.hypot((b[0] - a[0]) * Math.cos(lat), b[1] - a[1]) * 111_320;
-}
-
-/** A clock time such as "2:10 pm". */
-export function formatClock(ms: number): string {
-  return lowercaseMeridiem(new Intl.DateTimeFormat("en-US", { hour: "numeric", minute: "2-digit" })
-    .format(new Date(ms)));
-}
-
-/**
- * One line about a route, e.g. "2.5 km · 32 min · 25% sun (shortest: 5%)".
- * With a window of departures it leads with the best time instead, e.g.
- * "Leave 2:10 pm · 2.5 km · 32 min · 40% sun (at 1:00 pm: 25%)".
- */
-export function describeRoute(response: RouteResponse & { type: "route" }, mode: RouteMode): string {
-  const roundedM = Math.round(response.lengthM / 10) * 10;
-  const km = roundedM < 1000 ? `${roundedM} m`
-    : `${(response.lengthM / 1000).toFixed(1)} km`;
-  const minutes = `${Math.max(1, Math.round(response.lengthM / WALK_SPEED_MPS / 60))} min`;
-  const pct = (target: number, length: number): number => (length === 0 ? 0 : Math.round((100 * target) / length));
-  const word = mode === "sun" ? "sun" : "shade";
-  const window = response.window;
-  const first = window?.departures[0];
-  const last = window?.departures[window.departures.length - 1];
-  // A later departure after sunset (the best one in Shade mode) still needs its time,
-  // but a first departure after sunset gets the plain sun-down wording.
-  const laterSunDown = response.lengthOnly === "sunDown" && window?.departureMs !== first?.departureMs;
-  if (window !== undefined && first !== undefined && last !== undefined
-    && (response.lengthOnly === null || laterSunDown)) {
-    const share = laterSunDown ? "after sunset" : `${pct(response.targetM, response.lengthM)}% ${word}`;
-    if (window.departureMs === first.departureMs) {
-      const hours = Math.round((last.departureMs - first.departureMs) / 3_600_000);
-      return `Leave ${formatClock(first.departureMs)} (best in the next ${hours} h) · ${km} · ${minutes} · ${share}`;
-    }
-    return `Leave ${formatClock(window.departureMs)} · ${km} · ${minutes} · ${share}`
-      + ` (at ${formatClock(first.departureMs)}: ${Math.round(100 * first.targetFraction)}%)`;
+function marker(stop: Stop): maplibregl.Marker {
+  const node = document.createElement("div");
+  node.className = stop === "from" ? "route-start" : "route-pin";
+  node.title = stop === "from" ? "Drag to move the start" : "Drag to move the destination";
+  node.setAttribute("aria-label", node.title);
+  if (stop === "to") {
+    node.append(icon("pin"));
   }
-  let shade: string;
-  if (response.lengthOnly === "sunDown") {
-    shade = "sun is down, so the shortest route";
-  } else if (response.lengthOnly === "noShadowData") {
-    shade = "no shadow data, so the shortest route";
-  } else {
-    shade = `${pct(response.targetM, response.lengthM)}% ${word}`
-      + ` (shortest: ${pct(response.shortestTargetM, response.shortestLengthM)}%)`;
-  }
-  return `${km} · ${minutes} · ${shade}`;
+  return new maplibregl.Marker({ element: node, draggable: true, anchor: stop === "to" ? "bottom" : "center" });
 }
 
-/** The best departure of a window when it isn't the window's first, else null. */
-export function betterDeparture(response: RouteResponse & { type: "route" }): number | null {
-  const window = response.window;
-  const first = window?.departures[0];
-  if (window === undefined || first === undefined || response.lengthOnly === "noShadowData") {
-    return null;
-  }
-  return window.departureMs === first.departureMs ? null : window.departureMs;
-}
-
-/** A route's status line inputs, fixed when it was planned, so a later pan or mode change doesn't alter it. */
-interface ShownRoute {
-  response: RouteResponse & { type: "route" };
-  mode: RouteMode;
-  from: [number, number];
-  fromMapCenter: boolean;
-  /** The map center when the route's answer arrived: the only place the forecast is fetched for. */
-  cloudFrom: [number, number];
-}
-
-/**
- * Add the route panel, the route layer, and its worker.
- * `geolocate` is the map's location control, whose fixes are the route's start.
- * The panel goes in `parent`.
- */
-export function addRouting(
-  map: maplibregl.Map,
-  geolocate: maplibregl.GeolocateControl,
-  parent: HTMLElement,
-): { refreshStatus: () => void } {
-  const worker = new Worker(new URL("./routeWorker.ts", import.meta.url), { type: "module" });
-
-  // The panel: Sun / Shade, the detour slider, and a status line.
-  const panel = document.createElement("div");
-  panel.className = "route-panel";
-  const modes = document.createElement("div");
-  modes.className = "route-modes";
-  // The radios get their own group, so the clear button isn't one of them.
-  const radios = document.createElement("div");
-  radios.className = "route-radios";
-  radios.setAttribute("role", "radiogroup");
-  radios.setAttribute("aria-label", "Route mode");
-  const buttons = new Map<RouteMode, HTMLButtonElement>();
-  for (const [value, label] of [["sun", "Sun"], ["shade", "Shade"]] as const) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.textContent = label;
-    button.setAttribute("role", "radio");
-    button.addEventListener("click", () => {
-      setMode(value);
-      plan();
-    });
-    button.addEventListener("keydown", (event) => {
-      // Like a native radio group: arrows move to the next or previous radio and select it.
-      const step = event.key === "ArrowRight" || event.key === "ArrowDown" ? 1
-        : event.key === "ArrowLeft" || event.key === "ArrowUp" ? -1
-        : 0;
-      if (step === 0) {
-        return;
+export function addRouting(map: maplibregl.Map) {
+  const planner = element("planner");
+  const plan = element("plan");
+  const fold = element("fold");
+  const foldLabel = element("fold-label");
+  const status = element("route-status");
+  const resultBox = element("results");
+  const fromButton = element("from");
+  const toButton = element("to");
+  const detour = element<HTMLInputElement>("detour");
+  const options = element("options");
+  const flex = element<HTMLSelectElement>("flex");
+  const radios = plan.querySelectorAll<HTMLInputElement>("input[name=mode]");
+  const fromMarker = marker("from");
+  const toMarker = marker("to");
+  const lines = addRouteMap(map);
+  const results = routeResults(lines.set, (hours) => { flex.value = String(hours); }, setStatus);
+  const showSearch = addPlacePicker(map,
+    () => choosing === "to" ? origin() : map.getCenter().toArray(),
+    (pin) => {
+      if (choosing !== null) {
+        setPin(choosing, pin.point, pin.name);
       }
-      event.preventDefault();
-      const order = [...buttons.keys()];
-      const next = order[(order.indexOf(value) + step + order.length) % order.length];
-      if (next !== undefined) {
-        setMode(next);
-        buttons.get(next)?.focus();
-        plan();
-      }
-    });
-    buttons.set(value, button);
-    radios.append(button);
-  }
-  modes.append(radios);
-  const clearButton = document.createElement("button");
-  clearButton.type = "button";
-  clearButton.className = "route-clear";
-  clearButton.textContent = "×";
-  clearButton.title = "Clear the route";
-  clearButton.setAttribute("aria-label", "Clear the route");
-  clearButton.hidden = true;
-  modes.append(clearButton);
-  const detourLabel = document.createElement("label");
-  detourLabel.className = "route-detour";
-  const detourText = document.createElement("span");
-  const slider = document.createElement("input");
-  slider.type = "range";
-  slider.min = "0";
-  slider.max = String(MAX_DETOUR_PCT);
-  slider.step = "5";
-  slider.value = String(DEFAULT_DETOUR_PCT);
-  detourLabel.append(detourText, slider);
-  const leaveLabel = document.createElement("label");
-  leaveLabel.className = "route-leave";
-  const leaveText = document.createElement("span");
-  leaveText.textContent = "Leave";
-  const leaveInput = document.createElement("input");
-  leaveInput.type = "datetime-local";
-  leaveInput.step = "300";
-  const nowButton = document.createElement("button");
-  nowButton.type = "button";
-  nowButton.textContent = "Now";
-  nowButton.title = "Leave now";
-  leaveLabel.append(leaveText, leaveInput);
-  const leaveRow = document.createElement("div");
-  leaveRow.className = "route-leave-row";
-  leaveRow.append(leaveLabel, nowButton);
-  const flexLabel = document.createElement("label");
-  flexLabel.className = "route-flex";
-  const flexText = document.createElement("span");
-  flexText.textContent = "Flexible by";
-  const flexSelect = document.createElement("select");
-  for (const [hours, label] of [[0, "No"], [1, "1 h"], [2, "2 h"], [3, "3 h"]] as const) {
-    const option = document.createElement("option");
-    option.value = String(hours);
-    option.textContent = label;
-    flexSelect.append(option);
-  }
-  flexLabel.append(flexText, flexSelect);
-  const useButton = document.createElement("button");
-  useButton.type = "button";
-  useButton.hidden = true;
-  const flexRow = document.createElement("div");
-  flexRow.className = "route-leave-row";
-  flexRow.append(flexLabel, useButton);
-  const status = document.createElement("div");
-  status.className = "route-status";
-  status.setAttribute("role", "status");
-  panel.append(modes, detourLabel, leaveRow, flexRow, status);
-  parent.append(panel);
+    }, cancelPick);
 
-  let mode: RouteMode = defaultMode(new Date());
-  let destination: [number, number] | null = null;
-  let located: [number, number] | null = null;
-  /** The start of the latest request, to replan when the location moves. */
-  let plannedFrom: [number, number] | null = null;
-  let currentId = 0;
-  /** The best departure the "Use" button would pick, or null while it's hidden. */
-  let betterMs: number | null = null;
-  /** The route the status line describes, or null when it says something else. */
-  let shownRoute: ShownRoute | null = null;
-  /** The mode of the latest request, which a route response was planned with. */
-  let plannedMode: RouteMode = mode;
-  let source: maplibregl.GeoJSONSource | null = null;
-  let shortestSource: maplibregl.GeoJSONSource | null = null;
-  /** Where the start marker was dropped, or null while the start follows your location. */
-  let customStart: [number, number] | null = null;
+  // A map-center start freezes at the first destination tap, so fitting and panning can't move it.
+  let start: Pin | null = null;
+  let location: Point | null = null;
+  let staleLocation = false;
+  let end: Pin | null = null;
+  let choosing: Stop | null = null;
+  let message = "";
+  let mode = defaultMode(new Date());
+  let nextId = 1;
+  let request: RouteRequest | null = null;
+  let shouldFit = false;
+  let worker: Worker | null = null;
+  let timer: number | undefined;
+  let tap: number | undefined;
 
-  const destinationMarker = new maplibregl.Marker({ color: "#c0392b", draggable: true });
-  destinationMarker.getElement().classList.add("route-pin");
-  /** Always shows where the walk starts: your location, the map center, or where it was dropped. */
-  const originMarker = new maplibregl.Marker({ element: startElement(), draggable: true });
-
-  function setMode(value: RouteMode): void {
-    mode = value;
-    for (const [key, button] of buttons) {
-      button.setAttribute("aria-checked", String(key === value));
-      // Roving tabindex: only the checked radio is in the tab order.
-      button.tabIndex = key === value ? 0 : -1;
-    }
+  function origin(): Point {
+    return start?.point ?? location ?? map.getCenter().toArray();
   }
 
-  function showDetour(): void {
-    detourText.textContent = `Detour up to ${slider.value}%`;
-  }
-
-  /** Show the fixed departure time, or the current time (without leaving "now") when it's null. */
-  function showLeave(): void {
-    const fixed = getDepartureMs();
-    leaveInput.value = toInputValue(fixed ?? Date.now());
-    nowButton.hidden = fixed === null;
-  }
-
-  /** " · sun and shade barely differ" when the cached forecast says the departure hour is overcast. */
-  function overcastSuffix(departureMs: number, from: [number, number]): string {
-    const clouds = cachedCloudCover(from[1], from[0], departureMs);
-    return clouds !== null && isOvercast(clouds) ? ` · ${OVERCAST_NOTE}` : "";
-  }
-
+  // Picking a pin temporarily replaces the message, including errors and work in progress.
   function setStatus(text: string): void {
-    shownRoute = null;
-    status.textContent = text;
-  }
-
-  function showRouteStatus(response: RouteResponse & { type: "route" }): void {
-    const from = plannedFrom ?? map.getCenter().toArray();
-    renderRouteStatus({
-      response,
-      mode: plannedMode,
-      from,
-      fromMapCenter: located === null && customStart === null,
-      cloudFrom: map.getCenter().toArray(),
-    });
-  }
-
-  function renderRouteStatus(route: ShownRoute): void {
-    const { response } = route;
-    setStatus(describeRoute(response, route.mode)
-      + overcastSuffix(response.window?.departureMs ?? getDepartureMs() ?? Date.now(), route.cloudFrom)
-      + (route.fromMapCenter ? " · from the map center" : "")
-      + (response.failedTiles > 0 ? " · some map data missing" : ""));
-    shownRoute = route;
-  }
-
-  function clearLine(): void {
-    source?.setData(EMPTY);
-    shortestSource?.setData(EMPTY);
-    useButton.hidden = true;
-    betterMs = null;
-  }
-
-  function plan(): void {
-    currentId += 1;
-    if (destination === null) {
-      return;
+    message = text;
+    if (choosing === null) {
+      status.textContent = text;
     }
-    // Without a location (denied or not yet found), start from the map center, at the time of the tap.
-    const from = customStart ?? located ?? plannedFrom ?? map.getCenter().toArray();
-    originMarker.setLngLat(from).addTo(map);
-    plannedFrom = from;
-    plannedMode = mode;
-    useButton.hidden = true;
-    betterMs = null;
-    const windowMs = Number(flexSelect.value) * HOUR_MS;
-    const departureMs = getDepartureDate().getTime();
-    setStatus(windowMs > 0
-      ? `Comparing ${windowMs / DEPARTURE_STEP_MS + 1} times to leave…`
-      : "Finding a route…");
-    const request: RouteRequest = {
-      id: currentId,
-      from,
-      to: destination,
-      mode,
-      detour: Number(slider.value) / 100,
-      departureMs: windowMs > 0 ? ceilToInputStep(departureMs) : departureMs,
-      ...(windowMs > 0 ? { windowMs } : {}),
-    };
-    worker.postMessage(request);
+  }
+
+  function showPins(): void {
+    const fromName = start?.name ?? (location === null ? "Map center" : staleLocation ? "Last location" : "My location");
+    element("from-name").textContent = fromName;
+    element("to-name").textContent = end?.name ?? "Search or tap the map";
+    fromButton.setAttribute("aria-label", `Start, ${fromName}. Search or pick on map`);
+    toButton.setAttribute("aria-label", `Destination, ${end?.name ?? "not set"}. Search or pick on map`);
+    toButton.classList.toggle("placeholder", end === null);
+    element<HTMLButtonElement>("swap").disabled = end === null;
+    element("fit").hidden = end === null;
+    resultBox.hidden = start === null && end === null;
+    foldLabel.textContent = plan.hidden ? planner.dataset.summary ?? (end === null ? "Plan a walk" : "Show walk") : "";
+    const node = fromMarker.getElement();
+    node.classList.toggle("following", start === null);
+    node.classList.toggle("center", start === null && location === null);
+    if (plan.hidden && start === null && location === null && end === null) {
+      fromMarker.remove();
+    } else {
+      fromMarker.setLngLat(origin());
+      if (!node.isConnected) {
+        fromMarker.addTo(map);
+      }
+    }
+    if (end !== null) {
+      toMarker.setLngLat(end.point);
+      if (!toMarker.getElement().isConnected) {
+        toMarker.addTo(map);
+      }
+    } else {
+      toMarker.remove();
+    }
+  }
+
+  function setChoosing(stop: Stop | null): void {
+    window.clearTimeout(tap);
+    choosing = stop;
+    map.getCanvas().classList.toggle("choosing", stop !== null);
+    fromButton.setAttribute("aria-pressed", String(stop === "from"));
+    toButton.setAttribute("aria-pressed", String(stop === "to"));
+    showSearch(stop !== null);
+    if (stop !== null) {
+      status.textContent = stop === "from" ? "Tap the map to move the start" : "Tap the map to set a destination";
+    } else {
+      status.textContent = message;
+    }
+  }
+
+  function cancelPick(): void {
+    const button = choosing === "from" ? fromButton : toButton;
+    setChoosing(null);
+    button.focus({ preventScroll: true });
+  }
+
+  function expand(expanded: boolean): void {
+    plan.hidden = !expanded;
+    fold.setAttribute("aria-expanded", String(expanded));
+    fold.setAttribute("aria-label", expanded ? "Collapse planner to explore shadows" : "Show walk planner");
+    fold.title = expanded ? "Explore without setting pins" : "Plan a walk";
+    if (!expanded) {
+      setChoosing(null);
+    }
+    showPins();
+  }
+
+  function fit(onlyIfNeeded: boolean): void {
+    if (end !== null) {
+      const box = planner.getBoundingClientRect();
+      const room = element("daylight").getBoundingClientRect().top - box.bottom;
+      // On short screens the cards can otherwise meet and hide both pins.
+      if (window.innerWidth - box.right < 270 && room < 165) {
+        expand(false);
+      }
+      fitWalk(map, [origin(), end.point, ...results.points()], onlyIfNeeded);
+    }
   }
 
   function show(response: RouteResponse): void {
-    switch (response.type) {
-      case "route":
-        // The color follows the route's own mode, not the button, which may have changed since.
-        if (map.getLayer(LAYER_ID) !== undefined) {
-          map.setPaintProperty(LAYER_ID, "line-color", COLORS[plannedMode]);
-        }
-        source?.setData({
-          type: "Feature",
-          geometry: { type: "LineString", coordinates: response.line },
-          properties: {},
-        });
-        shortestSource?.setData(sameLine(response.line, response.shortestLine)
-          ? EMPTY
-          : {
-            type: "Feature",
-            geometry: { type: "LineString", coordinates: response.shortestLine },
-            properties: {},
-          });
-        betterMs = betterDeparture(response);
-        useButton.hidden = betterMs === null;
-        if (betterMs !== null) {
-          useButton.textContent = `Use ${formatClock(betterMs)}`;
-        }
-        showRouteStatus(response);
-        console.debug(`route: loaded in ${Math.round(response.loadMs)} ms, routed in ${Math.round(response.routeMs)} ms`);
-        break;
-      case "none":
-        clearLine();
-        setStatus(response.reason);
-        break;
-      case "unavailable":
-        clearLine();
-        setStatus("Walking data unavailable");
-        console.info(`sunlight: no walking data (${response.reason})`);
-        break;
-      case "error":
-        clearLine();
-        setStatus("Couldn't find a route");
-        console.error(`sunlight: route worker failed: ${response.message}`);
-        break;
-    }
-  }
-
-  worker.addEventListener("message", (event: MessageEvent<unknown>) => {
-    if (isRouteResponse(event.data) && event.data.id === currentId) {
-      show(event.data);
-    }
-  });
-  worker.addEventListener("error", (event) => {
-    console.error("sunlight: route worker error", event.message);
-    clearLine();
-    setStatus("Couldn't find a route");
-  });
-
-  leaveInput.addEventListener("change", () => {
-    setDepartureMs(fromInputValue(leaveInput.value));
-    showLeave();
-  });
-  nowButton.addEventListener("click", () => {
-    setDepartureMs(null);
-    showLeave();
-  });
-  leaveInput.addEventListener("focus", showLeave);
-  window.setInterval(() => {
-    if (getDepartureMs() === null && document.activeElement !== leaveInput) {
-      showLeave();
-    }
-  }, 60_000);
-  onDepartureChange(() => {
-    showLeave();
-    plan();
-  });
-
-  flexSelect.addEventListener("change", plan);
-  useButton.addEventListener("click", () => {
-    if (betterMs === null) {
+    if (request === null || response.id !== request.id) {
       return;
     }
-    const ms = betterMs;
-    flexSelect.value = "0";
-    // The departure change replans the single departure.
-    setDepartureMs(ms);
-  });
-
-  slider.addEventListener("input", showDetour);
-  slider.addEventListener("change", plan);
-  /** Puts the start back on your location, if there is a fix, and has it follow the fix. */
-  function followLocation(): void {
-    customStart = null;
-    plannedFrom = null;
-    originMarker.getElement().classList.add("following");
-    if (located === null) {
-      originMarker.remove();
-      if (destination !== null) {
-        // No fix yet: replan from the map center rather than leave the route from the dropped start.
-        plan();
+    resultBox.removeAttribute("aria-busy");
+    if (response.type === "route" && response.line.length >= 2 && response.lengthM > 0) {
+      results.show(response, request, map.getCenter().toArray());
+      console.debug(`route: loaded in ${Math.round(response.loadMs)} ms, routed in ${Math.round(response.routeMs)} ms`);
+      if (shouldFit) {
+        shouldFit = false;
+        fit(true);
       }
     } else {
-      originMarker.setLngLat(located).addTo(map);
+      results.reset(false);
+      switch (response.type) {
+        case "route":
+          setStatus("Start and destination meet on the same path. Move a pin to walk farther.");
+          break;
+        case "none":
+          setStatus(response.reason);
+          break;
+        case "unavailable":
+          setStatus("Walking data unavailable. Check your connection and try again.");
+          break;
+        case "error":
+          setStatus("Couldn't find a route. Try moving a pin.");
+          console.error("sunlight: route worker failed", response.message);
+          break;
+      }
+      showPins();
     }
   }
 
-  clearButton.addEventListener("click", () => {
-    currentId += 1;
-    // Stop a window plan that's still running; its answer would be ignored anyway.
+  function startWorker(): Worker {
+    const started = new Worker(new URL("./routeWorker.ts", import.meta.url), { type: "module" });
+    includeFirstView(started);
+    started.addEventListener("message", (event: MessageEvent<unknown>) => {
+      if (isRouteResponse(event.data)) {
+        show(event.data);
+      }
+    });
+    started.addEventListener("error", (event) => {
+      started.terminate();
+      worker = null;
+      if (request !== null) {
+        show({ type: "error", id: request.id, message: event.message });
+      }
+    });
+    return started;
+  }
+
+  /** Keep the departure stable within a live minute so a mode switch reuses the shade calculations. */
+  function replan({ moved = false, delay = 0, refresh = false } = {}): void {
+    if (end === null) {
+      return;
+    }
+    const windowMs = Number(flex.value) * HOUR;
+    const now = Date.now();
+    const fixed = getDepartureMs();
+    const departureMs = windowMs > 0 ? ceilToInputStep(fixed ?? now) : fixed ?? Math.floor(now / MINUTE) * MINUTE;
+    if (refresh && departureMs === request?.departureMs
+      && (results.hasWalk() || resultBox.hasAttribute("aria-busy"))) {
+      return;
+    }
+    window.clearTimeout(timer);
+    const resetChoice = moved || mode !== request?.mode;
+    request = {
+      id: nextId++,
+      from: origin(),
+      to: end.point,
+      mode,
+      detour: detour.valueAsNumber / 100,
+      departureMs,
+      ...(windowMs > 0 ? { windowMs } : {}),
+    };
+    results.reset(!moved, resetChoice);
+    resultBox.setAttribute("aria-busy", "true");
+    setStatus(windowMs > 0
+      ? `Comparing ${windowMs / (SLICE_S * 1000) + 1} times to leave…`
+      : "Finding a walk…");
+    const send = (): void => {
+      worker ??= startWorker();
+      worker.postMessage(request);
+    };
+    if (delay > 0) {
+      timer = window.setTimeout(send, delay);
+    } else {
+      send();
+    }
+  }
+
+  const tracking = addLocation(map, (point, follow, stale) => {
+    const previous = location;
+    location = point;
+    staleLocation = stale;
+    if (follow) {
+      start = null;
+      if (choosing === "from") setChoosing(null);
+    }
+    if (start !== null) {
+      return;
+    }
+    if (point === null && end !== null && previous !== null) {
+      start = { point: previous, name: "Last location" };
+    }
+    showPins();
+    if (point !== null && end !== null && (follow || request === null
+      || new maplibregl.LngLat(...request.from).distanceTo(new maplibregl.LngLat(...point)) > REPLAN_MOVE_M)) {
+      replan();
+    }
+  });
+
+  function setPin(stop: Stop, point: Point, name?: string): void {
+    options.setAttribute("aria-expanded", "false");
+    if (stop === "from") {
+      start = { point, name: name ?? nearbyName(map, point, "Dropped start") };
+      tracking.stop();
+    } else {
+      tracking.stopCentering();
+      if (start === null && location === null) {
+        const center = origin();
+        start = { point: center, name: nearbyName(map, center, "Map start") };
+        tracking.stop();
+      }
+      end = { point, name: name ?? nearbyName(map, point, "Dropped pin") };
+    }
+    setChoosing(null);
+    showPins();
+    shouldFit = end !== null;
+    replan({ moved: true });
+  }
+
+  fold.addEventListener("click", () => expand(Boolean(plan.hidden)));
+  options.addEventListener("click", () => {
+    options.setAttribute("aria-expanded", String(options.getAttribute("aria-expanded") === "false"));
+  });
+  fromButton.addEventListener("click", () => setChoosing(choosing === "from" ? null : "from"));
+  toButton.addEventListener("click", () => setChoosing(choosing === "to" ? null : "to"));
+  element("fit").addEventListener("click", () => fit(false));
+  element("swap").addEventListener("click", () => {
+    if (end !== null) {
+      const old = start ?? { point: origin(), name: "Previous start" };
+      start = end;
+      end = old;
+      tracking.stop();
+      setChoosing(null);
+      showPins();
+      shouldFit = true;
+      replan({ moved: true });
+    }
+  });
+  element("clear").addEventListener("click", () => {
+    window.clearTimeout(timer);
+    request = null;
     const cancel: RouteCancel = { type: "cancel" };
-    worker.postMessage(cancel);
-    destination = null;
-    followLocation();
-    destinationMarker.remove();
-    clearLine();
-    clearButton.hidden = true;
-    setStatus("Tap the map to set a destination");
+    worker?.postMessage(cancel);
+    end = null;
+    start = null;
+    shouldFit = false;
+    results.reset(false, true);
+    setStatus("");
+    resultBox.removeAttribute("aria-busy");
+    setChoosing(null);
+    showPins();
+    toButton.focus({ preventScroll: true });
   });
-
-  originMarker.on("dragend", () => {
-    customStart = originMarker.getLngLat().toArray();
-    originMarker.getElement().classList.remove("following");
-    plannedFrom = customStart;
-    clearButton.hidden = false;
-    if (destination !== null) {
-      plan();
-    }
-  });
-
-  // Re-plan once, when the pin is dropped, not on every move.
-  destinationMarker.on("dragend", () => {
-    destination = destinationMarker.getLngLat().toArray();
-    plan();
-  });
-
+  element("exposure").title = "Orange for mostly sunny stretches, blue for mostly shaded stretches";
+  fromMarker.on("dragend", () => setPin("from", fromMarker.getLngLat().toArray()));
+  toMarker.on("dragend", () => setPin("to", toMarker.getLngLat().toArray()));
   map.on("click", (event) => {
-    // A tap on a marker is for the marker.
-    // Only our own markers: the location control's accuracy circle is a marker too.
+    window.clearTimeout(tap);
     const target = event.originalEvent.target;
-    if (
-      target instanceof Node
-      && (destinationMarker.getElement().contains(target) || originMarker.getElement().contains(target))
-    ) {
+    if (plan.hidden || map.isZooming() || event.originalEvent.detail > 1 || (target instanceof Node
+      && (toMarker.getElement().contains(target) || fromMarker.getElement().contains(target)))) {
       return;
     }
-    destination = event.lngLat.toArray();
-    destinationMarker.setLngLat(destination).addTo(map);
-    clearButton.hidden = false;
-    if (located === null && customStart === null) {
-      // A new tap restarts from the current map center.
-      plannedFrom = null;
+    const point = event.lngLat.toArray();
+    if (choosing !== null) {
+      setPin(choosing, point);
+      return;
     }
-    plan();
+    if (end !== null) {
+      const hit = lines.hit(event.point);
+      if (hit !== null) {
+        if (hit === "other") {
+          results.swapRoute();
+        }
+        return;
+      }
+    }
+    tap = window.setTimeout(() => setPin("to", point), TAP_DELAY_MS);
+  });
+  document.addEventListener("keydown", (event) => {
+    const query = element<HTMLInputElement>("place-query");
+    if (event.key === "Enter" && choosing !== null
+      && (event.target === map.getCanvas() || (event.target === query && query.value === ""))) {
+      event.preventDefault();
+      setPin(choosing, map.getCenter().toArray());
+    }
+    if (event.key === "Escape") {
+      window.clearTimeout(tap);
+    }
+    if (event.key === "Escape" && choosing !== null) {
+      cancelPick();
+    }
+  });
+  map.on("movestart", () => {
+    if (isResizing()) return;
+    window.clearTimeout(tap);
+    shouldFit = false;
+  });
+  map.on("move", () => {
+    if (start === null && location === null && end === null && !plan.hidden) {
+      fromMarker.setLngLat(map.getCenter());
+    }
   });
 
-  const onPosition = (position: GeolocationPosition): void => {
-    located = [position.coords.longitude, position.coords.latitude];
-    if (customStart !== null) {
-      return;
-    }
-    originMarker.setLngLat(located).addTo(map);
-    if (destination !== null && (plannedFrom === null || distanceM(plannedFrom, located) > REPLAN_MOVE_M)) {
-      plan();
-    }
-  };
-  // The control's event doesn't carry the position in Chrome
-  // (MapLibre copies its own properties, and a `GeolocationPosition`'s are getters),
-  // so read the fix the control just got, which needs no new permission.
-  // The location button also brings a dropped start back to your location, keeping the destination.
-  geolocate.on("trackuserlocationstart", () => {
-    if (customStart === null) {
-      return;
-    }
-    followLocation();
-    if (destination !== null && located !== null) {
-      plan();
-    }
-  });
-  geolocate.on("geolocate", () => {
-    navigator.geolocation.getCurrentPosition(onPosition, () => undefined, { maximumAge: 30_000 });
-  });
-
-  map.once("load", () => {
-    map.addSource(SOURCE_ID, { type: "geojson", data: EMPTY });
-    // Neutral gray and faint, so it reads on the light and dark map styles and under the route.
-    map.addSource(SHORTEST_SOURCE_ID, { type: "geojson", data: EMPTY });
-    map.addLayer({
-      id: SHORTEST_LAYER_ID,
-      type: "line",
-      source: SHORTEST_SOURCE_ID,
-      layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": "#666", "line-width": 3, "line-opacity": 0.5 },
+  for (const radio of radios) {
+    radio.checked = radio.value === mode;
+    radio.addEventListener("change", () => {
+      mode = radio.value === "sun" ? "sun" : "shade";
+      planner.dataset.mode = mode;
+      replan();
     });
-    map.addLayer({
-      id: LAYER_ID,
-      type: "line",
-      source: SOURCE_ID,
-      layout: { "line-join": "round", "line-cap": "round" },
-      paint: { "line-color": COLORS[mode], "line-width": 5, "line-opacity": 0.9 },
-    });
-    source = map.getSource<maplibregl.GeoJSONSource>(SOURCE_ID) ?? null;
-    shortestSource = map.getSource<maplibregl.GeoJSONSource>(SHORTEST_SOURCE_ID) ?? null;
-    if (destination !== null) {
-      plan();
-    }
+  }
+  function showDetour(): void {
+    element("detour-value").textContent = `${detour.value}%`;
+    detour.style.setProperty("--fill", `${detour.valueAsNumber / Number(detour.max) * 100}%`);
+    detour.setAttribute("aria-valuetext", `${detour.value}% farther`);
+  }
+  function showLeave(): void {
+    const fixed = getDepartureMs();
+    element("leave-time").textContent = fixed === null ? "now" : formatClock(fixed);
+  }
+  detour.addEventListener("input", showDetour);
+  detour.addEventListener("change", () => replan());
+  flex.addEventListener("change", () => replan());
+  onDepartureChange(() => {
+    showLeave();
+    replan({ delay: 160 });
   });
-
-  setMode(mode);
+  map.once("remove", () => {
+    window.clearTimeout(tap);
+    window.clearTimeout(timer);
+    worker?.terminate();
+  });
+  planner.dataset.mode = mode;
   showDetour();
   showLeave();
-  setStatus("Tap the map to set a destination");
+  const shortScreen = window.matchMedia("(max-height: 559px)");
+  expand(!shortScreen.matches);
+  shortScreen.addEventListener("change", () => {
+    // A software keyboard can shrink the viewport while someone is typing.
+    if (choosing === null) expand(!shortScreen.matches);
+  });
   return {
-    /** Redo the route's status line, without re-planning: the cloud forecast may have landed since. */
-    refreshStatus: () => {
-      if (shownRoute !== null) {
-        renderRouteStatus(shownRoute);
+    refreshStatus: results.refreshStatus,
+    refreshTime: () => {
+      if (end !== null && getDepartureMs() === null) {
+        replan({ refresh: true });
       }
     },
   };

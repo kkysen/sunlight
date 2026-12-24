@@ -8,33 +8,38 @@ What's planned but not built yet lives in [`plan.md`](plan.md).
 A progressive web app in vanilla TypeScript (`strict`), built with Vite,
 using MapLibre GL JS.
 
-- **Map** (`src/map.ts`):
-  full screen, opening on all five boroughs of NYC,
-  with the free OpenFreeMap "liberty" base style (no API key).
+- **Map** (`src/map.ts`, `src/basemap.ts`) opens at walking scale beside Columbus Circle.
+  "NYC" fits all five boroughs.
+  The free OpenFreeMap "liberty" base style keeps its sources and attribution,
+  with flatter roofs, light streets, and fewer vehicle symbols so shadows stand out.
+  "Transit" shows stations from zoom 12, station names from 13, subway tracks from 14,
+  bus stops from 16, and entrances from 17.
+  The tracks show physical infrastructure, with no service IDs in these tiles.
   Pitch is fixed at 0 (flat).
   MapLibre's worker is bundled by Vite and set with `setWorkerUrl`.
   Map controls stay clear of the notch and home indicator (safe-area insets).
-- **Location:** MapLibre's `GeolocateControl`, with high accuracy,
-  starts tracking you as soon as the map loads.
-  The first fix zooms in to you; later fixes keep the map centered on you at whatever zoom you chose.
+- **Location** uses one high-accuracy watch for the camera and start pin.
+  It starts on a tap of the location arrow, or on opening the map if permission was already granted.
+  Panning releases the camera while the start pin keeps following you.
+  The arrow recenters, and the stop button or dropping a manual start ends the watch.
+  Temporary signal loss keeps the last position until the next fix.
 - **Sun** (`src/sun.ts`):
   `sunPosition(date, lat, lng)` gives the sun's azimuth
   (compass degrees, 0 = north, clockwise) and altitude (degrees above the horizon),
   from `suncalc`.
-  `src/sunPanel.ts` shows it for the map center, e.g. "Sun: 187° S, 28° up",
+  `src/sunPanel.ts` shows it for the map center, e.g. "187° S · 28° up",
   "<1° up" under 1 degree,
   or "Sun is down" once its center is at or below the horizon (the same check shadows and routing use),
   updating every minute and whenever the map moves.
-  When a departure time is chosen (see Routing), it describes that time instead,
-  with a label before it, e.g. "Sat 3:05 pm · Sun: 187° S, 28° up"
-  (the month and day are added beyond 6 days away),
-  and the shadows follow it too.
-  `src/departure.ts` holds that app-wide time: now, or a fixed local time.
+  The draggable day arc marks sunrise, sunset, and the current sun or moon.
+  It covers the whole New York day in elapsed five-minute steps, including 23- and 25-hour days.
+  Tap the date to edit it, "See daylight" at night to jump to solar noon, or "Now" to follow the clock.
+  `src/departure.ts` holds the time shared by the panel, shadows, and routes.
 - **Clouds** (`src/clouds.ts`):
   hourly `cloud_cover` (percent) from Open-Meteo's free forecast API (no key; 1 day back, 16 days ahead),
-  shown as a line in the sun panel for the departure hour, e.g. "Clouds 85%".
+  shown in the sun panel for the departure hour, e.g. "85% clouds".
   At 80% or more (overcast skies cut direct sun almost entirely)
-  the line adds "sun and shade barely differ", and the route status line ends with the same note.
+  the panel notes the lack of direct sun, and the route comparison warns that the difference may be smaller.
   Only the map center rounded to 0.1 degree (8 to 11 km) is sent, never the exact position.
   One fetch per rounded cell is cached in memory for an hour, so panning nearby doesn't refetch.
   If the departure is outside the forecast, or the app is offline or the fetch fails,
@@ -45,30 +50,41 @@ using MapLibre GL JS.
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`,
   with a hash of each in its URL in the manifest and `index.html`, so installed apps and browser tabs get new ones;
   the sun in it is a photo by NASA's Solar Dynamics Observatory, in the public domain),
-  and a service worker that precaches the app shell (never `data/`, and never `version.json`, see "Deployment").
+  and a service worker that precaches the app shell, including the same `public/icon.svg` used in the planner
+  and the locally served DM Sans font (never `data/` or `version.json`, see "Deployment").
   At runtime it caches building, walking, and tree tiles (`CacheFirst`, 300 entries each, 90 days),
   their manifests and `data/sheds/sheds.json` (`NetworkFirst`, 3 s timeout),
   OpenFreeMap tiles (`CacheFirst`, 1,000 entries, 30 days; their URLs are versioned),
   and OpenFreeMap's style, sprites, and fonts (`StaleWhileRevalidate`).
+  On the first visit, `src/firstView.ts` remembers early map and data requests until the service worker takes control.
+  It fills any gaps in those runtime caches from the browser's HTTP cache when possible.
   `src/update.ts` registers it, and checks for a new version whenever the app comes to the foreground and every hour.
   Once one is installed, the app says "New version available." under the panels, with a "Reload" button;
   otherwise the new version waits until every open copy of the app is closed.
 
 ## Routing
 
-Tap the map to set a destination, and drag its pin to move it (the route is re-planned on drop); the route starts from your location
-(or the map center without a fix) and is re-planned when you move over 50 m.
-A green start marker shows where the walk starts, and follows your location.
-Drag it to walk from elsewhere: it stays where you drop it, and the route is re-planned.
-While it follows you, only its dot can be grabbed, so a pan starting near you moves the map.
-The location button puts a dropped start back on your location, keeping the destination,
-and the panel's clear button does too.
-The shortest route is drawn faintly under the chosen one when it differs.
-A top-left panel has a Sun/Shade toggle (Sun from October to April by default),
-a detour slider (0% to 30%, default 15%), a clear button,
-a "Leave" time (a `datetime-local` input in 5-minute steps, with a "Now" button shown while a time is chosen),
-a "Flexible by" window (below),
-and a summary: distance, minutes, and % in sun or shade against the shortest route.
+Tap the map to set a destination, drag either marker, or pick an endpoint in the planner.
+With an endpoint selected, `Enter` places it at the map center and `Escape` cancels.
+Pin names come from nearby labels or a named street within 30 m.
+Selecting an endpoint also opens a search of the current view's places, including transit stops.
+The query and pin coordinates stay on the device.
+Suggestions show straight-line distances from the start for destinations, or from the map center for starts.
+The start follows the map center until the first destination is chosen, or your location when tracking.
+A move over 50 m replans the walk.
+The location arrow replaces a dropped start while keeping the destination.
+"Fit route" frames both walks in the visible space, collapsing the planner on short screens.
+The collapsed planner shows the selected walk's minutes and distance, and ignores map taps.
+
+The planner offers "More sun" (the default from October to April) and "More shade",
+a detour slider (0% to 30%, default 15%), and a flexible departure window.
+On a phone, the sliders button reveals the detour and window.
+When the preferred walk differs from the shortest, tap either result or the dashed alternative to switch instantly.
+Each shows distance, minutes, and the share in sun or shade.
+The choice survives a clock refresh.
+"Sun & Shade" colors each edge of the selected route blue if at least half shaded, orange otherwise,
+using the same time slices as its score.
+Dots connect off-path pins to the walking graph without counting those gaps in the route.
 
 - **Graph** (`src/walkTiles.ts`, `src/walkGraph.ts`):
   decodes `SLW1` walking tiles and stitches those covering both ends plus a margin
@@ -111,19 +127,16 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   It keeps the last walk's graph, footprints, and ground, and its slices' shade while the departure, window, and detour stay the same (`PlanMemo`),
   so switching between Sun and Shade only searches again.
   It drops them after a minute without a request, since a 5 km walk's take 110 to 250 MB.
-- **Flexible window:** "Flexible by" (No, 1 h, 2 h, or 3 h; default No) asks the worker for a `windowMs`.
+- **Flexible window.** "Flexible by" (Off, 1 h, 2 h, or 3 h, default Off) asks the worker for a `windowMs`.
   It tries a departure every 10 minutes from the "Leave" time through "Leave" plus the window,
   both ends included (13 departures for 2 h, up to 19 for 3 h),
   and the status reads "Comparing 13 times to leave…" while it works.
   Each departure is routed as above, and the best is the one whose route has the largest share in sun or shade,
   ties going to the earliest.
-  The line then leads with it, e.g. "Leave 2:10 pm · 2.5 km · 32 min · 40% sun (at 1:00 pm: 25%)",
-  comparing with the first departure instead of the shortest route;
-  when the first departure is the best it reads "Leave 1:00 pm (best in the next 2 h) · …".
-  A sun-down slice counts as shade, so in Shade mode the best can be after sunset:
-  a later departure walked entirely after sunset reads "Leave 4:40 pm · … · after sunset (at 1:00 pm: 25%)".
-  With the first departure after sunset, or no building data, the line is the plain one above.
-  When the best departure isn't the first, a "Use 2:10 pm" button sets "Leave" to it and "Flexible by" back to No,
+  The cards compare the walks at that time, and the status compares it to the first departure.
+  With the shortest alternative selected, the status names its departure without recommending it.
+  A sun-down slice counts as shade, so in Shade mode the best can be after sunset.
+  When the best departure isn't the first, a "Use 2:10 pm" button sets "Leave" to it and "Flexible by" back to Off,
   which replans that one departure.
   The map's shadows and the sun panel keep following "Leave", so only that button moves them.
   The button hides when the route is cleared, replanned, or fails.
@@ -175,14 +188,20 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   footprints, the shadow of each wall facing away from the sun (capped at 1,000 m), the hills' own shadow, and the crowns' shadows.
   It keeps only the newest request.
   A MapLibre custom layer (`src/shadowGl.ts`) draws them under the base style's buildings:
-  into a texture the size of the screen, keeping the darkest shade at each pixel, so overlaps aren't darker, then over the map.
+  into a single-channel texture with up to 10% extra margin on each side,
+  keeping the darkest shade at each pixel, so overlaps aren't darker, then over the map.
   Below zoom 14 it leaves roofs clear, since the base map hardly draws buildings there and shaded roofs hid which streets are shaded.
-  It updates when the map stops moving and every minute, and pauses while the app is hidden.
-  After the graphics card is reset, the layer is added again.
+  A pan within that margin slides the texture over the map and sharpens it on release.
+  Larger pans start fetching the next area during the drag.
+  The worker shares in-flight tile reads between requests and drops outdated work.
+  The layer updates on release, as time changes, and after graphics context restoration.
+  During a time drag, it finishes the frame in progress, then goes directly to the latest time.
+  Hiding the app or switching off "Shadows" cancels pending work.
 - **Shadow detail** (`shadowDetail` in `src/shadowProtocol.ts`) falls as the view, padded by 10%, widens:
   up to 3 square km (about zoom 14.5 on a phone), shadows land on the terrain;
   wider, they're as on flat ground; over 30 square km (about zoom 13), trees are left out;
-  and over 160 (about zoom 11.7), nothing is drawn and the panel says "Zoom in to see shadows".
+  and over 160 (about zoom 11.7), nothing is drawn and the panel offers "Zoom in to see shadows".
+  That button returns from the city overview to the previous walk unless the map has moved.
   It goes by area, not zoom, since a desktop window shows many times a phone's area.
   Working out a phone-sized view takes, on a desktop, 60 to 450 ms on the terrain at zoom 15,
   25 to 75 ms on flat ground at zoom 14, and 110 to 250 ms at zoom 13 with 65,000 to 109,000 trees

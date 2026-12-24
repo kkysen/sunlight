@@ -1,4 +1,5 @@
 import { loadDeckData, type DeckData } from "./decks";
+import { dataFetch, recordFirstView } from "./firstView";
 import { emptyMemo, planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
@@ -23,22 +24,20 @@ const TERRAIN_URL = `${import.meta.env.BASE_URL}data/terrain/`;
 const DECKS_URL = `${import.meta.env.BASE_URL}data/decks/`;
 
 // Each is rechecked for a new data release (see `releaseSource`), and retried after a failure on the next request.
-const walkData = releaseSource((onMismatch) => loadWalkData(WALK_URL, undefined, onMismatch));
+const walkData = releaseSource((onMismatch) => loadWalkData(WALK_URL, dataFetch, onMismatch));
 const buildingData = releaseSource((onMismatch) =>
-  loadBuildingData(BUILDINGS_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
+  loadBuildingData(BUILDINGS_URL, dataFetch, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
 );
-const treeData = releaseSource((onMismatch) => loadTreeData(TREES_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch));
-const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, nowMs));
+const treeData = releaseSource((onMismatch) => loadTreeData(TREES_URL, dataFetch, ROUTE_TILE_CACHE_CAPACITY, onMismatch));
+const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, dataFetch, nowMs));
 const terrainData = releaseSource((onMismatch) =>
-  loadTerrainData(TERRAIN_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
+  loadTerrainData(TERRAIN_URL, dataFetch, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
 );
-const deckData = releaseSource(() => loadDeckData(DECKS_URL));
+const deckData = releaseSource(() => loadDeckData(DECKS_URL, dataFetch));
 
 /**
  * Start every load together, so the first route waits for one round of requests instead of six in a row.
- * The worker starts with the map, so this runs before the first tap:
- * every page load fetches the walk, building, tree, and terrain manifests (about 410 KB)
- * and `sheds.json` (about 1 MB, 270 KB gzipped) and `decks.json` (3.4 MB, about 600 KB gzipped), even without a route, so the first route doesn't wait.
+ * The worker starts on the first route, so browsing shadows alone doesn't load routing data.
  * The walk, building, tree, terrain, and deck loads retry on the next request after a failure;
  * the sheds retry on their own timer (`SHED_FAILURE_RETRY_MS`).
  */
@@ -65,7 +64,6 @@ function startLoading(): {
     decks: deckData().catch(() => null),
   };
 }
-void startLoading().walk.catch(() => undefined);
 
 /**
  * The last walk's graph and shade, for planning it again with other settings,
@@ -80,9 +78,16 @@ let running = false;
 /** Set by a cancel message while a request runs, so it aborts at its next check and posts nothing. */
 let cancelled = false;
 
+// A flexible walk can yield over a hundred times. Nested zero-delay timers add 4 ms per yield.
+// Only one search runs at a time, so there is at most one outstanding checkpoint.
+const checkpoint = new MessageChannel();
+
 /** Let queued messages arrive, then say whether a newer request superseded this one. */
 async function superseded(): Promise<boolean> {
-  await new Promise((resolve) => setTimeout(resolve, 0));
+  await new Promise<void>((resolve) => {
+    checkpoint.port1.onmessage = () => resolve();
+    checkpoint.port2.postMessage(null);
+  });
   return latest !== null || cancelled;
 }
 
@@ -140,6 +145,7 @@ async function run(): Promise<void> {
 }
 
 self.addEventListener("message", (event: MessageEvent<unknown>) => {
+  if (recordFirstView(event)) return;
   if (isRouteCancel(event.data)) {
     latest = null;
     cancelled = running;

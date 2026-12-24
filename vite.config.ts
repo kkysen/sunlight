@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import { defineConfig, type Plugin } from "vite";
 import { VitePWA } from "vite-plugin-pwa";
 
-const THEME_COLOR = "#1d4e89";
+const THEME_COLOR = "#fffdf8";
 
 const VERSION = (JSON.parse(readFileSync("package.json", "utf8")) as { version: string }).version;
 
@@ -46,13 +46,13 @@ function iconUrl(name: string): string {
   return `${name}?v=${hash.slice(0, 16)}`;
 }
 
-/** Gives the icons `index.html` links to their {@link iconUrl}s. The dev server has already changed the links by then. */
+/** Give the app logo and icon links in `index.html` the same {@link iconUrl}s. */
 function versionIconLinks(): Plugin {
   return {
     name: "sunlight-version-icon-links",
     apply: "build",
     transformIndexHtml(html) {
-      return html.replace(/(<link rel="(?:icon|apple-touch-icon)" href="\/sunlight\/)([^"]+)"/g,
+      return html.replace(/((?:href|src)="\/sunlight\/)(icon\.svg|favicon\.ico|apple-touch-icon-180x180\.png)"/g,
         (_link, start: string, name: string) => `${start}${iconUrl(name)}"`);
     },
   };
@@ -128,8 +128,11 @@ export default defineConfig({
         // tile by tile, as the map needs it.
         // `version.json` isn't matched, and no runtime route below matches it either,
         // so its fetches always reach the server.
-        globPatterns: ["**/*.{js,css,html,svg,png,ico,webmanifest}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2,webmanifest}"],
         globIgnores: ["data/**"],
+        // The precache has the plain icon filenames. The page and manifest use versioned URLs.
+        // Data tiles are runtime-cached separately, with their full versioned URLs.
+        ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^v$/],
         maximumFileSizeToCacheInBytes: 3 * 1024 * 1024,
         navigateFallback: "index.html",
         runtimeCaching: [
