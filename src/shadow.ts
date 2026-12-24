@@ -373,8 +373,14 @@ export class SweptShadow implements BuildingShadow {
 const wallCache = new WeakMap<ShadowPiece, Float64Array>();
 
 /**
+ * How far a roof must be over a path, in meters, for the path to go through the building.
+ * Otherwise it passes over the building, as the High Line does over the galleries under it.
+ */
+export const HEADROOM_M = 2;
+
+/**
  * A building's shadow on uneven ground, for routing (see `wallIntervals` in `src/shadowIndex.ts`):
- * a point is in it when it is inside the footprint, or when its ray toward the sun
+ * a point is in it when it is inside the footprint and `HEADROOM_M` or more below the roof, or when its ray toward the sun
  * crosses one of the walls below the roof, at `roofM` meters of elevation, and within the shadow length cap.
  * `lengthM` bounds how far along the shadows such a point can be from the footprint,
  * and is at least the flat shadow's length, so its boxes take in `flat` too.
@@ -438,6 +444,19 @@ export class WallShadow implements BuildingShadow {
       maxU = Math.max(maxU, x * ux + y * uy);
     }
     box[2] = Math.max(box[2] as number, maxU + this.lengthM);
+  }
+}
+
+/**
+ * The shadow of a viaduct's or bridge's deck: a slab from `bottomM` to `roofM` in the air, with light under it.
+ * A ray that starts under it is stopped by its underside or by a wall between the two.
+ * `lengthM` bounds how far along the shadows a point it shades can be from its outline, as {@link WallShadow}'s does.
+ * It has no flat shadow: whether a path is on a deck or under it is only known with the path's height.
+ */
+export class DeckShadow extends WallShadow {
+  constructor(outline: ShadowPiece, readonly bottomM: number, topM: number, lengthM: number, dx: number, dy: number) {
+    // The sweep is only for the boxes.
+    super(outline, new SweptShadow(outline, lengthM * dx, lengthM * dy), topM, lengthM, dx, dy);
   }
 }
 

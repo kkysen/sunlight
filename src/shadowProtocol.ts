@@ -84,7 +84,7 @@ function isMesh(value: unknown): value is ShadowMesh {
     && "indices" in value && value.indices instanceof Uint32Array
     && "ranges" in value && Array.isArray(value.ranges)
     && value.ranges.every((range: unknown) => hasNumbers(range, ["shade", "start", "count"])
-      && "roofs" in range && typeof range.roofs === "boolean");
+      && "roofs" in range && typeof range.roofs === "boolean" && "replaces" in range && typeof range.replaces === "boolean");
 }
 
 export function isShadowRequest(value: unknown): value is ShadowRequest {

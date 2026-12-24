@@ -457,14 +457,14 @@ export async function loadBuildingData(
 }
 
 /**
- * Fetch `<dataUrl>manifest.json`'s text and its {@link manifestVersion}; rejects when it's missing.
+ * Fetch `<dataUrl>manifest.json`'s text (or that of another file, `name`) and its {@link manifestVersion}; rejects when it's missing.
  * `no-cache` revalidates the browser's HTTP cache (GitHub Pages allows 10 minutes),
  * so a recheck soon after a release sees it.
  */
-export async function fetchManifest(dataUrl: string, fetchFn: Fetch): Promise<{ text: string; version: string }> {
-  const response = await fetchFn(`${dataUrl}manifest.json`, { cache: "no-cache" });
+export async function fetchManifest(dataUrl: string, fetchFn: Fetch, name = "manifest.json"): Promise<{ text: string; version: string }> {
+  const response = await fetchFn(`${dataUrl}${name}`, { cache: "no-cache" });
   if (!response.ok) {
-    throw new Error(`manifest: HTTP ${response.status}`);
+    throw new Error(`${name}: HTTP ${response.status}`);
   }
   const text = await response.text();
   return { text, version: await manifestVersion(text) };

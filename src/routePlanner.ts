@@ -34,6 +34,7 @@ import {
   type TileExtent,
 } from "./tileSource";
 import { gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS } from "./tiles";
+import { decksForArea, type DeckData } from "./decks";
 import { shedsForArea, type ShedData } from "./sheds";
 import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, latToGrid, lngToGrid, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
@@ -258,6 +259,7 @@ function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
  * `checkpoint` runs between steps; when it resolves true, planning stops and this returns null.
  * `trees` adds street-tree shade when there's tree data (and building data),
  * and `sheds` the sidewalk sheds, in shade at any hour.
+ * `decks` are those of viaducts and bridges, which shade walks and set the height of walks on them.
  * `timings`, when given, is filled in with where the time went.
  * `terrain`, when there's terrain data (and building data), casts the shadows in 3D on it (see {@link loadPlanTerrain}).
  * `memo`, when given, is read and updated, so planning the same walk again is faster; the plan is the same without it.
@@ -272,6 +274,7 @@ export async function planRoute(
   timings: PlanTimings | null = null,
   terrain: TerrainData | null = null,
   memo: PlanMemo = emptyMemo(),
+  decks: DeckData | null = null,
 ): Promise<RoutePlan | null> {
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
@@ -302,7 +305,7 @@ export async function planRoute(
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
-  const walkKey = [walk, buildings, trees, terrain, ...from, ...to];
+  const walkKey = [walk, buildings, trees, terrain, decks, ...from, ...to];
   if (memo.walk !== null && !sameKey(memo.walk.key, walkKey)) {
     // Freed before this walk's own is made, rather than after.
     memo.walk = null;
@@ -381,6 +384,7 @@ export async function planRoute(
       reference,
       trees: { trees: foundTrees.trees, date: sliceDate(slice) },
       sheds: foundSheds,
+      decks: decks === null || !isSunUp(sun) ? [] : decksForArea(decks, shadeArea, sun, MAX_DRAWN_SHADOW_M, planTerrain?.index.floorM),
       footprints,
       ...(planTerrain === null ? {} : { terrain: planTerrain.index }),
     });
@@ -395,7 +399,7 @@ export async function planRoute(
   const shadeTiles = prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
   if (terrain !== null && buildings !== null) {
     const terrainStartMs = performance.now();
-    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices), { graph, edges: usable.edges }, walkMemo.field);
+    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices), { graph, edges: usable.edges, decks }, walkMemo.field);
     walkMemo.field = planTerrain?.field ?? null;
     t.terrainMs = performance.now() - terrainStartMs;
     t.terrainTiles = planTerrain?.tiles ?? 0;
@@ -405,7 +409,7 @@ export async function planRoute(
     }
   }
   // After `addEndpoints`, so the ground has the walk's own start and end.
-  const walkGround = planTerrain === null ? null : walkGroundFor(graph, planTerrain.field);
+  const walkGround = planTerrain === null ? null : walkGroundFor(graph, planTerrain.field, decks);
   const shadeKey = [departureMs, windowMs, detour, sheds, stats, planTerrain?.field];
   if (walkMemo.shade === null || !sameKey(walkMemo.shade.key, shadeKey)) {
     walkMemo.shade = { key: shadeKey, ...sliceShade(graph, stats, walkGround) };
@@ -674,7 +678,7 @@ export async function loadPlanTerrain(
   trees: TreeData | null,
   area: Bounds,
   suns: readonly SunPosition[],
-  streets: { graph: WalkGraph; edges: readonly number[] } | null = null,
+  streets: { graph: WalkGraph; edges: readonly number[]; decks?: DeckData | null } | null = null,
   previous: TerrainField | null = null,
 ): Promise<PlanTerrain | null> {
   const listed = new Map(terrain.manifest.tiles.map((tile) => [terrainKey(tile.x, tile.y), tile]));
@@ -719,7 +723,7 @@ export async function loadPlanTerrain(
     return null;
   }
   let field = new TerrainField(loaded.values());
-  const deckM = streets === null ? Infinity : walkGroundFor(streets.graph, field).lowestDeckM(streets.edges);
+  const deckM = streets === null ? Infinity : walkGroundFor(streets.graph, field, streets.decks ?? null).lowestDeckM(streets.edges);
   const floorM = Math.min(floor.minM, deckM);
   const reach: ReachTerrain = {
     floorM,

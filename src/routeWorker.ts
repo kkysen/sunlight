@@ -1,3 +1,4 @@
+import { loadDeckData, type DeckData } from "./decks";
 import { emptyMemo, planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
@@ -19,6 +20,7 @@ const BUILDINGS_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
 const TERRAIN_URL = `${import.meta.env.BASE_URL}data/terrain/`;
+const DECKS_URL = `${import.meta.env.BASE_URL}data/decks/`;
 
 // Each is rechecked for a new data release (see `releaseSource`), and retried after a failure on the next request.
 const walkData = releaseSource((onMismatch) => loadWalkData(WALK_URL, undefined, onMismatch));
@@ -30,13 +32,14 @@ const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, undefined, no
 const terrainData = releaseSource((onMismatch) =>
   loadTerrainData(TERRAIN_URL, undefined, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
 );
+const deckData = releaseSource(() => loadDeckData(DECKS_URL));
 
 /**
- * Start every load together, so the first route waits for one round of requests instead of five in a row.
+ * Start every load together, so the first route waits for one round of requests instead of six in a row.
  * The worker starts with the map, so this runs before the first tap:
  * every page load fetches the walk, building, tree, and terrain manifests (about 410 KB)
- * and `sheds.json` (about 1 MB, 270 KB gzipped), even without a route, so the first route doesn't wait.
- * The walk, building, tree, and terrain loads retry on the next request after a failure;
+ * and `sheds.json` (about 1 MB, 270 KB gzipped) and `decks.json` (3.4 MB, about 600 KB gzipped), even without a route, so the first route doesn't wait.
+ * The walk, building, tree, terrain, and deck loads retry on the next request after a failure;
  * the sheds retry on their own timer (`SHED_FAILURE_RETRY_MS`).
  */
 function startLoading(): {
@@ -45,6 +48,7 @@ function startLoading(): {
   trees: Promise<TreeData | null>;
   sheds: Promise<ShedData | null>;
   terrain: Promise<TerrainData | null>;
+  decks: Promise<DeckData | null>;
 } {
   return {
     walk: walkData(),
@@ -57,6 +61,8 @@ function startLoading(): {
     sheds: shedData(),
     // Without terrain data, shadows are cast on flat ground.
     terrain: terrainData().catch(() => null),
+    // Without decks, viaducts and bridges cast no shade.
+    decks: deckData().catch(() => null),
   };
 }
 void startLoading().walk.catch(() => undefined);
@@ -89,11 +95,17 @@ async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   } catch (error) {
     return { type: "unavailable", id, reason: String(error) };
   }
-  const [buildings, trees, sheds, terrain] = await Promise.all([loading.buildings, loading.trees, loading.sheds, loading.terrain]);
+  const [buildings, trees, sheds, terrain, decks] = await Promise.all([
+    loading.buildings,
+    loading.trees,
+    loading.sheds,
+    loading.terrain,
+    loading.decks,
+  ]);
   if (await superseded()) {
     return null;
   }
-  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain, memo);
+  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain, memo, decks);
   return plan === null ? null : { ...plan, id };
 }
 

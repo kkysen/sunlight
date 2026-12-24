@@ -19,7 +19,7 @@ describe("shadow worker messages", () => {
   it("accept each response type", () => {
     const mesh = {
       refLng: -74, refLat: 40.7, positions: new Float32Array(6), indices: new Uint32Array(3),
-      ranges: [{ shade: 1, start: 0, count: 3, roofs: true }],
+      ranges: [{ shade: 1, start: 0, count: 3, roofs: true, replaces: false }],
     };
     const shadow = { type: "shadow", id: 2, mesh, buildings: 0, treeCount: 1, failedTiles: 0, ms: 1 };
     expect(isShadowResponse(shadow)).toBe(true);

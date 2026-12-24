@@ -11,6 +11,12 @@ const MAGIC = [0x53, 0x4c, 0x57, 0x31];
 /** Bits of `kindFlags` below the flags: the edge's kind. */
 export const KIND_BITS = 5;
 
+/** The part of `kindFlags` that is the kind. */
+export const KIND_MASK = (1 << KIND_BITS) - 1;
+
+/** The kinds the app tells apart, of those in `pipeline/walkformat.py`'s `KINDS`. */
+export const WALK_KINDS = { steps: 3, elevator: 18 } as const;
+
 /** Flag bits of `kindFlags` (bit `i` of the flag table is bit `KIND_BITS + i`). */
 export const WALK_FLAGS = {
   crossing: 1 << KIND_BITS,

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { loadDeckData, type DeckData } from "./decks";
 import { readLocal } from "./localTiles";
 import { emptyTimings, planRoute, type PlanTimings, type RoutePlan, type RoutePlanRequest } from "./routePlanner";
 import { loadShedData, type ShedData } from "./sheds";
@@ -21,6 +22,8 @@ const localFetch: Fetch = async (url) => {
     ? await readLocal(`../../terrain/tiles/${path.slice("terrain/".length)}`)
     : path.startsWith("trees/")
     ? await readLocal(`../../trees/tiles/${path.slice("trees/".length)}`)
+    : path.startsWith("decks/")
+    ? await readLocal(`../../decks/tiles/${path.slice("decks/".length)}`)
     : path.startsWith("sheds/")
     ? await readLocal(`../../sheds/out/${path.slice("sheds/".length)}`)
     : await readLocal(path.slice("buildings/".length));
@@ -58,6 +61,8 @@ describe("route performance", () => {
       console.log(trees === null ? "without trees" : "with trees");
       const sheds: ShedData | null = await loadShedData("sheds/", localFetch).catch(() => null);
       console.log(sheds === null ? "without sheds" : `with ${String(sheds.polygons.length)} shed bands`);
+      const decks: DeckData | null = await loadDeckData("decks/", localFetch).catch(() => null);
+      console.log(decks === null ? "without decks" : "with decks");
       const loadTerrain = (): Promise<TerrainData | null> =>
         loadTerrainData("terrain/", localFetch, ROUTE_TILE_CACHE_CAPACITY).catch(() => null);
       let terrain = await loadTerrain();
@@ -67,7 +72,7 @@ describe("route performance", () => {
       const time = async (name: string, request: RoutePlanRequest): Promise<RoutePlan | null> => {
         const timings = emptyTimings();
         const start = performance.now();
-        const plan = await planRoute(walk, buildings, request, never, trees, sheds, timings, ground);
+        const plan = await planRoute(walk, buildings, request, never, trees, sheds, timings, ground, undefined, decks);
         const ms = performance.now() - start;
         const detail = plan?.type === "route"
           ? `${plan.lengthM.toFixed(0)} m, ${(100 * plan.targetM / plan.lengthM).toFixed(0)}% in target`
@@ -115,7 +120,7 @@ describe("route performance", () => {
           for (const { name: at, departureMs } of departures) {
             const single: RoutePlanRequest = { from, to, mode: "sun", detour: 0.3, departureMs };
             // Warm the tiles this walk needs, since a longer walk can push out an earlier one's.
-            await planRoute(walk, buildings, { ...single, windowMs: 2 * HOUR_MS }, never, trees, sheds, null, ground);
+            await planRoute(walk, buildings, { ...single, windowMs: 2 * HOUR_MS }, never, trees, sheds, null, ground, undefined, decks);
             await time(`${name}, ${at}, single departure`, single);
             for (const mode of ["sun", "shade"] as const) {
               const plan = await time(`${name}, ${at}, 2-hour window, ${mode}`, { ...single, mode, windowMs: 2 * HOUR_MS });
@@ -123,7 +128,7 @@ describe("route performance", () => {
             }
           }
         }
-        await planRoute(walk, buildings, { ...hilly, windowMs: 2 * HOUR_MS }, never, trees, sheds, null, ground);
+        await planRoute(walk, buildings, { ...hilly, windowMs: 2 * HOUR_MS }, never, trees, sheds, null, ground, undefined, decks);
         await time("Morningside 2 km, Oct 15 4 pm, single departure", hilly);
         await time("Morningside 2 km, Oct 15 4 pm, 2-hour window, sun", { ...hilly, windowMs: 2 * HOUR_MS });
         walk = await loadWalkData("walk/", localFetch);

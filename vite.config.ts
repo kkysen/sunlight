@@ -240,6 +240,18 @@ export default defineConfig({
             },
           },
           {
+            // The decks of viaducts and bridges: one file for the city, so its URL names no version,
+            // and an unchanged one is revalidated without sending its 3.4 MB again.
+            urlPattern: /\/data\/decks\/decks\.json$/,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "sunlight-decks",
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 1 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // Sidewalk sheds, rebuilt daily: the newest copy, or the last one offline
             // (which the app ignores once it's two weeks old).
             urlPattern: /\/data\/sheds\/sheds\.json$/,

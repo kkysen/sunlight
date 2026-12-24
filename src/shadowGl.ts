@@ -219,7 +219,12 @@ export class ShadowGlLayer implements CustomLayerInterface {
     gl.useProgram(resources.mesh.program);
     gl.uniformMatrix4fv(resources.mesh.matrix, false, matrix);
     gl.bindVertexArray(resources.vertexArray);
-    for (const { shade, start, count } of drawn.ranges) {
+    for (const { shade, start, count, replaces } of drawn.ranges) {
+      if (replaces) {
+        gl.disable(gl.BLEND);
+      } else {
+        gl.enable(gl.BLEND);
+      }
       gl.uniform1f(resources.mesh.shade, shade);
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 4 * start);
     }

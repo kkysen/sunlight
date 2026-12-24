@@ -109,16 +109,18 @@ which a phone handles in well under a second.
       Built, for routing and the map (see [`spec.md`](spec.md)).
    3. **Open-area trees:** crowns everywhere outside building footprints, not just parks, from NYC's 2017 LiDAR.
       Built (see [`pipeline/TREES.md`](pipeline/TREES.md)), in the `data-2026-12-23` release.
-   4. **Viaducts and bridges:** elevated tracks, highways, and bridges cast no shade yet,
-      and the High Line's deck is taken to be at the street, about 9 m too low.
+   4. **Viaducts and bridges** (built; see "Decks" in `spec.md` and `pipeline/DECKS.md`):
+      elevated tracks, highways, and bridges cast shade, and a walk on one is at its deck's height.
       1. **Data:** a file of decks, each an outline with its height, made by the pipeline
          from the city's planimetric outlines (`r9cu-9r7b`, 2,247 bridges and tunnels),
-         the heights it surveyed along decks (`9uxf-ng6q`, 11,433 points),
-         and OpenStreetMap for any viaduct missing there.
+         its elevated stations (`dwer-xbgx`),
+         and the heights it surveyed along decks (`9uxf-ng6q`, 11,433 points).
+         OpenStreetMap isn't needed: the city's outlines cover 97% of its elevated track and 92% of its road bridges,
+         and most of the rest looks to be outside the city or at ground level.
       2. **Shade:** a deck is a raised slab, not a solid block:
          with the sun 30° up, one 10 m high shades ground about 17 m away, and the street right under it can be sunny.
-         Rail decks count as full shade to start, though open tracks let some sun through between the ties:
-         no measured share is known, so it's one number that's easy to change.
+         Rail decks count as full shade to start, though open tracks let some sun through between the ties.
+         No measured share is known. With one, routing would add rail decks as it does trees, which block part of the sun.
       3. **Map and routes:** both use it, and a walk on a deck isn't shaded by that deck.
       4. **Deck heights:** walks on the High Line and other bridges take the surveyed heights, not their ends'.
 
@@ -138,6 +140,10 @@ which a phone handles in well under a second.
 
 Deferred from reviews; none breaks anything today.
 
+- **Some bridge walks still under their deck:** in three areas with 37.6 km of bridge walks on a deck, 0.5 km are put below its underside
+  (`WalkGround` in `src/ground.ts`), so the deck shades them. More than half of that really is an underpass, going by OpenStreetMap's `layer`.
+  And about 0.1 km that is really under a higher bridge is put on it, so counts as in the sun:
+  the walking tiles don't have the `layer` that would tell.
 - **3D routes slower than flat ones:** on the terrain, planning a 5 km evening walk from nothing takes about 1.7 times the instructions it does on flat ground
   (about 0.1 s more), and its 2-hour window 1.3 times.
   For a single departure it's mostly reading the ground along each edge once and finding each building's and tree's own ground;

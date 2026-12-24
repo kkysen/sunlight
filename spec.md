@@ -245,7 +245,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   then simplified by 1 m, leaving out patches under 50 m²; it's drawn in the same shade as the buildings'.
   Where a ridge rises out of a building's shadow, the building's shadow stops there, and the ground behind is in the ridge's.
   A building or tree on unknown ground casts its flat shadow.
-  Bridges aren't treated apart: shadows are drawn on the ground or water under them, but routing shades a deck at its own height.
+  Buildings' and trees' shadows are drawn on the ground or water under a bridge, but routing shades a deck at its own height.
   Working out where shadows land is most of an update's work (`src/shadowMesh.perf.ts`), which is why wider views are drawn as on flat ground.
   Tests compare the drawn shadow with `createShadowIndex`'s at random points over 2.5 m from an edge:
   all agree on rolling ground, and over 99.5% in Morningside.
@@ -253,7 +253,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   `createShadowIndex` builds a `flatbush` index of per-building shadows for one sun position,
   boxed in a frame turned along the shadows, so a low sun's long shadows on a diagonal stay narrow,
   and `shadedFraction(segment, index)` gives the exact fraction of a segment in shadow.
-  A segment inside a building footprint counts as shaded (arcades, passages).
+  A segment inside a building footprint counts as shaded (arcades, passages), unless the path is known to pass over the roof (see `HEADROOM_M` under "Decks").
   With trees, the index also holds each tree's shadow and opacity in a second `flatbush`,
   and tree-shaded stretches outside building shadows count by their opacity.
 - **Blockers** (`Blocker` in `src/shadowIndex.ts`): a building that shaded all of an edge is tried first the next time that edge is asked for,
@@ -264,7 +264,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   tests each stretch of an edge between its ground profile's breakpoints (see "Walk heights" under "Terrain data"),
   with the ground linear from one end of the stretch to the other.
   A building's roof is at its base (`buildingBases`) plus its height.
-  A point is in its shadow when it is inside the footprint, or when its ray toward the sun crosses one of the footprint's walls below the roof,
+  A point is in its shadow when it is inside the footprint with the roof at least 2 m over it, or when its ray toward the sun crosses one of the footprint's walls below the roof,
   within the shadow length cap (`WallShadow`, `wallIntervals`).
   Along a stretch, where the ray crosses a wall's line, and how far away, are linear in the position on the stretch,
   so each wall shades one interval, found in closed form; every wall is tested, so a ring's winding doesn't matter.
@@ -414,7 +414,7 @@ The app loads and decodes them (`src/terrainTiles.ts`), and the route and shadow
   A chain with no end on known terrain is `NaN`.
   A node or edge added since the `WalkGround` was made throws a `RangeError`, rather than reading the terrain under a bridge.
   An edge's `profile` is made the first time it is asked for:
-  a bridge edge is linear between its nodes' heights,
+  a bridge edge is linear between its nodes' heights, or follows the deck between them, by the same grade as above,
   and any other edge is the terrain sampled at the polyline's vertices and wherever it crosses a cell column or row line (cells are about 3.6 m),
   where the bilinear ground between two samples is a quadratic of the distance, not a line (the `col * row` term),
   so each piece's midpoint is sampled too and the piece split again until the midpoint is within 0.05 m of its chord.
@@ -424,7 +424,16 @@ The app loads and decodes them (`src/terrainTiles.ts`), and the route and shadow
   `heightAlong` reads a profile at a distance.
   The walks' chains and ends are those of the graph when `WalkGround` is made, so `walkGroundFor` makes it again after `addEndpoints` grew the graph.
   The tiles flag the High Line and the Riverside Drive Viaduct `bridge`, so they are chains too;
-  the High Line's many stairs and elevators down to the street are ends, so its deck takes the street's height at each (see `plan.md`).
+  the High Line's many stairs and elevators down to the street are ends.
+  With the deck data (see "Decks"), a node that steps or an elevator reach takes its deck's height instead,
+  and so does a node between ends when that's within 2 m plus 12% of the walked distance of its nearest end's height,
+  and any node less than 4 m under one, which leaves no room to walk beneath,
+  so that a path under a highway isn't put on it.
+  A bridge's walk is always on a footbridge that's there, since many footbridges' heights are guesses.
+  From those, the walk is followed along the decks by the same grade, but not over stairs:
+  bridges are often mapped as `bridge` only from where their deck is already high, so this raises their ends, and the approaches past them.
+  Last, a bridge's node up to 10 m under a road's deck is put on it, without following it on:
+  beside a street over a cutting, the terrain already dips into it.
   Routing reads the building bases and the walks' ground; nothing reads `treeBases` yet
   (the tile search uses them; the shadow index reads the ground at each trunk itself, since a route's trees come without their tile).
   Cost (`src/ground.perf.ts`, `bun run perf`): the bases of the densest Midtown building tile (1,460 buildings) take about 1.1 ms;
@@ -435,6 +444,29 @@ The app loads and decodes them (`src/terrainTiles.ts`), and the route and shadow
   Decoding takes about 0.9 ms at the median tile and 1.1 ms with `NODATA` to fill (`bun run perf`).
 
 Tiles are published as `terrain-tiles.tar.gz` on the same data release.
+
+## Decks
+
+`pipeline/deck_build.py` turns the city's outlines of bridges, viaducts, and elevated stations,
+and the heights it surveyed along them, into `decks.json`; see [`pipeline/DECKS.md`](pipeline/DECKS.md).
+`src/decks.ts` reads it.
+
+- **Decks:** flat pieces, each with an outline, a kind (road, rail, or foot), the elevation of its surface, and that of the ground under it.
+  A road or rail deck is taken to be 2 m thick, and a footbridge 1 m.
+- **Shade for routing** (`deckIntervals` in `src/shadowIndex.ts`): a deck is a slab in the air, so the ray toward the sun must cross
+  its underside or one of its sides. Only a path below the underside is shaded, so a walk on a deck isn't shaded by it.
+  Nor is it by a building under the deck: a footprint shades a path through it only when the roof is at least 2 m over the path (`HEADROOM_M`).
+  Decks count fully, merged with the buildings' shadows. Rail decks do too, though open tracks let some sun through.
+- **Shade on the map** (`addDeckShadows` in `src/shadowMesh.ts`): the underside, moved along the shadows to where it lands,
+  and from there out to where the surface does.
+  With the underside's shadow past the 1,000 m cap, there is none.
+  The map draws roads and footbridges over the ground, so the shade beneath those, and the buildings under them, are taken away;
+  tracks are thin lines with the street in view under them, so their shade stays.
+  A higher deck's shadow on a lower road or footbridge is then added, where it falls at that one's height (`addDeckSurfaces`).
+- **Without the file**, decks cast no shade, and bridges take their ends' heights.
+  Without the terrain, or where a path's height isn't known, decks don't shade routes, since it can't be told if the path is on one.
+- **Tests** (`src/decks.test.ts`): against a brute-force ray and slab test, for routes and for the map.
+- **Size:** 21,431 pieces, 3.4 MB in one file for the city.
 
 ## Shed data
 
@@ -472,8 +504,8 @@ Packages and scripts run with `bun`
 `.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
 Before building, it downloads the data release named in `data-release`
-(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, `tree-tiles.tar.gz`, and `terrain-tiles.tar.gz`)
-into `public/data/buildings/`, `public/data/walk/`, `public/data/trees/`, and `public/data/terrain/`, cached in CI by that tag.
+(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, `tree-tiles.tar.gz`, `terrain-tiles.tar.gz`, and `decks.tar.gz`)
+into `public/data/buildings/`, `public/data/walk/`, `public/data/trees/`, `public/data/terrain/`, and `public/data/decks/`, cached in CI by that tag.
 Then it builds `public/data/sheds/sheds.json` from that day's shed permits (`pipeline/shed_build.py`, with `uv`);
 on `main`, once typecheck, tests, and the build pass, a separate job (the only one that can write to the release)
 uploads that `sheds.json` to the data release, replacing the last one without a gap.

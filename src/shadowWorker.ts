@@ -1,3 +1,4 @@
+import { decksForArea, loadDeckData, type DeckData } from "./decks";
 import { loadPlanTerrain } from "./routePlanner";
 import {
   isShadowRequest,
@@ -27,6 +28,8 @@ const DATA_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 /** The ground's heights, served the same way as `data/terrain/`. */
 const TERRAIN_URL = `${import.meta.env.BASE_URL}data/terrain/`;
+/** The decks of viaducts and bridges, served the same way as `data/decks/decks.json`. */
+const DECKS_URL = `${import.meta.env.BASE_URL}data/decks/`;
 
 /**
  * Tree shadows' darkness beside a building's, per unit of sun blocked:
@@ -64,6 +67,15 @@ const terrainData = releaseSource(
   { failureRetryMs: FAILURE_RETRY_MS },
 );
 
+/** The decks, rechecked and retried like the trees. */
+const deckData = releaseSource(
+  () => loadDeckData(DECKS_URL).catch((error: unknown) => {
+    console.warn("deck data failed to load; retrying in 5 minutes", error);
+    throw error;
+  }),
+  { failureRetryMs: FAILURE_RETRY_MS },
+);
+
 /** The last update's terrain, used again while it holds every tile needed: what's worked out per field is then kept. */
 let lastField: TerrainField | null = null;
 
@@ -81,9 +93,10 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
     return { type: "unavailable", id, reason: String(error) };
   }
   // Without tree data the building shadows are still drawn, and without terrain data they're drawn as on flat ground.
-  const [treeSource, terrain]: [TreeData | null, TerrainData | null] = await Promise.all([
+  const [treeSource, terrain, decks]: [TreeData | null, TerrainData | null, DeckData | null] = await Promise.all([
     detail.trees ? treeData().catch(() => null) : null,
     detail.terrain ? terrainData().catch(() => null) : null,
+    deckData().catch(() => null),
   ]);
   const ground = terrain === null ? null : await loadPlanTerrain(terrain, loaded, treeSource, area, [sun], null, lastField);
   const field = ground?.field ?? null;
@@ -100,6 +113,7 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   const mesh = shadowMesh({
     buildings: found.buildings,
     trees: foundTrees.trees,
+    decks: decks === null ? [] : decksForArea(decks, area, sun, MAX_DRAWN_SHADOW_M),
     sun,
     date: new Date(dateMs),
     field,

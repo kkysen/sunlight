@@ -1,10 +1,13 @@
 import Flatbush from "flatbush";
 import type { Building } from "./buildings";
+import { deckOutline, type Deck } from "./decks";
 import { buildingBaseReader, PROFILE_TOLERANCE_M } from "./ground";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import {
   buildingShadows,
+  DeckShadow,
   DEFAULT_MAX_SHADOW_LENGTH_M,
+  HEADROOM_M,
   isSunUp,
   projectionFor,
   shadowDirection,
@@ -89,6 +92,8 @@ export interface ShadowIndexOptions extends ShadowOptions {
   trees?: { trees: readonly Tree[]; date: Date };
   /** Sidewalk shed bands, in shade whatever the sun does (see `src/sheds.ts`). */
   sheds?: readonly ShedPolygon[];
+  /** The decks of viaducts and bridges. They shade only stretches of known height, so only with `terrain`. */
+  decks?: readonly Deck[];
   /** Footprints to reuse and keep, for indexing several suns over the same buildings (see `FootprintCache`). */
   footprints?: FootprintCache;
   /**
@@ -185,6 +190,10 @@ export function createShadowIndex(
   const shadows = [
     ...(buildingShadows(buildings, projection, sun, options.maxShadowLengthM, options.footprints, cast) ?? []),
     ...(options.sheds ?? []).map((polygon) => shedShadow(polygon, projection)),
+    ...(terrain === undefined ? [] : (options.decks ?? []).map((deck) => {
+      const lengthM = Math.min(maxShadowLengthM, Math.max(0, deck.topM - terrain.floorM) / tanAltitude);
+      return new DeckShadow(deckOutline(deck, projection), deck.bottomM, deck.topM, lengthM, ...along);
+    })),
   ];
   const treeList = options.trees?.trees ?? [];
   const trees = options.trees === undefined
@@ -534,6 +543,7 @@ function pieceIntervals(
  * so the conditions `0 <= u <= 1`, `0 <= s <= maxShadowLengthM`, and `z(w) + s t <= roof` are each linear in `w`,
  * and each wall gives at most one interval.
  * The footprint itself is not included (see {@link pieceIntervals}).
+ * With a `bottomM`, only a crossing above it counts: a wall of a deck in the air.
  */
 function wallIntervals(
   ax: number,
@@ -548,7 +558,9 @@ function wallIntervals(
   t: number,
   maxShadowLengthM: number,
   out: Intervals,
+  bottomM = -Infinity,
 ): void {
+  const conditions = bottomM === -Infinity ? 5 : 6;
   const walls = shadow.walls;
   const rx = bx - ax;
   const ry = by - ay;
@@ -573,7 +585,7 @@ function wallIntervals(
     // Each condition as `c0 + c1 w >= 0`, narrowing `[lo, hi]`.
     let lo = 0;
     let hi = 1;
-    for (let k = 0; k < 5; k++) {
+    for (let k = 0; k < conditions; k++) {
       let c0: number;
       let c1: number;
       if (k === 0) {
@@ -588,9 +600,12 @@ function wallIntervals(
       } else if (k === 3) {
         c0 = maxShadowLengthM - s0;
         c1 = -s1;
-      } else {
+      } else if (k === 4) {
         c0 = room0 - s0 * t;
         c1 = room1 - s1 * t;
+      } else {
+        c0 = zA + s0 * t - bottomM;
+        c1 = zB - zA + s1 * t;
       }
       if (c1 > 0) {
         lo = Math.max(lo, -c0 / c1);
@@ -607,6 +622,78 @@ function wallIntervals(
       addInterval(out, lo, hi);
     }
   }
+}
+
+/**
+ * Add to `out` the parameter intervals of the segment `a + w * (b - a)`, as in {@link wallIntervals}, whose ray toward the sun meets a deck.
+ * Only where the path is below the deck's underside: a walk on a deck isn't shaded by it.
+ * The ray meets the underside at `a + w (b - a) - s d` with `s = (bottom - z(w)) / t`, a point linear in `w`,
+ * so those intervals are where another segment is inside the deck's outline.
+ */
+function deckIntervals(
+  ax: number,
+  ay: number,
+  bx: number,
+  by: number,
+  zA: number,
+  zB: number,
+  shadow: DeckShadow,
+  dx: number,
+  dy: number,
+  t: number,
+  maxShadowLengthM: number,
+  out: Intervals,
+): void {
+  const sA = (shadow.bottomM - zA) / t;
+  const sB = (shadow.bottomM - zB) / t;
+  // Where the underside is ahead, no farther than the cap. The walls over it are farther still.
+  let lo = 0;
+  let hi = 1;
+  for (let k = 0; k < 2; k++) {
+    const c0 = k === 0 ? sA : maxShadowLengthM - sA;
+    const c1 = k === 0 ? sB - sA : sA - sB;
+    if (c1 > 0) {
+      lo = Math.max(lo, -c0 / c1);
+    } else if (c1 < 0) {
+      hi = Math.min(hi, -c0 / c1);
+    } else if (c0 < 0) {
+      return;
+    }
+  }
+  if (hi - lo <= MIN_PARAMETER_GAP) {
+    return;
+  }
+  const first = out.count;
+  wallIntervals(ax, ay, bx, by, zA, zB, shadow, dx, dy, t, maxShadowLengthM, out, shadow.bottomM);
+  const px = ax - sA * dx;
+  const py = ay - sA * dy;
+  const qx = bx - sB * dx;
+  const qy = by - sB * dy;
+  const { footprint } = shadow;
+  if (Math.max(px, qx) >= footprint.minX && Math.min(px, qx) <= footprint.maxX
+    && Math.max(py, qy) >= footprint.minY && Math.min(py, qy) <= footprint.maxY) {
+    if (px !== qx || py !== qy) {
+      pieceIntervals(px, py, qx, qy, footprint, out);
+    } else if (insideRings(px, py, footprint.rings)) {
+      addInterval(out, 0, 1);
+    }
+  }
+  clipIntervals(out, first, lo, hi);
+}
+
+/** Keep only what is within `[lo, hi]` of the intervals from `first` on, or none of them. */
+function clipIntervals(out: Intervals, first: number, lo: number, hi: number, none = false): void {
+  let kept = first;
+  for (let i = first; !none && i < out.count; i++) {
+    const start = Math.max(lo, out.starts[i] as number);
+    const end = Math.min(hi, out.ends[i] as number);
+    if (end - start > MIN_PARAMETER_GAP) {
+      out.starts[kept] = start;
+      out.ends[kept] = end;
+      kept++;
+    }
+  }
+  out.count = kept;
 }
 
 /**
@@ -824,12 +911,25 @@ function addBuildingIntervals(
     return;
   }
   const degenerate = ax === bx && ay === by;
+  if (shadow instanceof DeckShadow) {
+    if (relief !== null) {
+      deckIntervals(ax, ay, bx, by, zA, degenerate ? zA : zB, shadow, ux, uy, relief.tanAltitude, relief.maxShadowLengthM, buildingFound);
+    }
+    return;
+  }
   if (relief !== null && shadow instanceof WallShadow) {
     const footprint = shadow.footprint;
     if (!(footprint.maxX < minX || footprint.minX > maxX || footprint.maxY < minY || footprint.minY > maxY)) {
+      const headroomM = shadow.roofM - HEADROOM_M;
       if (!degenerate) {
+        const first = buildingFound.count;
         pieceIntervals(ax, ay, bx, by, footprint, buildingFound);
-      } else if (insideRings(ax, ay, footprint.rings)) {
+        if (zA > headroomM || zB > headroomM) {
+          // The part of the stretch low enough, whose height is linear.
+          const w = zA === zB ? 0 : (headroomM - zA) / (zB - zA);
+          clipIntervals(buildingFound, first, zA > headroomM ? w : 0, zB > headroomM ? w : 1, zA > headroomM && zB > headroomM);
+        }
+      } else if (zA <= headroomM && insideRings(ax, ay, footprint.rings)) {
         addInterval(buildingFound, 0, 1);
         return;
       }
@@ -865,7 +965,7 @@ function addBuildingIntervals(
  * the covered stretches are merged where they overlap, and their lengths are summed.
  * Tree shadows count as the share of sun they block (see `combinedShade`),
  * so a stretch under one bare tree in winter is half shaded.
- * A stretch inside a building footprint counts as shaded (arcades, passages),
+ * A stretch inside a building footprint counts as shaded (arcades, passages; not one over the roof, see `HEADROOM_M`),
  * since the footprint is part of the building's shadow; a hole such as a courtyard does not.
  * A zero-length segment counts as 1 if its point is in shadow, else 0.
  * With the sun down the whole segment is in shade, so the result is 1.

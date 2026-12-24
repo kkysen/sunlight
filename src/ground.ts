@@ -1,9 +1,10 @@
 import type { Building } from "./buildings";
+import { decksAt, type DeckData } from "./decks";
 import { CELL_UNITS, type Ground, type TerrainField } from "./terrainTiles";
-import { TileBuilding, type DecodedTile } from "./tiles";
+import { gridToLat, gridToLng, TileBuilding, type DecodedTile } from "./tiles";
 import { type DecodedTreeTile } from "./treeTiles";
 import { latToGrid, lngToGrid, type WalkGraph } from "./walkGraph";
-import { WALK_FLAGS } from "./walkTiles";
+import { KIND_MASK, WALK_FLAGS, WALK_KINDS } from "./walkTiles";
 
 /**
  * Ground heights, in meters above NAVD88, under buildings, trees, and walks.
@@ -141,6 +142,31 @@ export function heightAlong(profile: EdgeProfile, distanceM: number): number {
 }
 
 /**
+ * Steepest a bridge's path climbs to a deck over it that it's on, with some meters for what the heights are off by:
+ * a path on a low bridge can pass under a highway's deck, whose height isn't its own.
+ */
+const MAX_DECK_GRADE = 0.12;
+const DECK_GRADE_SLACK_M = 2;
+
+/** A deck whose surface is less than this over a path, in meters, leaves no room to walk under it, so the path is on it. */
+const MIN_UNDERPASS_M = 4;
+
+/**
+ * A path mapped as a bridge is taken to be on a road's deck up to this far over it, in meters.
+ * Beside a street over a cutting, the terrain already dips into it. Of the walks this puts on a deck in three sample areas,
+ * OpenStreetMap has a higher bridge over about one meter in 13, which really is under it.
+ */
+const MAX_BRIDGE_RISE_M = 10;
+
+/** How often a deck's height is read along a bridge's edge, in meters. */
+const DECK_SAMPLE_M = 8;
+
+/** Whether a path can be on a deck this much over where it was a distance away; not if that is `NaN`. */
+function withinGrade(climbM: number, distanceM: number, slackM = MIN_UNDERPASS_M): boolean {
+  return Math.abs(climbM) <= Math.max(slackM, MAX_DECK_GRADE * distanceM + DECK_GRADE_SLACK_M);
+}
+
+/**
  * The ground along a walking graph's nodes and edges.
  * A non-bridge node is at the terrain.
  * A bridge takes no height from the terrain below it (a river reads down to -15 m):
@@ -148,6 +174,9 @@ export function heightAlong(profile: EdgeProfile, distanceM: number): number {
  * and every other node of the chain gets a height linear in walked distance between the two ends that bracket it
  * (its nearest end on each side, found without walking through another end),
  * or the nearest end's height when the chain has only one known end (it is cut by the graph's border).
+ * With `decks`, a node on one is at the deck's surveyed height instead, when stairs or an elevator lead to it,
+ * or the path could climb there from its nearest end, or from another node on a deck (see `followDecks`),
+ * and the rest of the chain is linear between those and the ends.
  * A chain with no end on known terrain, and a node whose terrain is unknown, are `NaN`.
  * Tunnel, covered, and indoor edges are always shaded, so their height is never used (they get the terrain's, as any edge).
  *
@@ -157,7 +186,10 @@ export function heightAlong(profile: EdgeProfile, distanceM: number): number {
  * An edge's profile is made the first time it is asked for.
  */
 export class WalkGround {
+  /** Heights of the nodes of bridges and their approaches. */
   private readonly bridgeNodes = new Map<number, number>();
+  /** Edges between nodes on decks, or from one down to the ground, `bridge` or not. */
+  private readonly onDeckEdges = new Set<number>();
   private readonly profiles = new Map<number, EdgeProfile>();
   readonly nodeCount: number;
   readonly edgeCount: number;
@@ -165,6 +197,7 @@ export class WalkGround {
   constructor(
     private readonly graph: WalkGraph,
     private readonly terrain: TerrainField,
+    readonly decks: DeckData | null = null,
   ) {
     this.nodeCount = graph.nodeX.length;
     this.edgeCount = graph.edgeA.length;
@@ -186,7 +219,7 @@ export class WalkGround {
     let profile = this.profiles.get(edge);
     if (profile === undefined) {
       const flags = this.graph.edgeFlags[edge] ?? 0;
-      profile = (flags & WALK_FLAGS.bridge) !== 0 ? this.bridgeProfile(edge) : this.terrainProfile(edge);
+      profile = (flags & WALK_FLAGS.bridge) !== 0 || this.onDeckEdges.has(edge) ? this.bridgeProfile(edge) : this.terrainProfile(edge);
       this.profiles.set(edge, profile);
     }
     return profile;
@@ -225,6 +258,48 @@ export class WalkGround {
     return (this.graph.adjacency[node] ?? []).some((e) => !this.isBridge(e));
   }
 
+  private isStairs(edge: number): boolean {
+    const kind = (this.graph.edgeFlags[edge] ?? 0) & KIND_MASK;
+    return kind === WALK_KINDS.steps || kind === WALK_KINDS.elevator;
+  }
+
+  /**
+   * Whether stairs or an elevator lead to a node of a bridge, so the terrain there can be far below it.
+   * Not the foot of stairs that are mapped as `bridge` themselves.
+   */
+  private reachedByStairs(node: number): boolean {
+    return this.onBridge(node) && (this.graph.adjacency[node] ?? []).some((e) => this.isStairs(e));
+  }
+
+  /** {@link deckOver} a node. */
+  private deckHeight(node: number, nearM: number, distanceM: number, onBridge: boolean, slackM = MIN_UNDERPASS_M): number {
+    return this.deckOver(this.graph.nodeX[node] ?? 0, this.graph.nodeY[node] ?? 0, nearM, distanceM, onBridge, slackM);
+  }
+
+  /**
+   * The height of the deck a path is on at a grid point, `NaN` for none, when it was at `nearM` this far away:
+   * for a path `onBridge`, any footbridge there, whose height may only be a guess, and else a deck within its grade or `slackM`.
+   * Of several, the nearest in height.
+   */
+  private deckOver(X: number, Y: number, nearM: number, distanceM: number, onBridge: boolean, slackM: number): number {
+    let bestM = NaN;
+    let bestFoot = false;
+    for (const { kind, topM } of this.decks === null ? [] : decksAt(this.decks, gridToLng(X), gridToLat(Y))) {
+      const foot = onBridge && kind === "foot";
+      if ((foot || withinGrade(topM - nearM, distanceM, slackM))
+        && (Number.isNaN(bestM) || (foot === bestFoot ? Math.abs(topM - nearM) < Math.abs(bestM - nearM) : foot))) {
+        bestM = topM;
+        bestFoot = foot;
+      }
+    }
+    return bestM;
+  }
+
+  /** Whether a node is on a bridge by more than stairs. */
+  private onBridge(node: number): boolean {
+    return (this.graph.adjacency[node] ?? []).some((e) => this.isBridge(e) && !this.isStairs(e));
+  }
+
   private interpolateBridges(): void {
     const { graph } = this;
     const nodes = new Set<number>();
@@ -234,12 +309,119 @@ export class WalkGround {
         nodes.add(graph.edgeB[e] ?? 0);
       }
     }
+    /** Nodes known to be on a deck. */
+    const onDeck: number[] = [];
     for (const node of nodes) {
-      if (this.isEnd(node)) {
-        this.bridgeNodes.set(node, this.terrainAt(node));
+      const groundM = this.terrainAt(node);
+      // Stairs can climb to any deck: the lowest there, so the nearest from far below.
+      const deckM = this.reachedByStairs(node)
+        ? this.deckHeight(node, -1000, Infinity, true)
+        : this.isEnd(node) ? this.deckHeight(node, groundM, 0, this.onBridge(node)) : NaN;
+      if (!Number.isNaN(deckM)) {
+        this.bridgeNodes.set(node, deckM);
+        onDeck.push(node);
+      } else if (this.isEnd(node)) {
+        this.bridgeNodes.set(node, groundM);
       }
     }
-    // Per node of a bridge chain, the walked distance to every end that reaches it.
+    if (this.decks !== null) {
+      const found: Array<[number, number]> = [];
+      for (const [node, [first]] of this.nearestKnown()) {
+        if (first !== undefined && !this.bridgeNodes.has(node)) {
+          found.push([node, this.deckHeight(node, this.bridgeNodes.get(first.end) as number, first.distanceM, this.onBridge(node))]);
+        }
+      }
+      for (const [node, deckM] of found) {
+        if (!Number.isNaN(deckM)) {
+          this.bridgeNodes.set(node, deckM);
+          onDeck.push(node);
+        }
+      }
+      this.followDecks(onDeck);
+      // Less sure, so not followed on to other nodes.
+      for (const node of nodes) {
+        this.raiseOntoDeck(node);
+      }
+    }
+    const nearest = this.nearestKnown();
+    for (const node of nodes) {
+      if (this.bridgeNodes.has(node)) {
+        continue;
+      }
+      const [first, second] = nearest.get(node) ?? [];
+      if (first === undefined) {
+        this.bridgeNodes.set(node, NaN);
+        continue;
+      }
+      const h1 = this.bridgeNodes.get(first.end) as number;
+      if (second === undefined || first.distanceM + second.distanceM === 0) {
+        this.bridgeNodes.set(node, h1);
+      } else {
+        const h2 = this.bridgeNodes.get(second.end) as number;
+        this.bridgeNodes.set(node, (h1 * second.distanceM + h2 * first.distanceM) / (first.distanceM + second.distanceM));
+      }
+      this.raiseOntoDeck(node);
+    }
+  }
+
+  /** Put a bridge's node of known height on a deck up to {@link MAX_BRIDGE_RISE_M} over it. */
+  private raiseOntoDeck(node: number): void {
+    const heightM = this.bridgeNodes.get(node);
+    if (heightM !== undefined && this.onBridge(node)) {
+      const deckM = this.deckHeight(node, heightM, 0, true, MAX_BRIDGE_RISE_M);
+      if (deckM > heightM) {
+        this.bridgeNodes.set(node, deckM);
+      }
+    }
+  }
+
+  /**
+   * Put on their decks all the nodes a walk from those in `onDeck` reaches without leaving the decks or taking stairs,
+   * among them a bridge's ends and the approaches past them that aren't mapped as `bridge`.
+   * A deck's data stops where it meets the ground, so this never goes on to the street beneath.
+   * It goes on over gaps in the data only along a bridge.
+   */
+  private followDecks(onDeck: number[]): void {
+    const { graph } = this;
+    const reached = new Set(onDeck);
+    // The last deck's height, and the distance walked since, over a gap.
+    const pending = onDeck.map((node) => ({ node, heightM: this.bridgeNodes.get(node) as number, gapM: 0 }));
+    for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+      const { node, heightM, gapM } = next;
+      for (const e of graph.adjacency[node] ?? []) {
+        if (this.isStairs(e) || ((graph.edgeFlags[e] ?? 0) & WALK_FLAGS.tunnel) !== 0) {
+          continue;
+        }
+        const other = (graph.edgeA[e] ?? 0) === node ? (graph.edgeB[e] ?? 0) : (graph.edgeA[e] ?? 0);
+        const lengthM = gapM + (graph.edgeLengthM[e] ?? 0);
+        const deckM = this.deckHeight(other, heightM, lengthM, false);
+        if (!Number.isNaN(deckM)) {
+          this.onDeckEdges.add(e);
+          if (!reached.has(other)) {
+            reached.add(other);
+            this.bridgeNodes.set(other, deckM);
+            pending.push({ node: other, heightM: deckM, gapM: 0 });
+          }
+        } else if (this.isBridge(e) && !this.isEnd(other)) {
+          if (!reached.has(other)) {
+            reached.add(other);
+            pending.push({ node: other, heightM, gapM: lengthM });
+          }
+        } else if (gapM === 0 && this.bareGround(other) && withinGrade(this.terrainAt(other) - heightM, lengthM)) {
+          // Down the last of a ramp to the ground.
+          this.onDeckEdges.add(e);
+        }
+      }
+    }
+  }
+
+  /** Whether there is no deck over a node. */
+  private bareGround(node: number): boolean {
+    return this.decks === null || decksAt(this.decks, gridToLng(this.graph.nodeX[node] ?? 0), gridToLat(this.graph.nodeY[node] ?? 0)).length === 0;
+  }
+
+  /** Per node of a bridge chain, its two nearest nodes of known height, nearest first, with the walked distance to each. */
+  private nearestKnown(): Map<number, Array<{ end: number; distanceM: number }>> {
     const nearest = new Map<number, Array<{ end: number; distanceM: number }>>();
     for (const [node, height] of this.bridgeNodes) {
       if (Number.isNaN(height)) {
@@ -254,23 +436,10 @@ export class WalkGround {
         list.push({ end: node, distanceM });
       }
     }
-    for (const node of nodes) {
-      if (this.bridgeNodes.has(node)) {
-        continue;
-      }
-      const [first, second] = (nearest.get(node) ?? []).sort((a, b) => a.distanceM - b.distanceM);
-      if (first === undefined) {
-        this.bridgeNodes.set(node, NaN);
-        continue;
-      }
-      const h1 = this.bridgeNodes.get(first.end) as number;
-      if (second === undefined || first.distanceM + second.distanceM === 0) {
-        this.bridgeNodes.set(node, h1);
-        continue;
-      }
-      const h2 = this.bridgeNodes.get(second.end) as number;
-      this.bridgeNodes.set(node, (h1 * second.distanceM + h2 * first.distanceM) / (first.distanceM + second.distanceM));
+    for (const list of nearest.values()) {
+      list.sort((a, b) => a.distanceM - b.distanceM);
     }
+    return nearest;
   }
 
   /**
@@ -313,7 +482,40 @@ export class WalkGround {
     const a = this.nodeHeightM(this.graph.edgeA[edge] ?? 0);
     const b = this.nodeHeightM(this.graph.edgeB[edge] ?? 0);
     const heights = Number.isNaN(a) || Number.isNaN(b) ? [NaN, NaN] : [a, b];
-    return { distanceM: Float32Array.of(0, lengthM), heightM: Float32Array.from(heights) };
+    const straight = { distanceM: Float32Array.of(0, lengthM), heightM: Float32Array.from(heights) };
+    if (this.decks === null || Number.isNaN(heights[0])) {
+      return straight;
+    }
+    // A deck rises between its ends: follow it wherever the path could have climbed to it from the nearer end.
+    const points = this.graph.edgeGeometry[edge] ?? [];
+    let units = 0;
+    for (let i = 2; i < points.length; i += 2) {
+      units += Math.hypot((points[i] ?? 0) - (points[i - 2] ?? 0), (points[i + 1] ?? 0) - (points[i - 1] ?? 0));
+    }
+    const distanceM = [0];
+    const heightM = [a];
+    let followed = false;
+    let before = 0;
+    for (let i = 2; i < points.length; i += 2) {
+      const [x0 = 0, y0 = 0, x1 = 0, y1 = 0] = [points[i - 2], points[i - 1], points[i], points[i + 1]];
+      const segmentM = units === 0 ? 0 : (Math.hypot(x1 - x0, y1 - y0) / units) * lengthM;
+      const count = Math.ceil(segmentM / DECK_SAMPLE_M);
+      for (let k = 0; k < count; k++) {
+        const w = (k + 0.5) / count;
+        const d = before + w * segmentM;
+        const straightM = a + ((b - a) * d) / lengthM;
+        const deckM = this.deckOver(x0 + w * (x1 - x0), y0 + w * (y1 - y0), straightM, Math.min(d, lengthM - d),
+          !this.isStairs(edge), this.isBridge(edge) && !this.isStairs(edge) ? MAX_BRIDGE_RISE_M : MIN_UNDERPASS_M);
+        const onDeck = !Number.isNaN(deckM);
+        followed ||= onDeck;
+        distanceM.push(d);
+        heightM.push(onDeck ? deckM : straightM);
+      }
+      before += segmentM;
+    }
+    distanceM.push(lengthM);
+    heightM.push(b);
+    return followed ? { distanceM: Float32Array.from(distanceM), heightM: Float32Array.from(heightM) } : straight;
   }
 
   /**
@@ -525,18 +727,18 @@ export function bridgeChainNodes(graph: WalkGraph, edges: readonly number[]): nu
 const walkGroundCache = new WeakMap<WalkGraph, WeakMap<TerrainField, WalkGround>>();
 
 /**
- * The ground along `graph` for `terrain`, kept per graph and terrain field,
+ * The ground along `graph` for `terrain` and `decks`, kept per graph and terrain field,
  * made again when nodes or edges were added since (as `addEndpoints` does).
  */
-export function walkGroundFor(graph: WalkGraph, terrain: TerrainField): WalkGround {
+export function walkGroundFor(graph: WalkGraph, terrain: TerrainField, decks: DeckData | null = null): WalkGround {
   let byTerrain = walkGroundCache.get(graph);
   if (byTerrain === undefined) {
     byTerrain = new WeakMap();
     walkGroundCache.set(graph, byTerrain);
   }
   let ground = byTerrain.get(terrain);
-  if (ground === undefined || ground.nodeCount !== graph.nodeX.length || ground.edgeCount !== graph.edgeA.length) {
-    ground = new WalkGround(graph, terrain);
+  if (ground === undefined || ground.nodeCount !== graph.nodeX.length || ground.edgeCount !== graph.edgeA.length || ground.decks !== decks) {
+    ground = new WalkGround(graph, terrain, decks);
     byTerrain.set(terrain, ground);
   }
   return ground;

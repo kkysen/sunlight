@@ -1,6 +1,6 @@
 import type { Building } from "./buildings";
 import type { MetricPoint } from "./projection";
-import { shadowDirection, shadowOffset } from "./shadow";
+import { HEADROOM_M, shadowDirection, shadowOffset } from "./shadow";
 import type { SunPosition } from "./sun";
 import { projection } from "./testBuildings";
 
@@ -155,7 +155,7 @@ export function pointInPrismShadow(
   sun: SunPosition,
   maxShadowLengthM: number,
 ): boolean {
-  if (insideRings(p[0], p[1], prism.rings)) {
+  if (z <= prism.roofM - HEADROOM_M && insideRings(p[0], p[1], prism.rings)) {
     return true;
   }
   const [dx, dy] = shadowDirection(sun);

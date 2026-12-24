@@ -7,8 +7,8 @@ export function shadeAt({ positions, indices, ranges }: ShadowMesh, x: number, y
   const side = (p: number, q: number): number =>
     (at(2 * q) - at(2 * p)) * (y - at(2 * p + 1)) - (at(2 * q + 1) - at(2 * p + 1)) * (x - at(2 * p));
   let darkest = 0;
-  for (const { shade, start, count } of ranges) {
-    for (let i = start; shade > darkest && i < start + count; i += 3) {
+  for (const { shade, start, count, replaces } of ranges) {
+    for (let i = start; (replaces || shade > darkest) && i < start + count; i += 3) {
       const [a = 0, b = 0, c = 0] = [indices[i], indices[i + 1], indices[i + 2]];
       const ab = side(a, b);
       const bc = side(b, c);
