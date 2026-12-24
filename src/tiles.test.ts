@@ -9,7 +9,8 @@ import {
 } from "./tiles";
 import type { Building } from "./buildings";
 import { readLocal } from "./localTiles";
-import { buildingFootprint, buildingShadows, mergedShadow, projectionFor, type FootprintCache } from "./shadow";
+import { buildingFootprint, buildingShadows, projectionFor, type FootprintCache } from "./shadow";
+import { shadowMesh } from "./shadowMesh";
 import { encode, svarint, varint } from "./testTiles";
 
 const TX = 9650;
@@ -120,15 +121,13 @@ describe("TileBuilding", () => {
     expect(otherShadows?.[0]?.pieces[0]).not.toBe(first?.[0]?.pieces[0]);
   });
 
-  it("has the same footprints and drawn shadows as plain buildings with its rings", () => {
+  it("has the same footprints as plain buildings with its rings", () => {
     const views = tile.allBuildings();
     const plain = views.map((b): Building => ({ rings: b.rings, heightM: b.heightM }));
     const projection = projectionFor(plain, {});
     expect(projectionFor(views, {}).refLng).toBe(projection.refLng);
     expect(projectionFor(views, {}).refLat).toBe(projection.refLat);
     expect(views.map((b) => buildingFootprint(b, projection))).toEqual(plain.map((b) => buildingFootprint(b, projection)));
-    const sun = { azimuthDeg: 200, altitudeDeg: 30 };
-    expect(mergedShadow(views, sun)).toEqual(mergedShadow(plain, sun));
   });
 });
 
@@ -199,8 +198,12 @@ describe("a real tile", () => {
     }
     const views = decodeTile(bytes).allBuildings().slice(0, 200);
     const plain = views.map((b): Building => ({ rings: b.rings, heightM: b.heightM }));
+    const { refLng, refLat } = projectionFor(plain, {});
+    const scene = {
+      trees: [], date: new Date(0), field: null, area: { west: refLng, south: refLat, east: refLng, north: refLat }, maxShadowLengthM: 1000,
+    };
     for (const sun of [{ azimuthDeg: 200, altitudeDeg: 30 }, { azimuthDeg: 260, altitudeDeg: 8 }]) {
-      expect(mergedShadow(views, sun, { maxShadowLengthM: 1000 })).toEqual(mergedShadow(plain, sun, { maxShadowLengthM: 1000 }));
+      expect(shadowMesh({ ...scene, buildings: views, sun }, 1)).toEqual(shadowMesh({ ...scene, buildings: plain, sun }, 1));
     }
   });
 });

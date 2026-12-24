@@ -1,4 +1,3 @@
-import { union } from "polygon-clipping";
 import type { Building } from "./buildings";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import { isSunUp, type SunPosition } from "./sun";
@@ -6,9 +5,6 @@ import { TileBuilding, type DecodedTile } from "./tiles";
 
 /** A ring of local-meter points, not closed (the last point is not a repeat of the first). */
 export type MetricRing = MetricPoint[];
-
-/** GeoJSON-ready MultiPolygon coordinates: polygons of rings of `[lng, lat]`. */
-export type MultiPolygonCoordinates = Array<Array<Array<[lng: number, lat: number]>>>;
 
 /**
  * Default cap on the length of a single shadow, in meters.
@@ -29,8 +25,6 @@ export interface ShadowOptions {
    * Only needs to be near the buildings (within a few kilometers).
    */
   reference?: { lng: number; lat: number };
-  /** For drawing: cut the shadows off at this box, since the union of the parts out of view is wasted work. */
-  clip?: { west: number; south: number; east: number; north: number };
 }
 
 /** One convex-or-not piece of a building's shadow; the shadow is the union of its pieces. */
@@ -61,11 +55,6 @@ export interface BuildingShadow {
   maxX: number;
   maxY: number;
 }
-
-/** Shadow of everything, or the shadow polygons. */
-export type MergedShadow =
-  | { allShade: true }
-  | { allShade: false; polygons: MultiPolygonCoordinates };
 
 /** Whether the sun is above the horizon, so buildings cast shadows at all (defined in `src/sun.ts`). */
 export { isSunUp };
@@ -504,63 +493,6 @@ export function twiceArea(ring: MetricRing): number {
   return twice;
 }
 
-/** Where the top of the wall from `a` to `b` casts its shadow: a line from `a`'s to `b`'s, with both ends. */
-export type CastWall = (a: MetricPoint, b: MetricPoint) => MetricPoint[];
-
-/**
- * A building's shadow for drawing, as few polygons as cover it, since their union is most of the work of drawing:
- * each run of walls facing away from the sun, `(dx, dy)`, makes one polygon out to where `castWall` puts its top.
- * With just one such run and no courtyard, it's moved out in the footprint itself, which leaves one polygon in all.
- * (The other walls add nothing: their shadow first falls on the building, and leaves it through these.)
- * A ring that crosses itself has no one side indoors, so part of its shadow can be left out;
- * comparing about 14,200 real buildings with every wall swept found none that did.
- */
-export function shadowOutlines(footprint: ShadowPiece, [dx, dy]: MetricPoint, castWall: CastWall): MetricRing[][] {
-  const outlines: MetricRing[][] = [];
-  const { rings } = footprint;
-  for (const [r, ring] of rings.entries()) {
-    const n = ring.length;
-    // With the building on the left, so that one side of every wall is known to be outdoors.
-    const forward = (twiceArea(ring) > 0) === (r === 0);
-    const at = (i: number): MetricPoint => ring[(((forward ? i : -i) % n) + n) % n] as MetricPoint;
-    const facesAway = (i: number): boolean => {
-      const a = at(i % n);
-      const b = at((i + 1) % n);
-      return (b[0] - a[0]) * dy - (b[1] - a[1]) * dx < 0;
-    };
-    const starts: number[] = [];
-    for (let i = 0; i < n; i++) {
-      if (facesAway(i) && !facesAway(i + n - 1)) {
-        starts.push(i);
-      }
-    }
-    for (const start of starts) {
-      let end = start;
-      const cast: MetricRing = [];
-      while (facesAway(end)) {
-        for (const point of castWall(at(end), at(end + 1))) {
-          pushDistinct(cast, point);
-        }
-        end++;
-      }
-      if (rings.length === 1 && starts.length === 1) {
-        // From the run's start out along its shadow, back at its end, and around the walls facing the sun.
-        const outline: MetricRing = [at(start), ...cast];
-        for (let i = end; i < start + n; i++) {
-          outline.push(at(i));
-        }
-        return [[outline]];
-      }
-      const run: MetricRing = [];
-      for (let i = end; i >= start; i--) {
-        run.push(at(i));
-      }
-      outlines.push([[...run, ...cast]]);
-    }
-  }
-  return [rings, ...outlines];
-}
-
 /** Projection centered on the buildings' bounding box, unless the options pin a reference. */
 export function projectionFor(buildings: readonly Building[], options: ShadowOptions): LocalProjection {
   if (options.reference !== undefined) {
@@ -653,146 +585,4 @@ export function buildingShadows(
     }
   }
   return shadows;
-}
-
-/**
- * Snap to a 1 mm grid before the union.
- * Float noise from the lng/lat round trip leaves nearly coincident vertices and edges,
- * which `polygon-clipping` can fail on ("Unable to complete output ring").
- */
-export function snap([x, y]: MetricPoint): [number, number] {
-  return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
-}
-
-export type PolygonClippingPolygon = Array<Array<[number, number]>>;
-
-/**
- * `union`, but for a group it fails on ("Unable to complete output ring"), which float error in nearly parallel edges can cause:
- * then in halves, and two polygons it can't union even so are left as they are, overlapping.
- */
-export function safeUnion(polygons: PolygonClippingPolygon[], unite: typeof union = union): PolygonClippingPolygon[] {
-  const [first, ...rest] = polygons;
-  if (first === undefined) {
-    return [];
-  }
-  try {
-    return unite(first, ...rest);
-  } catch (error) {
-    if (polygons.length === 1) {
-      console.warn("a shadow polygon couldn't be cleaned up", error);
-      // Closed, as `union` returns its rings.
-      return [first.map((ring) => [...ring, ...ring.slice(0, 1)])];
-    }
-    const half = polygons.length >> 1;
-    const halves = [safeUnion(polygons.slice(0, half), unite), safeUnion(polygons.slice(half), unite)] as const;
-    try {
-      return unite(halves[0], halves[1]);
-    } catch {
-      return halves.flat();
-    }
-  }
-}
-
-const UNION_CHUNK = 200;
-const UNION_FAN_IN = 8;
-
-/**
- * Union many polygons.
- * `polygon-clipping` takes its inputs as arguments, so they go in chunks:
- * first plain polygons, then the (internally disjoint) results of earlier unions.
- */
-export function unionAll(polygons: PolygonClippingPolygon[]): PolygonClippingPolygon[] {
-  let groups: PolygonClippingPolygon[][] = [];
-  for (let i = 0; i < polygons.length; i += UNION_CHUNK) {
-    groups.push(safeUnion(polygons.slice(i, i + UNION_CHUNK)));
-  }
-  while (groups.length > 1) {
-    const next: PolygonClippingPolygon[][] = [];
-    for (let i = 0; i < groups.length; i += UNION_FAN_IN) {
-      next.push(safeUnion(groups.slice(i, i + UNION_FAN_IN).flat()));
-    }
-    groups = next;
-  }
-  return groups[0] ?? [];
-}
-
-/**
- * Merged (unioned) shadows of many buildings, as `[lng, lat]` polygons ready for a GeoJSON
- * MultiPolygon, for drawing. Building footprints are included, since they are covered too.
- * When the sun is at or below the horizon everything is in shade, so no polygons are returned.
- */
-export function mergedShadow(
-  buildings: readonly Building[],
-  sun: SunPosition,
-  options: ShadowOptions = {},
-): MergedShadow {
-  if (!isSunUp(sun)) {
-    return { allShade: true };
-  }
-  const projection = projectionFor(buildings, options);
-  const outlines: MetricRing[][] = [];
-  for (const building of buildings) {
-    const footprint = buildingFootprint(building, projection);
-    if (footprint !== null) {
-      const offset = shadowOffset(building.heightM, sun, options.maxShadowLengthM);
-      const [dx, dy] = offset;
-      outlines.push(...shadowOutlines(footprint, offset, (a, b) => [[a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy]]));
-    }
-  }
-  return { allShade: false, polygons: mergeOutlines(outlines, projection, options.clip) };
-}
-
-/** Cut a ring to the side of a line across `axis` (0 for x, 1 for y) at `at` where `sign` times the coordinate is less. */
-function cutRing(ring: MetricRing, axis: 0 | 1, at: number, sign: 1 | -1): MetricRing {
-  const kept: MetricRing = [];
-  let a = ring[ring.length - 1];
-  for (const b of ring) {
-    if (a !== undefined) {
-      const da = sign * (a[axis] - at);
-      const db = sign * (b[axis] - at);
-      if (da * db < 0) {
-        const other = a[1 - axis] as number;
-        const crossing = other + (da / (da - db)) * ((b[1 - axis] as number) - other);
-        kept.push(axis === 0 ? [at, crossing] : [crossing, at]);
-      }
-      if (db <= 0) {
-        kept.push(b);
-      }
-    }
-    a = b;
-  }
-  return kept;
-}
-
-/**
- * Union polygons in local meters, cut off at the box `clip` if there is one, as `[lng, lat]` polygons.
- * A polygon that leaves the box more than once keeps edges along its side in between, which enclose nothing.
- */
-export function mergeOutlines(
-  outlines: readonly MetricRing[][],
-  projection: LocalProjection,
-  clip?: ShadowOptions["clip"],
-): MultiPolygonCoordinates {
-  const polygons: PolygonClippingPolygon[] = [];
-  const [minX, minY] = clip === undefined ? [-Infinity, -Infinity] : projection.project(clip.west, clip.south);
-  const [maxX, maxY] = clip === undefined ? [Infinity, Infinity] : projection.project(clip.east, clip.north);
-  for (const rings of outlines) {
-    const box = makePiece(rings);
-    if (box.minX >= maxX || box.maxX <= minX || box.minY >= maxY || box.maxY <= minY) {
-      continue;
-    }
-    const cut = (ring: MetricRing): MetricRing => {
-      let left = ring;
-      left = box.minX < minX ? cutRing(left, 0, minX, -1) : left;
-      left = box.maxX > maxX ? cutRing(left, 0, maxX, 1) : left;
-      left = box.minY < minY ? cutRing(left, 1, minY, -1) : left;
-      return box.maxY > maxY ? cutRing(left, 1, maxY, 1) : left;
-    };
-    const [outer, ...holes] = rings.map(cut).map((ring) => ring.map(snap));
-    if (outer !== undefined && outer.length >= 3) {
-      polygons.push([outer, ...holes.filter((hole) => hole.length >= 3)]);
-    }
-  }
-  const merged = polygons.length === 0 ? [] : unionAll(polygons);
-  return merged.map((polygon) => polygon.map((ring) => ring.map(([x, y]) => projection.unproject(x, y))));
 }

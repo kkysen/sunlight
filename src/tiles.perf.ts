@@ -1,6 +1,5 @@
 import { describe, it } from "vitest";
 import { readLocal } from "./localTiles";
-import { mergedShadow } from "./shadow";
 import { buildingsReaching, parseManifest, tilesReaching, type Bounds } from "./tileSource";
 import { decodeTile, gridToLat, gridToLng, TILE_UNITS, type DecodedTile } from "./tiles";
 
@@ -19,8 +18,8 @@ function phoneView(lng: number, lat: number, zoom: number): Bounds {
   return { west: lng - dLng, south: lat - dLat, east: lng + dLng, north: lat + dLat };
 }
 
-describe("tile shadow performance", () => {
-  it("times decoding and merging real tiles (informational, skipped without local tiles)",
+describe("tile performance", () => {
+  it("times decoding and filtering real tiles (informational, skipped without local tiles)",
     async (context) => {
       const manifestBytes = await readLocal("manifest.json");
       if (manifestBytes === null) {
@@ -72,17 +71,12 @@ describe("tile shadow performance", () => {
               tiles.push(tile);
             }
           }
-          let start = performance.now();
+          const start = performance.now();
           const buildings = buildingsReaching(tiles, view, sun, MAX_SHADOW_M);
           const filterMs = performance.now() - start;
-          start = performance.now();
-          const merged = mergedShadow(buildings, sun, { maxShadowLengthM: MAX_SHADOW_M });
-          const mergeMs = performance.now() - start;
-          const polygons = merged.allShade ? 0 : merged.polygons.length;
           console.log(
             `${name}, z${zoom}, altitude ${altitudeDeg}: ${tiles.length} tiles, `
-            + `${buildings.length} buildings, filter ${filterMs.toFixed(1)} ms, `
-            + `mergedShadow ${mergeMs.toFixed(0)} ms, ${polygons} polygons`,
+            + `${buildings.length} buildings, filter ${filterMs.toFixed(1)} ms`,
           );
         }
       }

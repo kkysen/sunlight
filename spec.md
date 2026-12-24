@@ -236,25 +236,17 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   from MODIS land-surface phenology at five tree-lined NYC neighborhoods
   and USA National Phenology Network observations of NYC's street-tree genera.
   Evergreens block 95% all year.
-- **For drawing:** `mergedShadow` unions many buildings' shadows with `polygon-clipping`
-  into GeoJSON MultiPolygon coordinates (snapped to 1 mm first, for robustness).
-  The union is most of the work, so `shadowOutlines` makes one polygon of each run of walls facing away from the sun,
-  or of the whole building when it has one such run and no courtyard, and `clip` cuts them off at the view before the union.
-  `polygon-clipping` still fails on some groups of nearly parallel edges ("Unable to complete output ring");
-  `safeUnion` then unions the group in halves, and at worst leaves two results overlapping, which draws a little darker.
-- **For drawing, on the terrain** (`src/landedShadow.ts`): the map draws the shadows routing computes, where they land.
+- **For drawing** (`src/shadowMesh.ts`, `src/landedShadow.ts`): on the terrain, the map draws the shadows routing computes, where they land.
   Each wall's shadow ends where the rays past its top meet the ground (`TerrainShadow.landingM`):
   at the wall's corners, every 15 m or less between them, and closer (halving spans over 3.6 m) where the ground bends the line,
   keeping only the points that move it more than 1 m.
   A tree's 12 corners each move along the shadow to where their ray, from where it grazes the crown, meets the ground.
   The hills' own shadow is sampled every 7 m over the view and traced into outlines placed within about 0.2 m,
-  then simplified by 1 m, leaving out patches under 50 m²; it's merged with the buildings' and drawn as one.
+  then simplified by 1 m, leaving out patches under 50 m²; it's drawn in the same shade as the buildings'.
   Where a ridge rises out of a building's shadow, the building's shadow stops there, and the ground behind is in the ridge's.
   A building or tree on unknown ground casts its flat shadow.
   Bridges aren't treated apart: shadows are drawn on the ground or water under them, but routing shades a deck at its own height.
-  On the terrain an update costs 0% to about 50% more than on flat ground, the most at a low sun in hilly Inwood and Morningside,
-  where hills shade more and longer shadows bring in more buildings
-  (`src/landedShadow.perf.ts`).
+  Working out where shadows land is most of an update's work (`src/shadowMesh.perf.ts`), which is why wider views are drawn as on flat ground.
   Tests compare the drawn shadow with `createShadowIndex`'s at random points over 2.5 m from an edge:
   all agree on rolling ground, and over 99.5% in Morningside.
 - **For routing** (`src/shadowIndex.ts`):
@@ -310,10 +302,7 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
 - **Tests:** rectangles, an L, a U, a courtyard, and a star under several suns,
   checked against a brute-force point-sampling reference (`src/shadowReference.ts`).
 - **Speed** (`bun run perf`), for 5,000 buildings:
-  index in about 35 ms, `shadedFraction` for 10,000 segments in about 90 ms,
-  `mergedShadow` in about 650 ms.
-  Tree shadows for a phone-sized zoom-15 view (`src/treeShadow.perf.ts`):
-  about 60 ms for Midtown's 1,100 trees, 170 ms for Flushing's 2,500, and 450 ms for Park Slope's 4,700.
+  index in about 35 ms, `shadedFraction` for 10,000 segments in about 90 ms.
 
 ## Building data
 

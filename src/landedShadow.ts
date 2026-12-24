@@ -1,26 +1,8 @@
 import { xor } from "polygon-clipping";
-import type { Building } from "./buildings";
-import { buildingBaseReader } from "./ground";
 import type { LocalProjection, MetricPoint } from "./projection";
-import {
-  buildingFootprint,
-  DEFAULT_MAX_SHADOW_LENGTH_M,
-  isSunUp,
-  mergeOutlines,
-  projectionFor,
-  shadowDirection,
-  shadowOffset,
-  shadowOutlines,
-  snap,
-  twiceArea,
-  type MergedShadow,
-  type MetricRing,
-  type PolygonClippingPolygon,
-  type ShadowOptions,
-} from "./shadow";
-import type { SunPosition } from "./sun";
-import { TerrainShadow } from "./terrainShadow";
-import { CELL_UNITS, type TerrainField } from "./terrainTiles";
+import { twiceArea, type MetricRing } from "./shadow";
+import type { TerrainShadow } from "./terrainShadow";
+import { CELL_UNITS } from "./terrainTiles";
 import type { Bounds } from "./tileSource";
 import { gridToLat, gridToLng } from "./tiles";
 import { latToGrid, lngToGrid } from "./walkGraph";
@@ -105,14 +87,6 @@ export function wallLandings(a: MetricPoint, b: MetricPoint, reachAt: (x: number
   return kept;
 }
 
-/** Where the top of the wall from `a` to `b` lands, along the unit vector `(dx, dy)` (see {@link wallLandings}). */
-function landedWall(a: MetricPoint, b: MetricPoint, [dx, dy]: MetricPoint, reachAt: (x: number, y: number) => number): MetricPoint[] {
-  return wallLandings(a, b, reachAt).map(({ w, reachM }) => [
-    a[0] + w * (b[0] - a[0]) + reachM * dx,
-    a[1] + w * (b[1] - a[1]) + reachM * dy,
-  ]);
-}
-
 /** Drop the points of `ring` between `from` and `to` that are within {@link TOLERANCE_M} of the line, and push the rest. */
 function simplifyBetween(ring: MetricRing, from: number, to: number, kept: MetricRing): void {
   const [ax, ay] = ring[from] as MetricPoint;
@@ -143,10 +117,18 @@ function simplified(ring: MetricRing): MetricRing {
 }
 
 /**
+ * Snap to a 1 mm grid before combining outlines:
+ * nearly coincident points and edges can make `polygon-clipping` fail ("Unable to complete output ring").
+ */
+function snap([x, y]: MetricPoint): MetricPoint {
+  return [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
+}
+
+/**
  * The hills' own shadow over `area`, in local meters:
  * outlines traced around the shaded points of a grid ("marching squares"), each crossing placed by bisection.
  */
-export function hillShadow(shadow: TerrainShadow, projection: LocalProjection, area: Bounds): PolygonClippingPolygon[] {
+export function hillShadow(shadow: TerrainShadow, projection: LocalProjection, area: Bounds): MetricRing[][] {
   const step = HILL_STEP_UNITS;
   const firstX = Math.floor(lngToGrid(area.west) / step);
   // Grid Y grows southward.
@@ -208,7 +190,7 @@ export function hillShadow(shadow: TerrainShadow, projection: LocalProjection, a
     const at = ((lo + hi) / 2) * step;
     return projection.project(gridToLng(x + (1 - south) * at), gridToLat(y + south * at));
   };
-  const outlines: PolygonClippingPolygon[] = [];
+  const outlines: MetricRing[][] = [];
   for (const start of nextSide.keys()) {
     const ring: MetricRing = [];
     let side: number | undefined = start;
@@ -235,52 +217,8 @@ export function hillShadow(shadow: TerrainShadow, projection: LocalProjection, a
     // What is inside an odd number of outlines is in shadow, which makes holes of the lit patches.
     return xor(first, ...rest);
   } catch (error) {
-    // Like `union`, it may fail on some shapes; the other shadows are still drawn.
+    // It may fail on some shapes; the other shadows are still drawn.
     console.warn("the hills' shadow couldn't be drawn", error);
     return [];
   }
-}
-
-/**
- * `mergedShadow` on the terrain: every building's shadow where it lands, and the hills' own over `area`, in one union.
- */
-export function mergedLandedShadow(
-  buildings: readonly Building[],
-  sun: SunPosition,
-  field: TerrainField,
-  area: Bounds,
-  options: ShadowOptions = {},
-): MergedShadow {
-  if (!isSunUp(sun)) {
-    return { allShade: true };
-  }
-  const maxShadowLengthM = options.maxShadowLengthM ?? DEFAULT_MAX_SHADOW_LENGTH_M;
-  const projection = projectionFor(buildings, {
-    ...options,
-    reference: options.reference ?? { lng: (area.west + area.east) / 2, lat: (area.south + area.north) / 2 },
-  });
-  const shadow = new TerrainShadow(field, sun, maxShadowLengthM, projection);
-  const baseOf = buildingBaseReader(field);
-  const away = shadowDirection(sun);
-  const outlines: MetricRing[][] = [];
-  for (const building of buildings) {
-    const footprint = buildingFootprint(building, projection);
-    if (footprint === null) {
-      continue;
-    }
-    const baseM = baseOf(building);
-    const known = Number.isFinite(baseM);
-    const roofM = baseM + building.heightM;
-    const flatM = Math.hypot(...shadowOffset(building.heightM, sun, maxShadowLengthM));
-    // Flat where the ground under the building isn't known.
-    const reachAt = (x: number, y: number): number => {
-      if (!known) {
-        return flatM;
-      }
-      const [lng, lat] = projection.unproject(x, y);
-      return shadow.landingM(lngToGrid(lng), latToGrid(lat), roofM, maxShadowLengthM, baseM);
-    };
-    outlines.push(...shadowOutlines(footprint, away, (a, b) => landedWall(a, b, away, reachAt)));
-  }
-  return { allShade: false, polygons: mergeOutlines([...outlines, ...hillShadow(shadow, projection, area)], projection, options.clip) };
 }

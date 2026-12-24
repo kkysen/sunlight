@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
-import { mergedShadow } from "./shadow";
 import { random } from "./shadowReference";
 import { createShadowIndex, shadedFraction, type Segment } from "./shadowIndex";
 import type { Ground, GridBox } from "./terrainTiles";
@@ -68,20 +67,14 @@ describe("shadow performance", () => {
     });
     const slopedQueryMs = performance.now() - start;
 
-    start = performance.now();
-    const merged = mergedShadow(buildings, sun, { reference: REF });
-    const mergeMs = performance.now() - start;
-
     console.log(
       `[perf] index of 5000 buildings: ${indexMs.toFixed(0)} ms; ` +
-        `shadedFraction x 10000: ${queryMs.toFixed(0)} ms (mean shaded ${(shaded / segments.length).toFixed(3)}); ` +
-        `mergedShadow of 5000 buildings: ${mergeMs.toFixed(0)} ms`,
+        `shadedFraction x 10000: ${queryMs.toFixed(0)} ms (mean shaded ${(shaded / segments.length).toFixed(3)})`,
     );
     console.log(
       `[perf] on a slope: index of 5000 buildings: ${slopedIndexMs.toFixed(0)} ms; ` +
         `shadedFraction x 10000: ${slopedQueryMs.toFixed(0)} ms (mean shaded ${(slopedShaded / segments.length).toFixed(3)})`,
     );
     expect(shaded / segments.length).toBeGreaterThan(0);
-    expect(merged.allShade).toBe(false);
   });
 });

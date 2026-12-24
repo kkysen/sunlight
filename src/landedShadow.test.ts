@@ -1,19 +1,19 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
-import { mergedLandedShadow } from "./landedShadow";
 import { readLocalData } from "./localTiles";
-import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
+import { createProjection, type MetricPoint } from "./projection";
 import { loadPlanTerrain } from "./routePlanner";
-import type { MergedShadow, MultiPolygonCoordinates } from "./shadow";
 import { createShadowIndex, shadedFractionBetween } from "./shadowIndex";
-import { insideRings, pointUnderCrown, random } from "./shadowReference";
+import { shadowMesh, type ShadowMesh } from "./shadowMesh";
+import { pointUnderCrown, random } from "./shadowReference";
 import { sunPosition, type SunPosition } from "./sun";
 import { TerrainShadow } from "./terrainShadow";
 import { CELL_UNITS, decodeTerrainTile, GROUND_FLOOR_M, loadTerrainData, TerrainField } from "./terrainTiles";
+import { shadeAt } from "./testShadowMesh";
 import { encodeTerrain, terrainGrid } from "./testTerrainTiles";
 import { buildingsForArea, loadBuildingData, type Bounds, type Fetch } from "./tileSource";
 import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
-import { mergedTreeShadows } from "./treeShadow";
+import type { Tree } from "./treeTiles";
 import { latToGrid, lngToGrid, metersPerUnit } from "./walkGraph";
 
 const TX = 9649;
@@ -48,21 +48,18 @@ function box(x0: number, y0: number, x1: number, y1: number, heightM: number, tu
   return { rings: [ring], heightM };
 }
 
-function local(polygons: MultiPolygonCoordinates, to: LocalProjection = projection): MetricPoint[][][] {
-  return polygons.map((polygon) => polygon.map((ring) => ring.map(([lng, lat]) => to.project(lng, lat))));
+/** The shadows drawn over `area` on the terrain, in meters from its middle. */
+function drawn(buildings: readonly Building[], sun: SunPosition, field: TerrainField, area: Bounds, trees: readonly Tree[] = []): ShadowMesh {
+  return shadowMesh({ buildings, trees, sun, date: new Date("2026-07-01T17:00:00Z"), field, area, maxShadowLengthM: 1000 }, 1);
 }
 
-function polygonsOf(merged: MergedShadow): MultiPolygonCoordinates {
-  return merged.allShade ? [] : merged.polygons;
+/** Whether a point is in any shadow drawn. */
+function inside(x: number, y: number, mesh: ShadowMesh): boolean {
+  return shadeAt(mesh, x, y) > 0;
 }
 
-/** Whether a point is inside the polygons. */
-function inside(x: number, y: number, polygons: readonly MetricPoint[][][]): boolean {
-  return polygons.some((rings) => insideRings(x, y, rings));
-}
-
-function mostX(polygons: readonly MetricPoint[][][]): number {
-  return Math.max(...polygons.flat(2).map(([x]) => x));
+function mostX({ positions }: ShadowMesh): number {
+  return positions.reduce((most, x, i) => (i % 2 === 0 ? Math.max(most, x) : most), -Infinity);
 }
 
 /** A sun low in the west, whose shadows run due east. */
@@ -74,26 +71,23 @@ function around(x: number, y: number, marginM: number): MetricPoint[] {
   return Array.from({ length: 8 }, (_, k) => [x + marginM * Math.cos((k * Math.PI) / 4), y + marginM * Math.sin((k * Math.PI) / 4)]);
 }
 
-describe("mergedLandedShadow", () => {
+describe("shadowMesh on terrain", () => {
   const options = { reference: REFERENCE, maxShadowLengthM: 1000 };
 
   it("casts the flat shadow on level ground and on ground that isn't loaded", () => {
     const building = box(-10, -10, 10, 10, 20);
     for (const field of [fieldOf(() => 12), new TerrainField([])]) {
-      const polygons = local(polygonsOf(mergedLandedShadow([building], WEST, field, areaAround(300), options)));
-      expect(polygons).toHaveLength(1);
-      expect(mostX(polygons)).toBeCloseTo(10 + 20 / TAN, 0);
-      expect(polygons[0]?.[0]?.length).toBeLessThanOrEqual(8);
+      const mesh = drawn([building], WEST, field, areaAround(300));
+      expect(mostX(mesh)).toBeCloseTo(10 + 20 / TAN, 0);
     }
   });
 
   it("lands a cliff-top building's shadow, and the cliff's own, on the ground below", () => {
     // The last cell before the edge is level, and the ground drops within the next one.
     const field = fieldOf((x) => (x < CELL_M / 2 ? 25 : 0));
-    const east = mostX(local(polygonsOf(mergedLandedShadow([box(-24, -10, -4, 10, 20)], WEST, field, areaAround(400), options))));
+    const east = mostX(drawn([box(-24, -10, -4, 10, 20)], WEST, field, areaAround(400)));
     expect(Math.abs(east - (-4 + 45 / TAN))).toBeLessThan(0.2);
-    const cliff = local(polygonsOf(mergedLandedShadow([], WEST, field, areaAround(200), options)));
-    expect(cliff).toHaveLength(1);
+    const cliff = drawn([], WEST, field, areaAround(200));
     // The cliff's top edge is at the last sample still 25 m high.
     expect(Math.abs(mostX(cliff) - 25 / TAN)).toBeLessThan(2);
     expect(inside(-10, 0, cliff)).toBe(false);
@@ -101,24 +95,23 @@ describe("mergedLandedShadow", () => {
 
   it("stops a shadow on ground that rises, and casts none where the ground is over the roof", () => {
     const field = fieldOf((x) => Math.max(0, Math.min(x / 2, 60)));
-    const east = mostX(local(polygonsOf(mergedLandedShadow([box(-20, -10, 0, 10, 20)], WEST, field, areaAround(300), options))));
+    const east = mostX(drawn([box(-20, -10, 0, 10, 20)], WEST, field, areaAround(300)));
     expect(Math.abs(east - 20 / (TAN + 0.5))).toBeLessThan(0.3);
   });
 
   it("leaves lit patches as holes in the hills' shadow", () => {
     // A wall of a hill, with a knoll in its shadow whose top is in the sun.
     const field = fieldOf((x, y) => (x < 0 ? 60 : Math.max(0, 50 - Math.hypot(x - 100, y))));
-    const polygons = local(polygonsOf(mergedLandedShadow([], WEST, field, areaAround(200), options)));
-    expect(inside(100, 0, polygons)).toBe(false);
-    expect(inside(40, 0, polygons)).toBe(true);
-    expect(polygons.some((rings) => rings.length > 1)).toBe(true);
+    const mesh = drawn([], WEST, field, areaAround(200));
+    expect(inside(100, 0, mesh)).toBe(false);
+    expect(inside(40, 0, mesh)).toBe(true);
   });
 
   it("traces the hills without crawling along block edges under a sun due east", () => {
     const ridge = fieldOf((x) => Math.max(0, 60 - Math.abs(x)));
     const start = performance.now();
-    const polygons = local(polygonsOf(mergedLandedShadow([], { azimuthDeg: 90, altitudeDeg: 4 }, ridge, areaAround(300), options)));
-    expect(inside(-150, 0, polygons)).toBe(true);
+    const mesh = drawn([], { azimuthDeg: 90, altitudeDeg: 4 }, ridge, areaAround(300));
+    expect(inside(-150, 0, mesh)).toBe(true);
     // About 50 ms; it took over 20 s.
     expect(performance.now() - start).toBeLessThan(5_000);
   });
@@ -134,7 +127,7 @@ describe("mergedLandedShadow", () => {
     let shadedPoints = 0;
     let litPoints = 0;
     for (const sun of [WEST, { azimuthDeg: 130, altitudeDeg: 25 }, { azimuthDeg: 215, altitudeDeg: 55 }]) {
-      const polygons = local(polygonsOf(mergedLandedShadow(buildings, sun, field, areaAround(300), options)));
+      const mesh = drawn(buildings, sun, field, areaAround(300));
       const index = createShadowIndex(buildings, sun, { ...options, terrain: { ground: field, floorM: 0, caster: field } });
       const shaded = ([x, y]: MetricPoint): boolean => {
         const [lng, lat] = projection.unproject(x, y);
@@ -153,7 +146,7 @@ describe("mergedLandedShadow", () => {
         } else {
           litPoints++;
         }
-        expect(inside(x, y, polygons), `${x}, ${y} under a sun at ${sun.altitudeDeg}`).toBe(want);
+        expect(inside(x, y, mesh), `${x}, ${y} under a sun at ${sun.altitudeDeg}`).toBe(want);
       }
     }
     expect(shadedPoints).toBeGreaterThan(500);
@@ -181,9 +174,9 @@ describe("mergedLandedShadow", () => {
     }
     const found = await buildingsForArea(buildings, area, sun, 1000, ground.reach);
     const place = { reference: { lng, lat }, maxShadowLengthM: 1000 };
-    const polygons = local(polygonsOf(mergedLandedShadow(found.buildings, sun, ground.field, area, place)), here);
+    const mesh = drawn(found.buildings, sun, ground.field, area);
     // The design's points, for the hills alone: three in the park under the cliff, and one in the sun beyond.
-    const hills = local(polygonsOf(mergedLandedShadow([], sun, ground.field, area, place)), here);
+    const hills = drawn([], sun, ground.field, area);
     for (const [at, want] of [[-73.95865, true], [-73.9582, true], [-73.9579, true], [-73.957, false]] as const) {
       expect(inside(...here.project(at, lat), hills), `${at}`).toBe(want);
     }
@@ -201,7 +194,7 @@ describe("mergedLandedShadow", () => {
       const want = shaded([x, y]);
       if (around(x, y, 2.5).every((point) => shaded(point) === want)) {
         checked++;
-        if (inside(x, y, polygons) !== want) {
+        if (inside(x, y, mesh) !== want) {
           wrong++;
         }
       }
@@ -239,16 +232,14 @@ describe("TerrainShadow.landingM", () => {
   });
 });
 
-describe("mergedTreeShadows on terrain", () => {
+describe("shadowMesh of trees on terrain", () => {
   it("moves a tree's shadow to where it lands on a slope", () => {
-    const date = new Date("2026-07-01T17:00:00Z");
     const [lng, lat] = projection.unproject(0, 0);
     const tree = { lng, lat, radiusM: 5, baseM: 3, topM: 15, evergreen: false };
     const sun = { azimuthDeg: 270, altitudeDeg: 30 };
     for (const slope of [-0.25, 0, 0.25]) {
       const field = fieldOf((x) => 200 + slope * x);
-      const shades = mergedTreeShadows([tree], sun, date, { reference: REFERENCE, maxShadowLengthM: 1000 }, field);
-      const polygons = local(shades[0]?.polygons ?? []);
+      const mesh = drawn([], sun, field, areaAround(100), [tree]);
       const crown = { x: 0, y: 0, radiusM: 5, bottomM: 203, topM: 215 };
       let checked = 0;
       for (let x = -10; x < 80; x += 0.7) {
@@ -257,7 +248,7 @@ describe("mergedTreeShadows on terrain", () => {
           const want = under([x, y]);
           if (around(x, y, 1).every((point) => under(point) === want)) {
             checked++;
-            expect(inside(x, y, polygons), `${x}, ${y} on a slope of ${slope}`).toBe(want);
+            expect(inside(x, y, mesh), `${x}, ${y} on a slope of ${slope}`).toBe(want);
           }
         }
       }
