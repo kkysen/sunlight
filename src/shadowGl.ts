@@ -4,8 +4,9 @@ import type { ShadeRange, ShadowMesh } from "./shadowMesh";
 
 /**
  * A MapLibre layer that merges overlapping shadows on the graphics card:
- * each frame that the map moves, it draws the triangles into a texture the size of the screen, keeping the darkest shade at each pixel
+ * it draws the triangles into a texture, keeping the darkest shade at each pixel
  * (`MAX` blending), then draws that texture over the map once.
+ * During a pan the map can slide across this texture without redrawing all the triangles.
  */
 
 /**
@@ -40,12 +41,19 @@ void main() {
 }`;
 
 const SCREEN_FRAGMENT = `#version 300 es
-precision mediump float;
+precision highp float;
 uniform mediump sampler2D u_shades;
+uniform vec2 u_offset;
 uniform vec4 u_color;
 out vec4 color;
 void main() {
-  color = u_color * texelFetch(u_shades, ivec2(gl_FragCoord.xy), 0).r;
+  vec2 texel = 1.0 / vec2(textureSize(u_shades, 0));
+  vec2 uv = (gl_FragCoord.xy + u_offset) * texel;
+  // Soften the stair steps along diagonal walls without blurring a whole sidewalk.
+  vec2 d = texel * 0.3;
+  float shade = texture(u_shades, uv + d).r + texture(u_shades, uv - d).r
+              + texture(u_shades, uv + vec2(d.x, -d.y)).r + texture(u_shades, uv + vec2(-d.x, d.y)).r;
+  color = u_color * (0.25 * shade);
 }`;
 
 function program(gl: WebGL2RenderingContext, vertex: string, fragment: string): WebGLProgram {
@@ -92,10 +100,50 @@ export function meshMatrix(main: ArrayLike<number>, refLng: number, refLat: numb
   return matrix;
 }
 
+/** A mesh's projection into the drawing buffer, in device pixels. */
+interface View {
+  matrix: Float32Array;
+  zoom: number;
+  width: number;
+  height: number;
+}
+
+/** Match the mesh's 10% margin where the graphics card supports it. */
+export function texturePadding(size: number, limit: number): number {
+  return Math.max(0, Math.floor(Math.min(size / 10, (limit - size) / 2)));
+}
+
+/**
+ * Where to sample the bottom left of the screen in the original texture.
+ * All vertices have z = 0. A pure pan changes only the x and y translations
+ * and has a constant perspective divisor w, so every pixel moves the same amount.
+ * Redraw at rest for crisp edges after a fractional shift.
+ */
+export function panOffset(last: View, view: View, padX: number, padY: number, moving: boolean): [number, number] | null {
+  const { matrix, zoom, width, height } = view;
+  const w = matrix[15] ?? 0;
+  if (width !== last.width || height !== last.height || zoom !== last.zoom
+    || w <= 0 || matrix[3] !== 0 || matrix[7] !== 0
+    || !last.matrix.every((value, i) => (i >= 8 && i <= 13) || value === matrix[i])) {
+    return null;
+  }
+  const dx = ((last.matrix[12] ?? 0) - (matrix[12] ?? 0)) * width / (2 * w);
+  const dy = ((last.matrix[13] ?? 0) - (matrix[13] ?? 0)) * height / (2 * w);
+  if (Math.abs(dx) > padX || Math.abs(dy) > padY || (!moving && (dx !== 0 || dy !== 0))) {
+    return null;
+  }
+  return [padX + dx, padY + dy];
+}
+
 /** What the layer keeps on the graphics card. */
 interface Resources {
   mesh: { program: WebGLProgram; matrix: WebGLUniformLocation | null; shade: WebGLUniformLocation | null };
-  screen: { program: WebGLProgram; shades: WebGLUniformLocation | null; color: WebGLUniformLocation | null };
+  screen: {
+    program: WebGLProgram;
+    shades: WebGLUniformLocation | null;
+    color: WebGLUniformLocation | null;
+    offset: WebGLUniformLocation | null;
+  };
   vertexArray: WebGLVertexArrayObject;
   emptyArray: WebGLVertexArrayObject;
   positions: WebGLBuffer;
@@ -115,14 +163,19 @@ export class ShadowGlLayer implements CustomLayerInterface {
   private next: ShadowMesh | null = null;
   private width = 0;
   private height = 0;
-  /** The matrix the texture was last drawn with, or null when it must be drawn again. */
-  private lastMatrix: Float32Array | null = null;
+  private textureLimit = 0;
+  private offset: [number, number] = [0, 0];
+  /** The view the texture was last drawn for, or null when it must be drawn again. */
+  private lastView: View | null = null;
 
   /** `opacity` is that of full shade. */
   constructor(readonly id: string, private readonly opacity: number) {}
 
   /** Show these shadows, or none. */
   setMesh(mesh: ShadowMesh | null): void {
+    if (mesh === null && this.next === null && this.drawn === null) {
+      return;
+    }
     this.next = mesh;
     this.drawn = null;
     this.map?.triggerRepaint();
@@ -143,7 +196,12 @@ export class ShadowGlLayer implements CustomLayerInterface {
     gl.bindVertexArray(null);
     this.resources = {
       mesh: { program: mesh, matrix: gl.getUniformLocation(mesh, "u_matrix"), shade: gl.getUniformLocation(mesh, "u_shade") },
-      screen: { program: screen, shades: gl.getUniformLocation(screen, "u_shades"), color: gl.getUniformLocation(screen, "u_color") },
+      screen: {
+        program: screen,
+        shades: gl.getUniformLocation(screen, "u_shades"),
+        color: gl.getUniformLocation(screen, "u_color"),
+        offset: gl.getUniformLocation(screen, "u_offset"),
+      },
       vertexArray,
       emptyArray: gl.createVertexArray(),
       positions,
@@ -153,7 +211,9 @@ export class ShadowGlLayer implements CustomLayerInterface {
     };
     this.width = 0;
     this.height = 0;
-    this.lastMatrix = null;
+    const viewport: unknown = gl.getParameter(gl.MAX_VIEWPORT_DIMS);
+    this.textureLimit = viewport instanceof Int32Array ? Math.min(Number(gl.getParameter(gl.MAX_TEXTURE_SIZE)), ...viewport) : 0;
+    this.lastView = null;
   }
 
   onRemove(_map: MapLibreMap, gl: WebGL2RenderingContext): void {
@@ -185,28 +245,38 @@ export class ShadowGlLayer implements CustomLayerInterface {
     }
     const matrix = meshMatrix(input.defaultProjectionData.mainMatrix, drawn.refLng, drawn.refLat);
     const { drawingBufferWidth: width, drawingBufferHeight: height } = gl;
-    const resized = width !== this.width || height !== this.height;
-    if (!resized && this.lastMatrix?.every((value, i) => value === matrix[i]) === true) {
-      return;
+    const view = { matrix, zoom: this.map?.getZoom() ?? 0, width, height };
+    const padX = texturePadding(width, this.textureLimit);
+    const padY = texturePadding(height, this.textureLimit);
+    if (this.lastView !== null) {
+      const offset = panOffset(this.lastView, view, padX, padY, this.map?.isMoving() ?? false);
+      if (offset !== null) {
+        this.offset = offset;
+        return;
+      }
     }
+    this.offset = [padX, padY];
+    const textureWidth = width + 2 * padX;
+    const textureHeight = height + 2 * padY;
+    const resized = textureWidth !== this.width || textureHeight !== this.height;
     if (resized) {
       gl.activeTexture(gl.TEXTURE0);
       gl.bindTexture(gl.TEXTURE_2D, resources.texture);
       gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
       gl.bindBuffer(gl.PIXEL_UNPACK_BUFFER, null);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, width, height, 0, gl.RED, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, textureWidth, textureHeight, 0, gl.RED, gl.UNSIGNED_BYTE, null);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
       gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-      this.width = width;
-      this.height = height;
+      this.width = textureWidth;
+      this.height = textureHeight;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, resources.framebuffer);
     if (resized) {
       gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, resources.texture, 0);
     }
-    gl.viewport(0, 0, width, height);
+    gl.viewport(0, 0, textureWidth, textureHeight);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.SCISSOR_TEST);
@@ -217,7 +287,13 @@ export class ShadowGlLayer implements CustomLayerInterface {
     gl.enable(gl.BLEND);
     gl.blendEquation(gl.MAX);
     gl.useProgram(resources.mesh.program);
-    gl.uniformMatrix4fv(resources.mesh.matrix, false, matrix);
+    // Fit the original screen inside the padded viewport, keeping its pixel scale.
+    const padded = matrix.slice();
+    for (let i = 0; i < 16; i += 4) {
+      padded[i] = (matrix[i] ?? 0) * width / textureWidth;
+      padded[i + 1] = (matrix[i + 1] ?? 0) * height / textureHeight;
+    }
+    gl.uniformMatrix4fv(resources.mesh.matrix, false, padded);
     gl.bindVertexArray(resources.vertexArray);
     for (const { shade, start, count, replaces } of drawn.ranges) {
       if (replaces) {
@@ -229,7 +305,7 @@ export class ShadowGlLayer implements CustomLayerInterface {
       gl.drawElements(gl.TRIANGLES, count, gl.UNSIGNED_INT, 4 * start);
     }
     gl.blendEquation(gl.FUNC_ADD);
-    if ((this.map?.getZoom() ?? 0) < MIN_ROOF_ZOOM) {
+    if (view.zoom < MIN_ROOF_ZOOM) {
       gl.disable(gl.BLEND);
       gl.uniform1f(resources.mesh.shade, 0);
       for (const { roofs, start, count } of drawn.ranges) {
@@ -240,7 +316,7 @@ export class ShadowGlLayer implements CustomLayerInterface {
       gl.enable(gl.BLEND);
     }
     gl.bindVertexArray(null);
-    this.lastMatrix = matrix;
+    this.lastView = view;
   }
 
   render(gl: WebGL2RenderingContext): void {
@@ -252,6 +328,7 @@ export class ShadowGlLayer implements CustomLayerInterface {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, resources.texture);
     gl.uniform1i(resources.screen.shades, 0);
+    gl.uniform2f(resources.screen.offset, ...this.offset);
     // Premultiplied, as MapLibre's blending expects.
     gl.uniform4f(resources.screen.color, COLOR[0] * opacity, COLOR[1] * opacity, COLOR[2] * opacity, opacity);
     gl.disable(gl.DEPTH_TEST);
@@ -274,6 +351,6 @@ export class ShadowGlLayer implements CustomLayerInterface {
     gl.bindVertexArray(null);
     this.drawn = { refLng: next.refLng, refLat: next.refLat, ranges: next.ranges };
     this.next = null;
-    this.lastMatrix = null;
+    this.lastView = null;
   }
 }
