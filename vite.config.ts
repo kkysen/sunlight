@@ -46,10 +46,11 @@ function iconUrl(name: string): string {
   return `${name}?v=${hash.slice(0, 16)}`;
 }
 
-/** Gives the icons `index.html` links to their {@link iconUrl}s. */
+/** Gives the icons `index.html` links to their {@link iconUrl}s. The dev server has already changed the links by then. */
 function versionIconLinks(): Plugin {
   return {
     name: "sunlight-version-icon-links",
+    apply: "build",
     transformIndexHtml(html) {
       return html.replace(/(<link rel="(?:icon|apple-touch-icon)" href="\/sunlight\/)([^"]+)"/g,
         (_link, start: string, name: string) => `${start}${iconUrl(name)}"`);
