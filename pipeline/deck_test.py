@@ -1,0 +1,69 @@
+"""Tests of cutting bridges into decks: `uv run python -m unittest deck_test`."""
+
+import unittest
+
+import numpy as np
+import shapely
+
+from deck_build import FloatArray, Outline, Terrain, assign_heights, cut
+
+
+class Slope(Terrain):
+    """Ground at 0 m, or rising along x, or unknown."""
+
+    def __init__(self, rise: float = 0.0, base: float = 0.0) -> None:
+        self.rise = rise
+        self.base = base
+
+    def at(self, points_m: FloatArray) -> FloatArray:
+        result: FloatArray = self.base + self.rise * points_m[:, 0]
+        return result
+
+
+class AssignHeightsTest(unittest.TestCase):
+    def test_a_height_where_bridges_cross_goes_to_the_one_at_its_level(self) -> None:
+        low = Outline("road", False, shapely.box(0, 45, 100, 55))
+        high = Outline("rail", False, shapely.box(45, 0, 55, 100))
+        points = np.array([[10.0, 50, 6], [90, 50, 6], [50, 10, 15], [50, 90, 15], [50, 50, 14.5], [50, 51, 6.5], [500, 500, 9]])
+        self.assertEqual(assign_heights([low, high], points), 1)
+        self.assertEqual(sorted(z for _, _, z in low.heights), [6, 6, 6.5])
+        self.assertEqual(sorted(z for _, _, z in high.heights), [14.5, 15, 15])
+
+
+class CutTest(unittest.TestCase):
+    outline = Outline("road", False, shapely.box(0, 0, 160, 10))
+
+    def test_a_level_deck_is_one_piece(self) -> None:
+        [piece] = cut(self.outline, np.array([[0.0, 5, 8], [160, 5, 8]]), Slope())
+        self.assertEqual((piece.kind, piece.top_m, piece.ground_m), ("road", 8.0, 0.0))
+        self.assertAlmostEqual(piece.shape.area, 1600, delta=1)
+
+    def test_the_part_on_the_ground_is_left_out(self) -> None:
+        # The ground reaches the deck's 8 m at x = 160, and is within 3 m of it from x = 100.
+        pieces = cut(self.outline, np.array([[0.0, 5, 8], [160, 5, 8]]), Slope(rise=0.05))
+        self.assertGreater(len(pieces), 0)
+        far = max(piece.shape.bounds[2] for piece in pieces)
+        self.assertGreater(far, 90)
+        self.assertLess(far, 110)
+
+    def test_a_ramp_is_cut_into_steps_that_do_not_overlap(self) -> None:
+        pieces = cut(self.outline, np.array([[0.0, 5, 5], [80, 5, 10], [160, 5, 15]]), Slope())
+        self.assertGreater(len(pieces), 5)
+        total = sum(piece.shape.area for piece in pieces)
+        self.assertAlmostEqual(total, 1600, delta=5)
+        self.assertAlmostEqual(shapely.union_all([piece.shape for piece in pieces]).area, total, delta=5)
+
+    def test_without_heights_it_clears_the_lowest_ground(self) -> None:
+        [piece] = cut(self.outline, None, Slope(base=20))
+        self.assertEqual((piece.top_m, piece.ground_m), (26.0, 20.0))
+
+    def test_without_heights_or_ground_there_is_no_guess(self) -> None:
+        self.assertEqual(cut(self.outline, None, Slope(base=float("nan"))), [])
+
+    def test_over_unknown_ground_the_surveyed_height_is_kept(self) -> None:
+        [piece] = cut(self.outline, np.array([[0.0, 5, 40]]), Slope(base=float("nan")))
+        self.assertEqual((piece.top_m, piece.ground_m), (40.0, 0.0))
+
+
+if __name__ == "__main__":
+    unittest.main()

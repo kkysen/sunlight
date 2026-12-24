@@ -9,6 +9,7 @@ The walking graph tiles, built from OpenStreetMap with the same tile scheme and 
 have their own pipeline in this directory, documented in [`WALK.md`](WALK.md).
 So do the trees' crown tiles, in [`TREES.md`](TREES.md),
 the ground's elevations, in [`TERRAIN.md`](TERRAIN.md),
+the decks of viaducts and bridges, in [`DECKS.md`](DECKS.md),
 and the sidewalk sheds, rebuilt daily from building permits, in [`SHEDS.md`](SHEDS.md).
 
 ## Running it
