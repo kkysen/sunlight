@@ -2,7 +2,7 @@
 export type MetricPoint = [x: number, y: number];
 
 /** Mean Earth radius in meters (IUGG). */
-const EARTH_RADIUS_M = 6_371_008.8;
+export const EARTH_RADIUS_M = 6_371_008.8;
 const METERS_PER_DEGREE = (EARTH_RADIUS_M * Math.PI) / 180;
 
 /**

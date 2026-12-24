@@ -171,19 +171,25 @@ and a summary: distance, minutes, and % in sun or shade against the shortest rou
   Rolling `data-release` back to an earlier tag would bring back that tag's version key,
   so a tile stored under it with the newer release's bytes would stay missing until it ages out.
 - **Shadow layer** (`src/shadowLayer.ts`, `src/shadowWorker.ts`):
-  a Web Worker computes `mergedLandedShadow` (drawn shadows capped at 1,000 m, and cut off at the padded view),
-  or `mergedShadow`, on flat ground, when the terrain data doesn't load,
-  keeping only the newest request,
-  and the map draws it as a translucent fill under the base style's buildings.
+  a Web Worker turns every building and tree that can shade the view into triangles (`src/shadowMesh.ts`), without merging them:
+  footprints, the shadow of each wall facing away from the sun (capped at 1,000 m), the hills' own shadow, and the crowns' shadows.
+  It keeps only the newest request.
+  A MapLibre custom layer (`src/shadowGl.ts`) draws them under the base style's buildings:
+  into a texture the size of the screen, keeping the darkest shade at each pixel, so overlaps aren't darker, then over the map.
+  Below zoom 14 it leaves roofs clear, since the base map hardly draws buildings there and shaded roofs hid which streets are shaded.
   It updates when the map stops moving and every minute, and pauses while the app is hidden.
-  Shadows show at zoom 15 and up, for at most 3,600 buildings that can shade the view;
-  otherwise the panel says "Zoom in to see shadows".
+  After the graphics card is reset, the layer is added again.
+- **Shadow detail** (`shadowDetail` in `src/shadowProtocol.ts`) falls as the view, padded by 10%, widens:
+  up to 3 square km (about zoom 14.5 on a phone), shadows land on the terrain;
+  wider, they're as on flat ground; over 30 square km (about zoom 13), trees are left out;
+  and over 160 (about zoom 11.7), nothing is drawn and the panel says "Zoom in to see shadows".
+  It goes by area, not zoom, since a desktop window shows many times a phone's area.
+  Working out a phone-sized view takes, on a desktop, 60 to 450 ms on the terrain at zoom 15,
+  25 to 75 ms on flat ground at zoom 14, and 110 to 250 ms at zoom 13 with 65,000 to 109,000 trees
+  (`src/shadowMesh.perf.ts`).
   The panel also says when shadow data is unavailable or some tiles failed to load.
-- **Tree shade:** the same worker loads `data/trees/` (`src/treeTiles.ts`) and unions the shadows
-  of the trees that reach the view, one group per opacity (`mergedTreeShadows`),
-  for at most 6,000 trees, the ones with the largest crowns when more are in view
-  (a zoom-15 view holds about 1,800 in Midtown, and over 6,000 in Park Slope and by large parks).
-  The map draws them under the building shadows, in the same color
+- **Tree shade:** the same worker loads `data/trees/` (`src/treeTiles.ts`) and adds the shadows of the trees that reach the view.
+  They're drawn in the same color as building shadows
   at 0.2 times the share of sun they block (building shadows are at 0.3):
   about 0.19 in full leaf and 0.1 under bare branches, so they're faint from late November to mid-April.
   The shadows follow the "Leave" date's leaves as well as its sun.

@@ -65,7 +65,7 @@ export function treeShadowPiece(
 }
 
 /** What every tree's shadow under one sun shares, worked out once for all of them. */
-interface TreeSun {
+export interface TreeSun {
   /** Unit vector along the shadows (away from the sun). */
   ux: number;
   uy: number;
@@ -73,7 +73,7 @@ interface TreeSun {
   cotangent: number;
 }
 
-function treeSun(sun: SunPosition): TreeSun {
+export function treeSun(sun: SunPosition): TreeSun {
   const [ux, uy] = shadowDirection(sun);
   return { ux, uy, cotangent: 1 / Math.tan((sun.altitudeDeg * Math.PI) / 180) };
 }
@@ -187,7 +187,7 @@ export function treeShadows(
  * The ray is followed from where it grazes the crown, so ground rising past the trunk's shortens the shadow.
  * Unchanged where the trunk's ground isn't known.
  */
-function landedRing(
+export function landedRing(
   ring: MetricRing,
   tree: Tree,
   field: TerrainField,

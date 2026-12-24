@@ -47,7 +47,7 @@ const HILL_BISECTIONS = 5;
 const MIN_PATCH_M2 = 50;
 
 /** A point along a wall, `w` of the way, whose shadow lands `reachM` away. */
-interface Landing {
+export interface Landing {
   w: number;
   reachM: number;
 }
@@ -74,10 +74,10 @@ function thinned(landings: readonly Landing[], from: number, to: number, kept: L
 }
 
 /**
- * Where the top of the wall from `a` to `b` lands, along the unit vector `(dx, dy)`:
+ * How far the top of the wall from `a` to `b` lands from it:
  * at its corners, and wherever the ground bends the line between.
  */
-function landedWall(a: MetricPoint, b: MetricPoint, [dx, dy]: MetricPoint, reachAt: (x: number, y: number) => number): MetricPoint[] {
+export function wallLandings(a: MetricPoint, b: MetricPoint, reachAt: (x: number, y: number) => number): Landing[] {
   const [ax, ay] = a;
   const alongX = b[0] - ax;
   const alongY = b[1] - ay;
@@ -102,7 +102,15 @@ function landedWall(a: MetricPoint, b: MetricPoint, [dx, dy]: MetricPoint, reach
   const kept = [first];
   thinned(landings, 0, landings.length - 1, kept);
   kept.push(last);
-  return kept.map(({ w, reachM }) => [ax + w * alongX + reachM * dx, ay + w * alongY + reachM * dy]);
+  return kept;
+}
+
+/** Where the top of the wall from `a` to `b` lands, along the unit vector `(dx, dy)` (see {@link wallLandings}). */
+function landedWall(a: MetricPoint, b: MetricPoint, [dx, dy]: MetricPoint, reachAt: (x: number, y: number) => number): MetricPoint[] {
+  return wallLandings(a, b, reachAt).map(({ w, reachM }) => [
+    a[0] + w * (b[0] - a[0]) + reachM * dx,
+    a[1] + w * (b[1] - a[1]) + reachM * dy,
+  ]);
 }
 
 /** Drop the points of `ring` between `from` and `to` that are within {@link TOLERANCE_M} of the line, and push the rest. */

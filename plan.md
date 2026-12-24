@@ -113,17 +113,12 @@ which a phone handles in well under a second.
 ## Later
 
 - **Shadow map:** a time slider to see shadows across the map.
-- **Overlapping shadows on the graphics card:** the shadow worker merges every shadow in view into one shape before drawing,
-  so overlaps aren't drawn darker, and that is most of the work in each map update
-  (0.6 to 1.5 s in all in a desktop browser at three test views, and slower on a phone).
-  Instead, send the shadows unmerged and let the graphics card merge them,
-  e.g. a MapLibre custom layer that draws them into an offscreen texture, keeping the darkest shade at each pixel,
-  then draws that texture over the map once.
-  - It could also let the map draw every tree: the 6,000-tree cap (`MAX_TREES`) is there because of the merging,
-    and views of Central Park and Morningside Park hit it, so their smallest trees aren't drawn.
-  - Keeping the darkest shade would also fix "Overlapping shade drawn darker" under "Known small issues".
-  - First measure how much of an update is merging and how much is finding where shadows land on the terrain,
-    which this wouldn't skip, and try it on a phone.
+- **Remove the merging of shadows:** the graphics card draws shadows unmerged now (`src/shadowGl.ts`).
+  Once that has been tried on a phone, remove the code that merged them
+  (`mergedShadow`, `mergedLandedShadow`, `mergedTreeShadows`, and what only they use), which only tests still use,
+  except that the hills' shadow still uses `polygon-clipping`.
+- **Choosing wider or finer shadows:** a button to wait for shadows in wider views than are drawn on their own,
+  or for the hills and trees left out of them, if the automatic limits turn out too low.
 - **Building base:** step 4.2 stands a building on the terrain's mean elevation under its outer ring.
   Later, compare that and the city's `ground_elevation` against an independent source (photos or survey points, say),
   and switch to whichever is more accurate, adding `ground_elevation` to the building tiles if it wins.
@@ -143,13 +138,6 @@ which a phone handles in well under a second.
 
 Deferred from reviews; none breaks anything today.
 
-- **Overlapping shade drawn darker:** tree shade under a building's shadow,
-  and evergreen over bare deciduous crowns in winter, darken each other on the map.
-  Routing counts them correctly; only the drawing is off.
-  Crowns of one opacity are already merged.
-  Subtracting the building shadows from tree shade cost 220 to 350 ms more per map update in Park Slope,
-  and subtracting evergreens from bare crowns about 120 ms, so neither is done;
-  a cheaper way would be drawing both kinds into one layer with a per-feature opacity.
 - **3D routes slower than flat ones:** on the terrain, planning a 5 km evening walk from nothing takes about 1.7 times the instructions it does on flat ground
   (about 0.1 s more), and its 2-hour window 1.3 times.
   For a single departure it's mostly reading the ground along each edge once and finding each building's and tree's own ground;

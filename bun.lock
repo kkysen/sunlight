@@ -5,6 +5,7 @@
     "": {
       "name": "sunlight",
       "dependencies": {
+        "earcut": "3.2.4",
         "flatbush": "4.9.0",
         "maplibre-gl": "^6.20.0",
         "polygon-clipping": "0.15.7",

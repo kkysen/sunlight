@@ -1,6 +1,6 @@
 import type { GeoJSONSource, Map as MapLibreMap } from "maplibre-gl";
 import type { Feature, FeatureCollection, Polygon } from "geojson";
-import { layerBelow, MIN_SHADOW_ZOOM } from "./shadowLayer";
+import { layerBelow } from "./shadowLayer";
 import { loadShedData, shedDataSource, type ShedData } from "./sheds";
 
 /** Sidewalk sheds on the map: a band along the sidewalk in front of each building with one. */
@@ -9,6 +9,8 @@ const SHEDS_URL = `${import.meta.env.BASE_URL}data/sheds/`;
 const SOURCE_ID = "sunlight-sheds";
 const FILL_LAYER_ID = "sunlight-sheds";
 const LINE_LAYER_ID = "sunlight-sheds-edge";
+/** Lowest zoom with sheds, whose bands are only a pixel or two wide below it. */
+const MIN_SHED_ZOOM = 15;
 /** Scaffolding brown, apart from the shadows' blue-gray and the route's colors. */
 const SHED_COLOR = "#9a6a2f";
 
@@ -23,7 +25,7 @@ function toGeoJson(data: ShedData): FeatureCollection<Polygon> {
 }
 
 /**
- * Draw the sheds from zoom 15, like the shadows, loading them the first time the map gets there.
+ * Draw the sheds from zoom 15, loading them the first time the map gets there.
  * Like routing, the map reloads them daily for a page left open, retries a failed load after a wait,
  * and drops a copy that grew too old, so the map shows the sheds routes count.
  * Without shed data (none deployed, offline, or too old) the map just has no sheds.
@@ -33,7 +35,7 @@ export function addShedLayer(map: MapLibreMap): void {
   let shown: ShedData | null = null;
   let warned = false;
   const load = (): void => {
-    if (map.getZoom() < MIN_SHADOW_ZOOM) {
+    if (map.getZoom() < MIN_SHED_ZOOM) {
       return;
     }
     void shedData().then((data) => {
@@ -58,7 +60,7 @@ export function addShedLayer(map: MapLibreMap): void {
         id: FILL_LAYER_ID,
         type: "fill",
         source: SOURCE_ID,
-        minzoom: MIN_SHADOW_ZOOM,
+        minzoom: MIN_SHED_ZOOM,
         paint: { "fill-color": SHED_COLOR, "fill-opacity": 0.3 },
       },
       below,
@@ -68,7 +70,7 @@ export function addShedLayer(map: MapLibreMap): void {
         id: LINE_LAYER_ID,
         type: "line",
         source: SOURCE_ID,
-        minzoom: MIN_SHADOW_ZOOM,
+        minzoom: MIN_SHED_ZOOM,
         paint: { "line-color": SHED_COLOR, "line-opacity": 0.6, "line-width": 1 },
       },
       below,
