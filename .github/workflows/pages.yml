@@ -64,14 +64,14 @@ jobs:
         with:
           path: public/data
           # Bump the suffix when the set of data files downloaded below changes.
-          key: data-${{ steps.data.outputs.tag }}-buildings-walk-trees-terrain
+          key: data-${{ steps.data.outputs.tag }}-buildings-walk-trees-terrain-decks
       - if: steps.data-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ steps.data.outputs.tag }}
         run: |
           # Each asset, then the directory it unpacks into.
-          for pair in buildings-tiles:buildings walk-tiles:walk tree-tiles:trees terrain-tiles:terrain; do
+          for pair in buildings-tiles:buildings walk-tiles:walk tree-tiles:trees terrain-tiles:terrain decks:decks; do
             asset="${pair%%:*}"
             dir="${pair#*:}"
             gh release download "$TAG" --pattern "$asset.tar.gz" --dir "$RUNNER_TEMP"
