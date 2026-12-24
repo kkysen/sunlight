@@ -109,6 +109,18 @@ which a phone handles in well under a second.
       Built, for routing and the map (see [`spec.md`](spec.md)).
    3. **Open-area trees:** crowns everywhere outside building footprints, not just parks, from NYC's 2017 LiDAR.
       Built (see [`pipeline/TREES.md`](pipeline/TREES.md)), in the `data-2026-12-23` release.
+   4. **Viaducts and bridges:** elevated tracks, highways, and bridges cast no shade yet,
+      and the High Line's deck is taken to be at the street, about 9 m too low.
+      1. **Data:** a file of decks, each an outline with its height, made by the pipeline
+         from the city's planimetric outlines (`r9cu-9r7b`, 2,247 bridges and tunnels),
+         the heights it surveyed along decks (`9uxf-ng6q`, 11,433 points),
+         and OpenStreetMap for any viaduct missing there.
+      2. **Shade:** a deck is a raised slab, not a solid block:
+         with the sun 30° up, one 10 m high shades ground about 17 m away, and the street right under it can be sunny.
+         Rail decks count as full shade to start, though open tracks let some sun through between the ties:
+         no measured share is known, so it's one number that's easy to change.
+      3. **Map and routes:** both use it, and a walk on a deck isn't shaded by that deck.
+      4. **Deck heights:** walks on the High Line and other bridges take the surveyed heights, not their ends'.
 
 ## Later
 
@@ -121,14 +133,6 @@ which a phone handles in well under a second.
 - **Tree shade on slopes:** step 4.2 tests trees with an exact ray and ellipsoid test on slopes,
   and keeps today's 12-gon test on flat ground.
   Later, use the exact test everywhere.
-- **Elevated walkways:** the High Line and the Riverside Drive Viaduct are flagged `bridge` in the walking tiles,
-  so step 4.2 treats each as a bridge chain: ends at the street (the High Line's stairs and elevators) take the terrain,
-  and the deck is interpolated between them.
-  The High Line's ends are where its stairs and elevators meet the deck, and the terrain there is the street's,
-  so its deck takes street-level heights, about 9 m below its real height (the Viaduct's two ends are on land at its real height).
-  Other elevated ways that aren't flagged `bridge` count as street level.
-  Later, give them their own height (per edge, or from OSM's `layer` in the walking tiles),
-  with these two and the bridges as tests.
 
 ## Known small issues
 
