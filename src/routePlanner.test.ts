@@ -1,10 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { edgeShadeFromIndexes, SLICE_M } from "./route";
-import { chooseDeparture, edgeArea, prefetchShadeTiles } from "./routePlanner";
+import { edgeShadeFromIndexes, findRoute, SLICE_M } from "./route";
+import { chooseDeparture, edgeArea, planRoute, prefetchShadeTiles, type RoutePlanRequest } from "./routePlanner";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
-import { TileCache, type ManifestTile } from "./tileSource";
+import { decodeTerrainTile, type TerrainData } from "./terrainTiles";
+import { encodeWalk } from "./testWalkTiles";
+import { TileCache, type BuildingData, type ManifestTile } from "./tileSource";
 import { decodeTile, gridToLat, gridToLng, TILE_UNITS } from "./tiles";
-import { addEdge, addNode, latToGrid, lngToGrid, type WalkGraph } from "./walkGraph";
+import { addEdge, addNode, latToGrid, lngToGrid, type WalkData, type WalkGraph } from "./walkGraph";
+import { decodeWalkTile } from "./walkTiles";
 
 /** Sun up with nothing to cast shadows: no shade anywhere. */
 const SUNNY = createShadowIndex([], { azimuthDeg: 180, altitudeDeg: 30 });
@@ -12,6 +15,95 @@ const SUNNY = createShadowIndex([], { azimuthDeg: 180, altitudeDeg: 30 });
 const DARK = createShadowIndex([], { azimuthDeg: 0, altitudeDeg: -10 }, { reference: { lng: 0, lat: 0 } });
 
 const never = (): Promise<boolean> => Promise.resolve(false);
+
+describe("planRoute with missing tiles", () => {
+  // A short eastbound walk across one tile in Midtown.
+  const x = 9650;
+  const y = 12313;
+  const street = encodeWalk(x, y, [[25000, 32000], [40000, 32000]], [[0, 1, 0, []]]);
+  const walk: WalkData = {
+    version: "v",
+    tiles: new Map([[`${x}/${y}`, { x, y, nodes: 2, edges: 1, bytes: street.length }]]),
+    cache: new TileCache(() => Promise.resolve(street), 1, decodeWalkTile),
+  };
+  const request: RoutePlanRequest = {
+    from: [gridToLng(x * TILE_UNITS + 27000), gridToLat(y * TILE_UNITS + 32000)],
+    to: [gridToLng(x * TILE_UNITS + 38000), gridToLat(y * TILE_UNITS + 32000)],
+    departureMs: Date.parse("2026-06-15T13:00:00-04:00"),
+    mode: "shade",
+    detour: 0.15,
+  };
+  const offline = (): Promise<never> => Promise.reject(new Error("offline"));
+  const buildings: BuildingData = {
+    version: "v",
+    manifest: {
+      maxHeightM: 300,
+      tiles: [{ x, y, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS, buildings: 1, bytes: 1 }],
+    },
+    tiles: new TileCache(offline, 1, decodeTile),
+  };
+
+  it("reports missing shadow tiles even when the walking tile loaded", async () => {
+    for (const windowMs of [0, 3600_000]) {
+      const plan = await planRoute(walk, buildings, { ...request, windowMs }, never);
+      expect(plan?.type === "route" && plan.failedTiles).toBeGreaterThan(0);
+    }
+  });
+
+  it("keeps only the first departure when there is no building data to compare", async () => {
+    const plan = await planRoute(walk, null, { ...request, mode: "sun", windowMs: 3600_000 }, never);
+    expect(plan).toMatchObject({
+      type: "route",
+      lengthOnly: "noShadowData",
+      window: {
+        departureMs: request.departureMs,
+        departures: [{ departureMs: request.departureMs, targetFraction: 0 }],
+      },
+    });
+  });
+
+  it("distinguishes an offline walking tile from a place with no walkable ways", async () => {
+    const missing = { ...walk, cache: new TileCache(offline, 1, decodeWalkTile) };
+    const plan = await planRoute(missing, buildings, request, never);
+    expect(plan).toMatchObject({ type: "none", reason: expect.stringContaining("data") });
+  });
+
+  it("warns about missing terrain by day and skips it for a night walk", async () => {
+    let reads = 0;
+    const terrain: TerrainData = {
+      version: "v",
+      manifest: { tiles: [{ x, y, minDm: 0, maxDm: 100, noData: 0, bytes: 1 }] },
+      tiles: new TileCache(() => {
+        reads++;
+        return offline();
+      }, 1, decodeTerrainTile),
+    };
+    const empty = { ...buildings, manifest: { maxHeightM: 0, tiles: [] } };
+    for (const windowMs of [0, 3600_000]) {
+      const night = { ...request, departureMs: Date.parse("2026-06-15T23:00:00-04:00"), windowMs };
+      const plan = await planRoute(walk, empty, night, never, null, null, null, terrain);
+      expect(plan).toMatchObject({ type: "route", lengthOnly: "sunDown", failedTiles: 0 });
+      if (plan?.type === "route") {
+        expect(plan.targetM).toBe(plan.lengthM);
+        expect(plan.window?.departures.length).toBe(windowMs === 0 ? undefined : 7);
+      }
+    }
+    expect(reads).toBe(0);
+    const day = await planRoute(walk, empty, request, never, null, null, null, terrain);
+    expect(day).toMatchObject({ type: "route", failedTiles: 1 });
+  });
+
+  it("keeps looking for sun when the departure window crosses sunrise", async () => {
+    const empty = { ...buildings, manifest: { maxHeightM: 0, tiles: [] } };
+    const dawn = { ...request, mode: "sun", departureMs: Date.parse("2026-06-15T05:00:00-04:00"), windowMs: 3600_000 } as const;
+    const plan = await planRoute(walk, empty, dawn, never);
+    expect(plan).toMatchObject({ type: "route", lengthOnly: null });
+    if (plan?.type === "route") {
+      expect(plan.window?.departureMs).toBeGreaterThan(dawn.departureMs);
+      expect(plan.targetM).toBe(plan.lengthM);
+    }
+  });
+});
 
 /** A straight walk of three edges, each one slice long, so edge `j` is reached in slice `j`. */
 function threeSlices(): { graph: WalkGraph; start: number; end: number } {
@@ -57,6 +149,18 @@ describe("chooseDeparture", () => {
     expect(built).toEqual([0, 1, 2, 3, 4, 5]);
     // Departure k walks slices k, k + 1, and k + 2.
     expect(result?.fractions.map((f) => f * 3)).toEqual([1, 2, 2, 1].map((n) => expect.closeTo(n, 6)));
+  });
+
+  it("remeasures the same shortest path at every departure without another search", async () => {
+    const { graph, start, end } = threeSlices();
+    const shortest = findRoute(graph, start, end, "sun", 0, () => 1);
+    const result = await chooseDeparture(
+      graph, start, end, "sun", 0, steps, slicesFrom(sunny).indexAt, never, undefined, null, shortest,
+    );
+    expect(result?.choice.runs).toBe(0);
+    expect(result?.choice.route.edges).toEqual(shortest?.edges);
+    expect(result?.fractions.map((f) => f * 3)).toEqual([1, 2, 2, 1].map((n) => expect.closeTo(n, 6)));
+    expect(result?.best).toBe(1);
   });
 
   it("picks the departure most in the target, ties going to the earliest", async () => {

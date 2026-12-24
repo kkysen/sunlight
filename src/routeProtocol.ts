@@ -54,6 +54,11 @@ function isOptionalWindow(value: unknown): boolean {
     && value["departures"].every(isDepartureScore));
 }
 
+function validExposure(value: unknown, points: number): boolean {
+  return Array.isArray(value) && value.length === Math.max(0, points - 1)
+    && value.every((fraction: unknown) => isFiniteNumber(fraction) && fraction >= 0 && fraction <= 1);
+}
+
 /** Checks the fields the map reads; the worker is our own code, so this guards against version skew. */
 export function isRouteResponse(value: unknown): value is RouteResponse {
   if (!isRecord(value)) {
@@ -66,6 +71,10 @@ export function isRouteResponse(value: unknown): value is RouteResponse {
   switch (record["type"]) {
     case "route":
       return Array.isArray(record["line"]) && Array.isArray(record["shortestLine"])
+        && record["line"].every(isLngLat) && record["shortestLine"].every(isLngLat)
+        && (record["exposure"] === undefined || (isRecord(record["exposure"])
+          && validExposure(record["exposure"]["chosen"], record["line"].length)
+          && validExposure(record["exposure"]["shortest"], record["shortestLine"].length)))
         && ["lengthM", "targetM", "shortestLengthM", "shortestTargetM", "failedTiles", "loadMs", "routeMs"]
           .every((key) => isFiniteNumber(record[key]))
         && isOptionalWindow(record["window"]);

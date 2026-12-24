@@ -58,6 +58,17 @@ describe("isRouteRequest", () => {
 });
 
 describe("isRouteResponse", () => {
+  it("requires a valid shade fraction for each segment of both lines when provided", () => {
+    const exposure = { chosen: [0], shortest: [1] };
+    expect(isRouteResponse({ ...route, exposure })).toBe(true);
+    for (const chosen of [null, [], [0, 1], [Infinity], [NaN], [-0.01], [1.01], ["0.2"]]) {
+      expect(isRouteResponse({ ...route, exposure: { ...exposure, chosen } })).toBe(false);
+    }
+    expect(isRouteResponse({ ...route, exposure: { chosen: [1] } })).toBe(false);
+    expect(isRouteResponse({ ...route, line: [[1, "x"]] })).toBe(false);
+    expect(isRouteResponse({ ...route, shortestLine: [[1, 2, 3]] })).toBe(false);
+  });
+
   it("accepts a route without a window, as from before windows, and with one", () => {
     expect(isRouteResponse(route)).toBe(true);
     expect(isRouteResponse({ ...route, window })).toBe(true);

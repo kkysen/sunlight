@@ -507,6 +507,7 @@ export interface RouteChoice {
  * When the largest weight's route is too long, it's also tried `strict` (see {@link findRoute}).
  * `checkpoint` runs between A* runs; when it resolves true, the search is abandoned (returns null).
  * `knownBounds`, when given, are the {@link routeBounds} for this detour, for a caller that made them already.
+ * `knownShortest` is the shortest path for these endpoints, remeasured with this departure's shade.
  */
 export async function chooseRoute(
   graph: WalkGraph,
@@ -517,12 +518,16 @@ export async function chooseRoute(
   shade: EdgeShade,
   checkpoint: () => Promise<boolean> = () => Promise.resolve(false),
   knownBounds: RouteBounds | null = null,
+  knownShortest: Route | null = null,
 ): Promise<RouteChoice | null> {
-  const shortest = findRoute(graph, start, end, mode, 0, shade);
+  const shortest = knownShortest === null
+    ? findRoute(graph, start, end, mode, 0, shade)
+    : measure(graph, knownShortest.edges, knownShortest.fromNodes, mode, shade);
   if (shortest === null) {
     return null;
   }
-  let best: RouteChoice = { route: shortest, shortest, weight: 0, runs: 1 };
+  let runs = knownShortest === null ? 1 : 0;
+  let best: RouteChoice = { route: shortest, shortest, weight: 0, runs };
   if (detour <= 0) {
     return best;
   }
@@ -531,7 +536,6 @@ export async function chooseRoute(
   const share = (route: Route): number => (route.lengthM === 0 ? 0 : route.targetM / route.lengthM);
   let low = 0;
   let high = MAX_WEIGHT;
-  let runs = 1;
   for (let step = 0; step <= WEIGHT_STEPS; step++) {
     const weight = step === 0 ? MAX_WEIGHT : (low + high) / 2;
     if (await checkpoint()) {
@@ -579,4 +583,19 @@ export function routeLine(graph: WalkGraph, route: Route): Array<[number, number
     }
   });
   return line;
+}
+
+/** One shade fraction per segment of `routeLine`, scored when the walk reaches its edge. */
+export function routeExposure(graph: WalkGraph, route: Route, shade: EdgeShade): number[] {
+  const result: number[] = [];
+  let distanceM = 0;
+  for (const edge of route.edges) {
+    const fraction = shade(edge, sliceAt(distanceM));
+    const points = (graph.edgeGeometry[edge]?.length ?? 0) / 2;
+    for (let i = 1; i < points; i++) {
+      result.push(fraction);
+    }
+    distanceM += graph.edgeLengthM[edge] ?? 0;
+  }
+  return result;
 }

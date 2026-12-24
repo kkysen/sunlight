@@ -3,6 +3,7 @@ import {
   edgeShadeFromIndexes,
   findRoute,
   routeBounds,
+  routeExposure,
   routeLine,
   SLICE_M,
   sliceAt,
@@ -94,6 +95,8 @@ export type RoutePlan =
     line: Array<[number, number]>;
     /** The shortest route's line, drawn for comparison; the same as `line` when the route is the shortest. */
     shortestLine: Array<[number, number]>;
+    /** Shade per line segment, absent when only length is known. */
+    exposure?: { chosen: number[]; shortest: number[] };
     lengthM: number;
     targetM: number;
     shortestLengthM: number;
@@ -312,13 +315,17 @@ export async function planRoute(
   }
   let kept = memo.walk;
   let failedTiles = 0;
+  const noRoute = (reason: string): RoutePlan => ({
+    type: "none",
+    reason: failedTiles > 0 ? "Walking data unavailable for part of this area" : reason,
+  });
   if (kept === null) {
     const loaded = await walkGraphForArea(walk, area);
     failedTiles = loaded.failedTiles;
     const start = snapToGraph(loaded.graph, ...from);
     const end = snapToGraph(loaded.graph, ...to);
     if (start === null || end === null || start.distanceM > MAX_SNAP_M || end.distanceM > MAX_SNAP_M) {
-      return { type: "none", reason: "No walkable way nearby" };
+      return noRoute("No walkable way nearby");
     }
     kept = {
       key: walkKey,
@@ -341,16 +348,60 @@ export async function planRoute(
   const projection = createProjection(centerLng, centerLat);
   /** The ground, once loaded (before any slice is indexed); null without terrain data. */
   let planTerrain: PlanTerrain | null = null;
-  const lengthOnly = buildings === null ? "noShadowData" : sunUpAtDeparture ? null : "sunDown";
   const shortestStartMs = performance.now();
   t.graphMs = shortestStartMs - startMs;
-  const shortest = findRoute(graph, ends.start, ends.end, mode, 0, () => 0);
+  // A length-only walk is treated as fully shaded. Otherwise we remeasure this path at each departure.
+  const shortest = findRoute(graph, ends.start, ends.end, mode, 0, () => 1);
   t.shortestMs = performance.now() - shortestStartMs;
   if (shortest === null) {
-    return { type: "none", reason: "No walking route found" };
+    return noRoute("No walking route found");
   }
+  const resultFor = (
+    route: Route,
+    direct: Route,
+    lengthOnly: "sunDown" | "noShadowData" | null,
+    loadMs: number,
+    shade?: EdgeShade,
+    window?: RouteWindow,
+  ): RoutePlan => {
+    const line = routeLine(graph, route);
+    const chosen = shade === undefined || lengthOnly !== null ? undefined : routeExposure(graph, route, shade);
+    return {
+      type: "route",
+      line,
+      shortestLine: route === direct ? line : routeLine(graph, direct),
+      ...(chosen === undefined || shade === undefined ? {} : {
+        exposure: { chosen, shortest: route === direct ? chosen : routeExposure(graph, direct, shade) },
+      }),
+      lengthM: route.lengthM,
+      targetM: route.targetM,
+      shortestLengthM: direct.lengthM,
+      shortestTargetM: direct.targetM,
+      lengthOnly,
+      failedTiles,
+      loadMs,
+      routeMs: performance.now() - startMs - loadMs,
+      ...(window === undefined ? {} : { window }),
+    };
+  };
   // Enough slices for the longest route allowed, with some slack.
   const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
+  const suns = sunsFor(slices);
+  const stepMs = SLICE_S * 1000;
+  const departures = Math.floor(windowMs / stepMs) + 1;
+  const departureAt = (k: number): number => departureMs + k * stepMs;
+  // In the dark, skip the terrain requests, detour search, and repeated comparisons of the same walk.
+  // A window reaching daylight still needs its full search, even if the first departure is at night.
+  if (buildings === null || (windowMs === 0 ? !sunUpAtDeparture : !suns.some(isSunUp))) {
+    const window = windowMs === 0 ? undefined : {
+      departureMs,
+      departures: Array.from({ length: buildings === null ? 1 : departures }, (_, k) => ({
+        departureMs: departureAt(k), targetFraction: targetFraction(shortest),
+      })),
+    };
+    t.totalMs = performance.now() - startMs;
+    return resultFor(shortest, shortest, buildings === null ? "noShadowData" : "sunDown", t.totalMs, undefined, window);
+  }
   // Only the streets that a route within the detour can use need shade.
   const bounds = routeBounds(graph, ends.start, ends.end, shortest.lengthM * (1 + detour));
   const usable = usableEdges(graph, bounds);
@@ -375,6 +426,7 @@ export async function planRoute(
     ]);
     if (found.failedTiles + foundTrees.failedTiles > 0) {
       // Not kept, so that the next plan tries those tiles again.
+      failedTiles += found.failedTiles + foundTrees.failedTiles;
       walkMemo.shade = null;
     }
     const shadowsStartMs = performance.now();
@@ -393,19 +445,21 @@ export async function planRoute(
     return index;
   };
   // Every slice's tiles at once, rather than a round of requests for each slice the sun moves into new ones.
-  if (buildings !== null && await checkpoint()) {
+  if (await checkpoint()) {
     return null;
   }
-  const shadeTiles = prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), walkAreaTiles);
-  if (terrain !== null && buildings !== null) {
+  const shadeTiles = prefetchShadeTiles(buildings, trees, shadeArea, suns, walkAreaTiles);
+  if (terrain !== null) {
     const terrainStartMs = performance.now();
-    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, sunsFor(slices), { graph, edges: usable.edges, decks }, walkMemo.field);
+    planTerrain = await loadPlanTerrain(terrain, buildings, trees, shadeArea, suns, { graph, edges: usable.edges, decks }, walkMemo.field);
     walkMemo.field = planTerrain?.field ?? null;
+    // A missing field means no ground under the walk was available at all.
+    failedTiles += planTerrain?.failedTiles ?? 1;
     t.terrainMs = performance.now() - terrainStartMs;
     t.terrainTiles = planTerrain?.tiles ?? 0;
     if (planTerrain !== null) {
       // The tiles whose shadows reach farther down onto lower ground.
-      prefetchShadeTiles(buildings, trees, shadeArea, sunsFor(slices), shadeTiles, planTerrain.reach);
+      prefetchShadeTiles(buildings, trees, shadeArea, suns, shadeTiles, planTerrain.reach);
     }
   }
   // After `addEndpoints`, so the ground has the walk's own start and end.
@@ -415,14 +469,11 @@ export async function planRoute(
     walkMemo.shade = { key: shadeKey, ...sliceShade(graph, stats, walkGround) };
   }
   const { indexes, shade: indexedShade } = walkMemo.shade;
-  if (windowMs > 0 && buildings !== null) {
-    if (await checkpoint()) {
-      return null;
-    }
-    const stepSlices = 1;
-    const departures = Math.floor(windowMs / (stepSlices * SLICE_S * 1000)) + 1;
-    const departureAt = (k: number): number => departureMs + k * stepSlices * SLICE_S * 1000;
-    const planBuildings = { manifest: buildings.manifest, tiles: heldTiles(buildings.tiles) };
+  if (await checkpoint()) {
+    return null;
+  }
+  const planBuildings = { manifest: buildings.manifest, tiles: heldTiles(buildings.tiles) };
+  if (windowMs > 0) {
     let indexMs = 0;
     const indexAt = async (slice: number): Promise<ShadowIndex> => {
       const sun = sunAt(slice);
@@ -437,8 +488,8 @@ export async function planRoute(
     };
     const graphMs = performance.now() - startMs;
     const result = await chooseDeparture(
-      graph, ends.start, ends.end, mode, detour, { departures, stepSlices, slices }, indexAt, checkpoint,
-      { indexes, shade: indexedShade }, bounds,
+      graph, ends.start, ends.end, mode, detour, { departures, stepSlices: 1, slices }, indexAt, checkpoint,
+      { indexes, shade: indexedShade }, bounds, shortest,
     );
     if (result === null) {
       return null;
@@ -447,60 +498,23 @@ export async function planRoute(
     t.searchMs = t.totalMs - graphMs - indexMs - t.shade.ms;
     const { choice } = result;
     const loadMs = graphMs + indexMs;
-    return {
-      type: "route",
-      line: routeLine(graph, choice.route),
-      shortestLine: routeLine(graph, choice.shortest),
-      lengthM: choice.route.lengthM,
-      targetM: choice.route.targetM,
-      shortestLengthM: choice.shortest.lengthM,
-      shortestTargetM: choice.shortest.targetM,
-      lengthOnly: result.sunDown ? "sunDown" : null,
-      failedTiles,
-      loadMs,
-      routeMs: performance.now() - startMs - loadMs,
-      window: {
-        departureMs: departureAt(result.best),
-        departures: result.fractions.map((targetFraction, k) => ({ departureMs: departureAt(k), targetFraction })),
-      },
-    };
+    const shade: EdgeShade = (edge, slice) => indexedShade(edge, result.best + Math.min(slice, slices - 1));
+    return resultFor(choice.route, choice.shortest, result.sunDown ? "sunDown" : null, loadMs, shade, {
+      departureMs: departureAt(result.best),
+      departures: result.fractions.map((targetFraction, k) => ({ departureMs: departureAt(k), targetFraction })),
+    });
   }
-  let shade: EdgeShade = () => 1;
-  if (lengthOnly === null && buildings !== null) {
-    if (await checkpoint()) {
-      return null;
-    }
-    const planBuildings = { manifest: buildings.manifest, tiles: heldTiles(buildings.tiles) };
-    for (let slice = indexes.length; slice < slices; slice++) {
-      indexes.push(await shadowIndex(planBuildings, slice));
-    }
-    shade = indexedShade;
+  for (let slice = indexes.length; slice < slices; slice++) {
+    indexes.push(await shadowIndex(planBuildings, slice));
   }
   const loadMs = performance.now() - startMs;
-  const choice = await chooseRoute(graph, ends.start, ends.end, mode, lengthOnly === null ? detour : 0, shade, checkpoint, bounds);
+  const choice = await chooseRoute(graph, ends.start, ends.end, mode, detour, indexedShade, checkpoint, bounds, shortest);
   if (choice === null) {
     return null;
   }
   t.totalMs = performance.now() - startMs;
   t.searchMs = t.totalMs - loadMs - t.shade.ms;
-  // A window without building data: every departure would score the same, so only the first is tried.
-  const window: RouteWindow | null = windowMs > 0
-    ? { departureMs, departures: [{ departureMs, targetFraction: targetFraction(choice.route) }] }
-    : null;
-  return {
-    type: "route",
-    line: routeLine(graph, choice.route),
-    shortestLine: routeLine(graph, choice.shortest),
-    lengthM: choice.route.lengthM,
-    targetM: choice.route.targetM,
-    shortestLengthM: choice.shortest.lengthM,
-    shortestTargetM: choice.shortest.targetM,
-    lengthOnly,
-    failedTiles,
-    loadMs,
-    routeMs: performance.now() - startMs - loadMs,
-    ...(window === null ? {} : { window }),
-  };
+  return resultFor(choice.route, choice.shortest, null, loadMs, indexedShade);
 }
 
 /** The keys (`x/y`) of the tiles a prefetch started, for each tile cache it filled. */
@@ -600,8 +614,8 @@ export interface DepartureChoice {
  * A departure with the sun down throughout its walk is routed by length only, like a single sun-down one.
  * `checkpoint` runs before each departure and between A* runs;
  * when it resolves true, this stops and returns null.
- * `shared`, when given, is the slices' shade made so far, which this adds to,
- * and `bounds` are the walk's `routeBounds`, when they're known already.
+ * `shared`, when given, is the slices' shade made so far, which this adds to.
+ * `bounds` and `shortest` are the walk's bounds and shortest path, when known already.
  */
 export async function chooseDeparture(
   graph: WalkGraph,
@@ -614,6 +628,7 @@ export async function chooseDeparture(
   checkpoint: () => Promise<boolean>,
   shared: SliceShade = sliceShade(graph),
   bounds: RouteBounds | null = null,
+  shortest: Route | null = null,
 ): Promise<DepartureChoice | null> {
   const { departures, stepSlices, slices } = steps;
   const { indexes } = shared;
@@ -630,7 +645,7 @@ export async function chooseDeparture(
     const sunDown = indexes.slice(offset, offset + slices).every((index) => index.allShade);
     // Past the last slice, keep its shade, as a single departure does.
     const shade: EdgeShade = (edge, slice) => shared.shade(edge, offset + Math.min(slice, slices - 1));
-    const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint, bounds);
+    const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint, bounds, shortest);
     if (choice === null) {
       return null;
     }

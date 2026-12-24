@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
 import { heightAlong, walkGroundFor } from "./ground";
 import type { MetricPoint } from "./projection";
-import { chooseRoute, edgeShadeFromIndexes, findRoute, SLICE_M, type EdgeShade } from "./route";
+import { chooseRoute, edgeShadeFromIndexes, findRoute, routeExposure, routeLine, SLICE_M, type EdgeShade } from "./route";
 import { DEFAULT_MAX_SHADOW_LENGTH_M } from "./shadow";
 import { createShadowIndex } from "./shadowIndex";
 import { bisectedFraction, pointInPrismShadow } from "./shadowReference";
@@ -81,6 +81,31 @@ describe("findRoute", () => {
     expect(route?.edges).toEqual([toS, direct]);
     expect(route?.targetM).toBeCloseTo(SLICE_M + 10 + 100, 6);
     expect(new Set(slices)).toEqual(new Set([1]));
+  });
+});
+
+describe("routeExposure", () => {
+  it("colors every bend by the shade at the start of its edge, in walking order", () => {
+    const { graph, origin, e, direct, toS } = twoWays(SLICE_M + 10);
+    graph.edgeGeometry[direct] = [0, 0, 50, 0, 100, 0];
+    const shade: EdgeShade = (edge, slice) => (edge === direct ? 0.2 : 0) + slice * 0.5;
+    for (const [from, to, expected] of [
+      [origin, e, [0, 0.7, 0.7]],
+      [e, origin, [0.2, 0.2, 0]],
+    ] as const) {
+      const route = findRoute(graph, from, to, "shade", 0, shade);
+      if (route === null) {
+        throw new Error("Expected a connected walk");
+      }
+      expect(route.edges).toContain(toS);
+      expect(routeLine(graph, route)).toHaveLength(expected.length + 1);
+      expect(routeExposure(graph, route, shade)).toEqual(expected);
+    }
+  });
+
+  it("has no segments on a zero-length walk", () => {
+    const route = { edges: [], fromNodes: [], lengthM: 0, targetM: 0 };
+    expect(routeExposure(emptyGraph(), route, () => 1)).toEqual([]);
   });
 });
 
