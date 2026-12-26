@@ -3,7 +3,7 @@ import { castsNothing, shadedFractionBetween, type Blocker, type ShadowIndex } f
 import type { ShadowPiece } from "./shadow";
 import { gridToLat, gridToLng } from "./tiles";
 import type { WalkGraph } from "./walkGraph";
-import { ALWAYS_SHADED } from "./walkTiles";
+import { ALWAYS_SHADED, WALK_FLAGS } from "./walkTiles";
 
 /**
  * Sun and shade walking routes: A* over the walking graph,
@@ -24,6 +24,12 @@ export const SLICE_M = WALK_SPEED_MPS * SLICE_S;
 
 /** Largest shade weight tried; with it, a fully shaded meter costs 5 sunny ones in Sun mode. */
 const MAX_WEIGHT = 4;
+
+/**
+ * How far to each side of a sidewalk's line people walk, in meters: enough to find a strip of sun or shade,
+ * and still off the curb and the buildings on Philadelphia's narrowest usual sidewalks (8 ft).
+ */
+export const SIDEWALK_SIDE_M = 0.8;
 
 /** Bisection steps on the weight after trying {@link MAX_WEIGHT}. */
 const WEIGHT_STEPS = 4;
@@ -83,12 +89,14 @@ function clockReadMs(): number {
  * `stats`, when given, counts the shades computed and estimates their time (for timing runs).
  * `ground`, when given, is the ground along `graph`'s edges, for indexes made with terrain:
  * each edge is then shaded in 3D, stretch by stretch between its profile's breakpoints.
+ * With `mode`, sidewalks are walked on their best side for it, stretch by stretch.
  */
 export function edgeShadeFromIndexes(
   graph: WalkGraph,
   indexes: readonly ShadowIndex[],
   stats: ShadeStats | null = null,
   ground: WalkGround | null = null,
+  mode: RouteMode | null = null,
 ): EdgeShade {
   const clockMs = stats === null ? 0 : clockReadMs();
   // An edge added since the ground was made has no profile, and is shaded flat.
@@ -117,7 +125,7 @@ export function edgeShadeFromIndexes(
   const shadeOf = (g: WalkGraph, edge: number, index: ShadowIndex): number => {
     // An edge new to this search starts with the last edge's blocker: the search moves from one edge to the next.
     blocker.footprint = blockers[edge] ?? blocker.footprint;
-    const shade = edgeShade(g, edge, index, profileOf, blocker);
+    const shade = edgeShade(g, edge, index, profileOf, blocker, mode);
     blockers[edge] = blocker.footprint ?? undefined;
     return shade;
   };
@@ -159,12 +167,36 @@ export function edgeShadeFromIndexes(
   };
 }
 
+/** {@link shadedFractionBetween} along the side of a sidewalk with the most of `mode`'s target, or its middle. */
+function bestSide(mode: RouteMode): typeof shadedFractionBetween {
+  const best = mode === "sun" ? 0 : 1;
+  return (from, to, index, zFrom, zTo, blocker) => {
+    let shaded = shadedFractionBetween(from, to, index, zFrom, zTo, blocker);
+    const [x0, y0] = from;
+    const [x1, y1] = to;
+    const lengthM = Math.hypot(x1 - x0, y1 - y0);
+    if (lengthM === 0) {
+      return shaded;
+    }
+    const dx = (-(y1 - y0) / lengthM) * SIDEWALK_SIDE_M;
+    const dy = ((x1 - x0) / lengthM) * SIDEWALK_SIDE_M;
+    for (let side = -1; side <= 1 && shaded !== best; side += 2) {
+      const beside = shadedFractionBetween(
+        [x0 + side * dx, y0 + side * dy], [x1 + side * dx, y1 + side * dy], index, zFrom, zTo, blocker,
+      );
+      shaded = mode === "sun" ? Math.min(shaded, beside) : Math.max(shaded, beside);
+    }
+    return shaded;
+  };
+}
+
 function edgeShade(
   graph: WalkGraph,
   edge: number,
   index: ShadowIndex,
   profileOf: (edge: number) => EdgeProfile | null,
   blocker: Blocker,
+  mode: RouteMode | null,
 ): number {
   // With the sun down, everything is in shade.
   if (index.allShade || ((graph.edgeFlags[edge] ?? 0) & ALWAYS_SHADED) !== 0) {
@@ -174,9 +206,11 @@ function edgeShade(
   if (castsNothing(index)) {
     return 0;
   }
+  const stretch = mode !== null && ((graph.edgeFlags[edge] ?? 0) & WALK_FLAGS.sidewalk) !== 0
+    ? bestSide(mode) : shadedFractionBetween;
   const profile = index.relief === null ? null : profileOf(edge);
   if (profile !== null) {
-    return edgeShadeOnGround(graph, edge, index, profile, blocker);
+    return edgeShadeOnGround(graph, edge, index, profile, blocker, stretch);
   }
   const geometry = graph.edgeGeometry[edge] ?? [];
   let shaded = 0;
@@ -189,7 +223,7 @@ function edgeShade(
     const to = index.projection.project(gridToLng(X), gridToLat(Y));
     const units = Math.hypot(X - (geometry[i - 2] ?? 0), Y - (geometry[i - 1] ?? 0));
     if (units > 0) {
-      shaded += units * shadedFractionBetween(from, to, index, NaN, NaN, blocker);
+      shaded += units * stretch(from, to, index, NaN, NaN, blocker);
       total += units;
     }
     from = to;
@@ -208,7 +242,14 @@ const BREAKPOINT_SLACK_M = 1e-4;
  * so the ground is linear along each stretch, which is then shaded in 3D.
  * Each stretch counts by its length, as the polyline's segments do.
  */
-function edgeShadeOnGround(graph: WalkGraph, edge: number, index: ShadowIndex, profile: EdgeProfile, blocker: Blocker): number {
+function edgeShadeOnGround(
+  graph: WalkGraph,
+  edge: number,
+  index: ShadowIndex,
+  profile: EdgeProfile,
+  blocker: Blocker,
+  stretch: typeof shadedFractionBetween,
+): number {
   const geometry = graph.edgeGeometry[edge] ?? [];
   let units = 0;
   for (let i = 2; i + 1 < geometry.length; i += 2) {
@@ -247,14 +288,14 @@ function edgeShadeOnGround(graph: WalkGraph, edge: number, index: ShadowIndex, p
           const breakW = (breakM - startM) / (endM - startM);
           const breakPoint = index.projection.project(gridToLng(X0 + breakW * (X1 - X0)), gridToLat(Y0 + breakW * (Y1 - Y0)));
           const breakZ = heightM[next] as number;
-          shaded += segmentUnits * (breakW - w) * shadedFractionBetween(point, breakPoint, index, z, breakZ, blocker);
+          shaded += segmentUnits * (breakW - w) * stretch(point, breakPoint, index, z, breakZ, blocker);
           w = breakW;
           point = breakPoint;
           z = breakZ;
         }
         next++;
       }
-      shaded += segmentUnits * (1 - w) * shadedFractionBetween(point, to, index, z, zTo, blocker);
+      shaded += segmentUnits * (1 - w) * stretch(point, to, index, z, zTo, blocker);
     }
     from = to;
     zFrom = zTo;

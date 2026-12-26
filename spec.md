@@ -99,6 +99,8 @@ and standing, running, and riding don't. Only the totals are kept, in the browse
 The choice survives a clock refresh.
 "Sun & Shade" (on by default) colors each edge of the selected route blue if at least half shaded, orange otherwise,
 using the same time slices as its score.
+Sidewalks are scored on their best side, stretch by stretch: along their line, and 0.8 m to each side of it,
+taking the sunniest of the three in Sun mode and the shadiest in Shade mode.
 Dots connect off-path pins to the walking graph without counting those gaps in the route.
 
 - **Graph** (`src/walkTiles.ts`, `src/walkGraph.ts`):
@@ -371,7 +373,7 @@ into a walking graph in the same zoom-15 tiles; see [`pipeline/WALK.md`](pipelin
 - **Walkable:** footways, paths, steps, plazas, and streets (walked along the centerline),
   minus anything closed to pedestrians and motorways.
   A street is dropped where its sidewalks are mapped separately,
-  so routes follow the sidewalks,
+  so routes follow the sidewalks, on the side of the street that suits them,
   and where that leaves a corner without a mapped crossing, the sidewalks are linked across it.
 - **Graph:** about 843,000 nodes and 1,017,000 edges, each at most 50 m,
   with flags for crossings, sidewalks, covered ways, tunnels, indoor ways, bridges, plazas, and streets.

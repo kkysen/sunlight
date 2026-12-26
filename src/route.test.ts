@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
 import { heightAlong, walkGroundFor } from "./ground";
-import type { MetricPoint } from "./projection";
+import { createProjection, type MetricPoint } from "./projection";
 import { chooseRoute, edgeShadeFromIndexes, findRoute, routeExposure, routeLine, SLICE_M, type EdgeShade } from "./route";
 import { DEFAULT_MAX_SHADOW_LENGTH_M } from "./shadow";
 import { createShadowIndex } from "./shadowIndex";
 import { bisectedFraction, pointInPrismShadow } from "./shadowReference";
 import { CELL_UNITS, decodeTerrainTile, TerrainField } from "./terrainTiles";
 import { encodeTerrain, terrainGrid } from "./testTerrainTiles";
-import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
+import { gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS } from "./tiles";
 import { addEdge, addNode, metersPerUnit, type WalkGraph } from "./walkGraph";
 import { WALK_FLAGS } from "./walkTiles";
 
@@ -133,6 +133,39 @@ describe("edgeShadeFromIndexes", () => {
     const shade = edgeShadeFromIndexes(graph, [noBuildings]);
     expect(shade(open, 0)).toBe(0);
     expect(shade(tunnel, 3)).toBe(1);
+  });
+});
+
+describe("the sides of a sidewalk", () => {
+  const reference = { lng: -75.16, lat: 39.95 };
+  const projection = createProjection(reference.lng, reference.lat);
+
+  /** The shade of a way running 100 m east, just past a building to its west whose shadow ends `edgeM` north of it. */
+  function shadeOf(edgeM: number, flags: number, mode: "sun" | "shade" | null): number {
+    const graph = emptyGraph();
+    const at = (x: number, y: number): [number, number] => projection.unproject(x, y);
+    const grid = ([lng, lat]: [number, number]): [number, number] =>
+      [lngToTileX(lng, 31), latToTileY(lat, 31)];
+    const [ax, ay] = grid(at(0, 0));
+    const [bx, by] = grid(at(100, 0));
+    const edge = addEdge(graph, addNode(graph, ax, ay), addNode(graph, bx, by), flags, [ax, ay, bx, by]);
+    const ring = [at(-20, edgeM), at(-1, edgeM), at(-1, edgeM + 30), at(-20, edgeM + 30)];
+    const index = createShadowIndex([{ rings: [ring], heightM: 200 }], { azimuthDeg: 270, altitudeDeg: 20 }, { reference });
+    return edgeShadeFromIndexes(graph, [index], null, null, mode)(edge, 0);
+  }
+
+  it("counts the sunnier or shadier side of a sidewalk", () => {
+    expect(shadeOf(0.4, WALK_FLAGS.sidewalk, "sun")).toBe(0);
+    expect(shadeOf(0.4, WALK_FLAGS.sidewalk, "shade")).toBe(1);
+    expect(shadeOf(-0.4, WALK_FLAGS.sidewalk, "sun")).toBe(0);
+    expect(shadeOf(-0.4, WALK_FLAGS.sidewalk, "shade")).toBe(1);
+  });
+
+  it("is only as wide as a sidewalk, and only for one", () => {
+    expect(shadeOf(2, WALK_FLAGS.sidewalk, "shade")).toBe(0);
+    expect(shadeOf(-2, WALK_FLAGS.sidewalk, "sun")).toBe(1);
+    expect(shadeOf(0.4, 0, "shade")).toBe(0);
+    expect(shadeOf(-0.4, WALK_FLAGS.sidewalk, null)).toBe(1);
   });
 });
 

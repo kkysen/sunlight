@@ -178,7 +178,7 @@ export function walkArea(from: [number, number], to: [number, number]): Bounds {
 }
 
 /**
- * The box around `edges` of `graph` and about a meter more, for loading the buildings that shade them, or null when there are none.
+ * The box around `edges` of `graph` and about two meters more, for loading the buildings that shade them, or null when there are none.
  */
 export function edgeArea(graph: WalkGraph, edges: readonly number[]): Bounds | null {
   let minX = Infinity;
@@ -199,8 +199,9 @@ export function edgeArea(graph: WalkGraph, edges: readonly number[]): Bounds | n
   if (minX > maxX) {
     return null;
   }
-  // Grid Y grows southward. About a meter wider on each side, over the small differences between the projections that shadows are measured in.
-  const slackDeg = 1e-5;
+  // Grid Y grows southward. About two meters wider on each side, over the sides of sidewalks
+  // and the small differences between the projections that shadows are measured in.
+  const slackDeg = 2e-5;
   return {
     west: gridToLng(minX) - slackDeg,
     south: gridToLat(maxY) - slackDeg,
@@ -251,9 +252,12 @@ export function sliceShade(graph: WalkGraph, stats: ShadeStats | null = null, gr
   return { indexes, shade: edgeShadeFromIndexes(graph, indexes, stats, ground) };
 }
 
-interface ShadeMemo extends SliceShade {
+interface ShadeMemo {
   /** The request, sheds, and ground it was made for. */
   key: readonly unknown[];
+  indexes: ShadowIndex[];
+  /** A sidewalk's shade depends on the mode, as its sunnier or shadier side is walked. */
+  shade: Record<RouteMode, EdgeShade>;
 }
 
 function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
@@ -470,9 +474,12 @@ export async function planRoute(
   const walkGround = planTerrain === null ? null : walkGroundFor(graph, planTerrain.field, decks);
   const shadeKey = [departureMs, windowMs, detour, sheds, stats, planTerrain?.field];
   if (walkMemo.shade === null || !sameKey(walkMemo.shade.key, shadeKey)) {
-    walkMemo.shade = { key: shadeKey, ...sliceShade(graph, stats, walkGround) };
+    const made: ShadowIndex[] = [];
+    const shadeFor = (target: RouteMode): EdgeShade => edgeShadeFromIndexes(graph, made, stats, walkGround, target);
+    walkMemo.shade = { key: shadeKey, indexes: made, shade: { sun: shadeFor("sun"), shade: shadeFor("shade") } };
   }
-  const { indexes, shade: memoShade } = walkMemo.shade;
+  const { indexes } = walkMemo.shade;
+  const memoShade = walkMemo.shade.shade[mode];
   // The memo's shade is per slice, whatever the speed.
   const paced = (shade: EdgeShade): EdgeShade => Object.assign(shade, { sliceM });
   const indexedShade = paced((edge, slice) => memoShade(edge, slice));

@@ -1,5 +1,5 @@
 import type { LocalProjection } from "./projection";
-import type { RouteBounds } from "./route";
+import { SIDEWALK_SIDE_M, type RouteBounds } from "./route";
 import { shadowDirection } from "./shadow";
 import type { SunPosition } from "./sun";
 import { gridToLat, gridToLng } from "./tiles";
@@ -15,8 +15,8 @@ import type { WalkGraph } from "./walkGraph";
 /** Across the shadows, how wide each strip of a {@link StreetCover} is, in meters. */
 const STRIP_M = 16;
 
-/** Slack on every side of a shadow, in meters, over rounding and the shadow queries' own clearance. */
-const SLACK_M = 1;
+/** Slack on every side of a shadow, in meters, over rounding, the shadow queries' own clearance, and the sides of sidewalks. */
+const SLACK_M = 1 + SIDEWALK_SIDE_M;
 
 /** The edges routes within `bounds` can take, and the fewest meters walked before each. */
 export interface UsableEdges {
