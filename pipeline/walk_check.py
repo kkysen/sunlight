@@ -183,6 +183,8 @@ def main() -> None:
     others = sum(n for (p, q, _, _), n in cross.items() if "Manhattan" not in (p, q))
     print(f"  (and {others} edges between other boroughs or outside)")
 
+    if "Manhattan" not in boroughs:
+        return
     # Without bridges and tunnels, what does Manhattan's largest piece reach?
     nb = UnionFind(len(nodes))
     for i, j, k in zip(a.tolist(), b.tolist(), kf.tolist()):

@@ -163,6 +163,26 @@ the component sizes are the same with or without this step,
 except for the street-only pieces it removes.
 Streets that stay are flagged `street`, so the app can tell a centerline from a path.
 
+### Sidewalks from the curbs
+
+Where OpenStreetMap has no sidewalks, as on most of Philadelphia's streets,
+walking the centerline can't tell the sunny side from the shady one.
+So with `--curbs`, `walk_sidewalks.py` makes them from the city's own curb lines:
+polygons of the land inside each block's curbs.
+A line 1.6 m inside a polygon's edge runs along the sidewalks around the block, corners included.
+It's kept where a street runs beside it (within 15 m, or 25 m for busier roads, and within about 30 degrees of parallel)
+and no mapped walk does (within 5 m).
+Land under 10 m across is a median or a traffic island, and has none;
+neither do `service` ways (alleys and driveways), which stay walked along their centerline.
+
+These sidewalks are flagged `sidewalk` like the mapped ones, with way ID -1 in `edge_ways.json`,
+and are in place before the doubled streets are found, so a street with one on both sides is dropped.
+Then they're joined to every walk and alley on the ground that crosses them, and the corners are linked (below),
+before any dropped street is put back to keep things connected.
+
+In Philadelphia (2026-12-26), that adds 4,485 km of sidewalks,
+and takes the streets walked along their centerline, alleys aside, from 2,943 km to 442 km.
+
 ### Corner links
 
 With a street gone, its sidewalks join only where a crossing is mapped,

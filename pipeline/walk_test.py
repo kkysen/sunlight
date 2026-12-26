@@ -5,8 +5,11 @@ import unittest
 
 import numpy as np
 
+import shapely
+
 import tileformat as tf
 import walk_build as wb
+import walk_sidewalks as ws
 import walkformat as wf
 
 LON = -73.8467
@@ -222,6 +225,55 @@ class DroppedIntersectionTest(unittest.TestCase):
         g.interior = [g.interior[i] for i in keep]
         centers = wb.dropped_intersections(g, before, [through, side], [])
         np.testing.assert_allclose(centers, ORIGIN, atol=1.0)
+
+
+def block(west: float, south: float, east: float, north: float) -> shapely.Polygon:
+    return shapely.box(X0 + west / UNIT_M, Y0 - north / UNIT_M, X0 + east / UNIT_M, Y0 - south / UNIT_M)
+
+
+class CurbSidewalkTest(unittest.TestCase):
+    """Two streets 10 m wide crossing at the origin, with a block at each corner."""
+
+    BLOCKS = [block(x, y, x + 90, y + 90) for x in (-95.0, 5.0) for y in (-95.0, 5.0)]
+    EAST = ((-95.0, 0.0), 100, (95.0, 0.0))
+    NORTH = ((0.0, -95.0), 100, (0.0, 95.0))
+
+    def flagged(self, g: wb.Graph, flag: str) -> list[int]:
+        return [i for i, k in enumerate(g.kind_flags) if k & wf.FLAG_BIT[flag]]
+
+    def meters(self, g: wb.Graph, i: int) -> np.ndarray:
+        return (g.nodes[[g.a[i], g.b[i]]] - [X0, Y0]) * UNIT_M
+
+    def test_both_sides_take_the_street_s_place(self) -> None:
+        g = wb.build_graph([way(STREET, *self.EAST), way(STREET, *self.NORTH)], 50.0)
+        # Around each block's corner, about 90 m each way.
+        self.assertAlmostEqual(wb.add_sidewalks(g, self.BLOCKS, LAT, 50.0), 8 * 88, delta=60)
+        for i in self.flagged(g, "sidewalk"):
+            self.assertAlmostEqual(float(np.abs(self.meters(g, i)).min()), 5 + ws.INSET_M, delta=0.3)
+        self.assertEqual(sorted(wb.doubled_streets(g)), self.flagged(g, "street"))
+
+    def test_a_mapped_sidewalk_is_not_made_twice(self) -> None:
+        mapped = way(SIDEWALK, (7.0, 7.0), (95.0, 7.0))
+        g = wb.build_graph([way(STREET, (6.0, 0.0), (95.0, 0.0)), mapped], 50.0)
+        wb.add_sidewalks(g, self.BLOCKS, LAT, 50.0)
+        made = [i for i, w in enumerate(g.way_ids) if w == ws.SIDEWALK_WAY]
+        self.assertTrue(made)
+        for i in made:
+            # World units grow southward.
+            self.assertGreater(float(self.meters(g, i)[:, 1].min()), 0)
+
+    def test_a_median_has_no_sidewalk(self) -> None:
+        g = wb.build_graph([way(STREET, *self.EAST)], 50.0)
+        self.assertEqual(wb.add_sidewalks(g, [block(-95, 5, 95, 13)], LAT, 50.0), 0)
+
+    def test_an_alley_joins_the_sidewalk_it_crosses(self) -> None:
+        alley = way({"highway": "service"}, (50.0, 0.0), (50.0, 60.0))
+        g = wb.build_graph([way(STREET, *self.EAST), alley], 50.0)
+        wb.add_sidewalks(g, self.BLOCKS, LAT, 50.0)
+        self.assertEqual(wb.join_sidewalks(g), 1)
+        met = [n for n in range(len(g.nodes)) if (np.array(g.a + g.b) == n).sum() == 4]
+        self.assertEqual(len(met), 1)
+        np.testing.assert_allclose((g.nodes[met[0]] - [X0, Y0]) * UNIT_M, [50.0, -(5 + ws.INSET_M)], atol=0.3)
 
 
 class ClassifyTest(unittest.TestCase):

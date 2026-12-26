@@ -1,4 +1,4 @@
-"""Download Philadelphia's building footprints, tree inventory, bridge outlines, and limits from the city's ArcGIS layers.
+"""Download Philadelphia's building footprints, tree inventory, curbs, bridge outlines, and limits from the city's ArcGIS layers.
 
 The footprints (`LI_BUILDING_FOOTPRINTS`) and trees (`ppr_tree_inventory_2026`) are written
 as the CSV pages that `download.py` and `tree_download.py` write for New York,
@@ -23,6 +23,8 @@ BASE_URL = "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services"
 FOOTPRINTS = "LI_BUILDING_FOOTPRINTS"
 TREES = "ppr_tree_inventory_2026"
 LIMITS = "City_Limits"
+# The land inside each block's curbs, sidewalks included.
+CURBS = "Curbs_No_Cartways"
 PLANIMETRIC = "PLANIMETRIC_2015"
 # Outlines of road bridges, elevated rail, and footbridges.
 DECKS = "fcode in (1200, 1210, 1220)"
@@ -94,6 +96,14 @@ def footprint_row(feature: Feature) -> Row:
     }
 
 
+def curb_row(feature: Feature) -> Row:
+    geometry = feature["geometry"]
+    return {
+        "objectid": text(feature["properties"]["OBJECTID"]),
+        "the_geom": "" if geometry is None else shapely.to_wkt(shapely.from_geojson(json.dumps(geometry)), rounding_precision=8),
+    }
+
+
 def latin_name(name: str) -> str:
     """`PLATANUS X ACERIFOLIA - LONDON PLANETREE` as New York writes it: `Platanus x acerifolia - London planetree`."""
     latin, _, common = name.partition(" - ")
@@ -145,7 +155,7 @@ def download(out_dir: Path, layer: str, fields: str, key: str, to_row: Callable[
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("out_dir", type=Path, help="gets `buildings/`, `trees/`, `limits.geojson`, and `decks.geojson`")
+    parser.add_argument("out_dir", type=Path, help="gets `buildings/`, `trees/`, `curbs/`, `limits.geojson`, and `decks.geojson`")
     args = parser.parse_args()
     args.out_dir.mkdir(parents=True, exist_ok=True)
     limits = [feature["geometry"] for feature in fetch(LIMITS, "1=1", "objectid")]
@@ -156,6 +166,7 @@ def main() -> None:
     if not 1400 <= len(decks) < PAGE_SIZE:
         raise RuntimeError(f"{len(decks)} bridge outlines, where there were 1,476 on 2026-12-26")
     (args.out_dir / "decks.geojson").write_text(json.dumps({"type": "FeatureCollection", "features": decks}) + "\n")
+    download(args.out_dir / "curbs", CURBS, "OBJECTID", "objectid", curb_row)
     download(args.out_dir / "trees", TREES, "objectid,tree_name,tree_dbh,loc_x,loc_y", "objectid", tree_row)
     download(
         args.out_dir / "buildings",

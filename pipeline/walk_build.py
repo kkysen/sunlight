@@ -26,6 +26,7 @@ import json
 import math
 import shutil
 import time
+from collections.abc import Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -35,6 +36,7 @@ import shapely
 import shapely.ops
 
 import tileformat as tf
+import walk_sidewalks as ws
 import walkformat as wf
 from cities import CITIES, City, add_city_argument
 
@@ -388,19 +390,16 @@ class UnionFind:
         return np.array([self.find(i) for i in range(len(self.parent))], dtype=np.int64)
 
 
-def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
-    """Drop street edges with a separately mapped sidewalk alongside on both sides.
+def doubled_streets(g: Graph) -> dict[int, float]:
+    """Street edges with a sidewalk mapped alongside on both sides, and their lengths in meters.
 
     Many NYC streets have their sidewalks mapped as separate ways
     without the street being tagged `sidewalk=separate`.
     Walking down the centerline then duplicates the sidewalks next to it,
     with the shade of the middle of the road rather than of either sidewalk.
-    So a street edge is dropped when, at each of 3 points along it,
+    A street edge counts when, at each of 3 points along it,
     a footway, path, or pedestrian way that isn't a crossing runs roughly parallel to it
-    within the radius both on its left and on its right,
-    unless dropping it would disconnect its ends.
-    Returns the number of edges dropped, their total length in meters,
-    and the number kept only to preserve connectivity.
+    within the radius both on its left and on its right.
     """
     kinds = np.array(g.kind_flags, dtype=np.int64)
     base = kinds & ((1 << wf.KIND_BITS) - 1)
@@ -408,7 +407,7 @@ def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
     side_idx = np.flatnonzero(np.isin(base, walk_kinds) & (kinds & (wf.FLAG_BIT["crossing"] | wf.FLAG_BIT["street"]) == 0))
     street_idx = np.flatnonzero(kinds & wf.FLAG_BIT["street"])
     if len(street_idx) == 0 or len(side_idx) == 0:
-        return 0, 0.0, 0
+        return {}
 
     def line(i: int) -> np.ndarray:
         return np.vstack([g.nodes[g.a[i]], g.interior[i], g.nodes[g.b[i]]]).astype(np.float64)
@@ -418,7 +417,6 @@ def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
 
     side_lines = [line(i) for i in side_idx.tolist()]
     side_geoms = np.array([shapely.LineString(s) for s in side_lines])
-    side_dir = unit(np.array([s[-1] - s[0] for s in side_lines]))
     tree = shapely.STRtree(side_geoms)
     unit_m = tf.meters_per_unit(40.7)
 
@@ -439,7 +437,9 @@ def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
 
     points = shapely.points(pts)
     sample_i, side_j = tree.query(points, predicate="dwithin", distance=radius)
-    parallel = np.abs((dirs[sample_i] * side_dir[side_j]).sum(axis=1)) >= PARALLEL_COS
+    # Where it's nearest, since a sidewalk can go on around the corner.
+    beside_at = shapely.line_locate_point(side_geoms[side_j], points[sample_i])
+    parallel = np.abs((dirs[sample_i] * ws.directions(side_geoms[side_j], beside_at, half)).sum(axis=1)) >= PARALLEL_COS
     sample_i = sample_i[parallel]
     side_j = side_j[parallel]
     nearest = shapely.get_coordinates(
@@ -452,30 +452,52 @@ def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
     left[sample_i[cross < 0]] = True
     right[sample_i[cross > 0]] = True
     both = (left & right).reshape(len(street_idx), len(fractions)).all(axis=1)
-    candidates = street_idx[both].tolist()
-    edge_m = dict(zip(street_idx.tolist(), (lengths * unit_m).tolist()))
+    return dict(zip(street_idx[both].tolist(), (lengths * unit_m)[both].tolist()))
 
-    # Keep just enough candidates that dropping the rest never disconnects
-    # two nodes that have any other edge, where the sidewalks beside a street don't join up
-    # (a missing crossing, say).
-    # The pieces left by removing every candidate are joined by a spanning forest of candidates,
-    # then branches leading only to nodes that had nothing but candidate edges
-    # (street intersections between doubled streets) are pruned away.
-    candidate_array = np.array(candidates, dtype=np.int64)
-    is_candidate = np.zeros(len(g.a), dtype=bool)
-    is_candidate[candidate_array] = True
+
+
+@dataclass
+class Removed:
+    """Edges taken out of a graph, which may have to go back."""
+
+    a: list[int]
+    b: list[int]
+    kind_flags: list[int]
+    way_ids: list[int]
+    interior: list[np.ndarray]
+
+
+def take_out(g: Graph, edges: Collection[int]) -> Removed:
+    gone = set(edges)
+    order = sorted(gone)
+    removed = Removed(*([column[i] for i in order] for column in (g.a, g.b, g.kind_flags, g.way_ids, g.interior)))
+    keep = [i for i in range(len(g.a)) if i not in gone]
+    g.a = [g.a[i] for i in keep]
+    g.b = [g.b[i] for i in keep]
+    g.kind_flags = [g.kind_flags[i] for i in keep]
+    g.way_ids = [g.way_ids[i] for i in keep]
+    g.interior = [g.interior[i] for i in keep]
+    return removed
+
+
+def put_back_needed(g: Graph, removed: Removed) -> list[int]:
+    """Put back just enough edges that no two nodes that have another edge are cut off by their removal, and return which.
+
+    The pieces of the graph are joined by a spanning forest of the removed edges,
+    then branches leading only to nodes that had nothing but removed edges
+    (street intersections between doubled streets) are pruned away.
+    """
     pieces = UnionFind(len(g.nodes))
-    real = np.zeros(len(g.nodes), dtype=bool)  # by node: has an edge that isn't a candidate
-    for i in np.flatnonzero(~is_candidate).tolist():
-        pieces.union(g.a[i], g.b[i])
-        real[g.a[i]] = real[g.b[i]] = True
-    real_piece = {pieces.find(n) for n in np.flatnonzero(real).tolist()}
+    real = set(g.a) | set(g.b)  # nodes with an edge that wasn't removed
+    for a, b in zip(g.a, g.b):
+        pieces.union(a, b)
+    real_piece = {pieces.find(n) for n in real}
     forest = UnionFind(len(g.nodes))
-    tree: dict[int, tuple[int, int]] = {}  # candidate edge -> the pieces it joins
+    tree: dict[int, tuple[int, int]] = {}  # removed edge -> the pieces it joins
     touching: dict[int, set[int]] = collections.defaultdict(set)
-    for i in candidate_array.tolist():
-        pa = pieces.find(g.a[i])
-        pb = pieces.find(g.b[i])
+    for i in range(len(removed.a)):
+        pa = pieces.find(removed.a[i])
+        pb = pieces.find(removed.b[i])
         if forest.find(pa) != forest.find(pb):
             forest.union(pa, pb)
             tree[i] = (pa, pb)
@@ -493,14 +515,129 @@ def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
         other = pb if pa == p else pa
         if len(touching[other]) == 1 and other not in real_piece:
             leaves.append(other)
-    drop = {i for i in candidates if i not in tree}
-    keep = [i for i in range(len(g.a)) if i not in drop]
-    g.a = [g.a[i] for i in keep]
-    g.b = [g.b[i] for i in keep]
-    g.kind_flags = [g.kind_flags[i] for i in keep]
-    g.way_ids = [g.way_ids[i] for i in keep]
-    g.interior = [g.interior[i] for i in keep]
-    return len(drop), sum(edge_m[i] for i in drop), len(candidates) - len(drop)
+    back = sorted(tree)
+    for i in back:
+        g.a.append(removed.a[i])
+        g.b.append(removed.b[i])
+        g.kind_flags.append(removed.kind_flags[i])
+        g.way_ids.append(removed.way_ids[i])
+        g.interior.append(removed.interior[i])
+    return back
+
+
+
+def drop_doubled_streets(g: Graph) -> tuple[int, float, int]:
+    """Drop `doubled_streets`, unless dropping one would disconnect its ends.
+
+    Returns the number of edges dropped, their total length in meters,
+    and the number kept only to preserve connectivity.
+    """
+    doubled = doubled_streets(g)
+    lengths = [doubled[i] for i in sorted(doubled)]
+    back = put_back_needed(g, take_out(g, doubled))
+    return len(doubled) - len(back), sum(lengths) - sum(lengths[i] for i in back), len(back)
+
+
+def add_nodes(g: Graph, xy: np.ndarray) -> list[int]:
+    """Add nodes, nudged to coordinates of their own as `build_graph` does, and return their indices."""
+    taken = {(int(x), int(y)) for x, y in g.nodes.tolist()}
+    added = np.rint(xy).astype(np.int64).reshape(-1, 2)
+    for i in range(len(added)):
+        p = (int(added[i, 0]), int(added[i, 1]))
+        while p in taken:
+            p = (p[0] + 1, p[1])
+            g.nudged += 1
+        taken.add(p)
+        added[i] = p
+    first = len(g.nodes)
+    g.nodes = np.vstack([g.nodes, added])
+    return list(range(first, len(g.nodes)))
+
+
+def split_edges(g: Graph, cuts_of: dict[int, list[tuple[float, int]]], geoms: np.ndarray) -> None:
+    """Split edges at the nodes given, by how far along each edge's geometry they are."""
+    for e, cuts in cuts_of.items():
+        cuts.sort()
+        line = geoms[e]
+        total = float(shapely.length(line))
+        stops = [(0.0, g.a[e]), *cuts, (total, g.b[e])]
+        for (t0, n0), (t1, n1) in zip(stops[:-1], stops[1:]):
+            if n0 == n1:
+                continue
+            piece = shapely.get_coordinates(shapely.ops.substring(line, t0, t1))
+            g.a.append(n0)
+            g.b.append(n1)
+            g.kind_flags.append(g.kind_flags[e])
+            g.way_ids.append(g.way_ids[e])
+            g.interior.append(piece[1:-1])
+    take_out(g, cuts_of)
+
+
+def add_sidewalks(g: Graph, curbs: list[shapely.Polygon], lat: float, max_edge_m: float) -> float:
+    """Add the sidewalks that aren't mapped, from the curbs, and return their length in meters."""
+    kinds = np.array(g.kind_flags, dtype=np.int64)
+    base = kinds & ws.KIND_MASK
+    ground = kinds & (wf.FLAG_BIT["bridge"] | wf.FLAG_BIT["tunnel"] | wf.FLAG_BIT["indoor"]) == 0
+    streets = np.flatnonzero(ground & np.isin(base, [KIND_INDEX[k] for k in ws.STREET_KINDS]))
+    walks = np.isin(base, [KIND_INDEX[k] for k in ("footway", "path", "pedestrian")])
+    mapped = np.flatnonzero(ground & walks & (kinds & (wf.FLAG_BIT["crossing"] | wf.FLAG_BIT["street"]) == 0))
+    reach = np.array([ws.REACH_M.get(wf.KINDS[k], ws.REACH_BUSY_M) for k in base[streets].tolist()])
+    street_lines, mapped_lines = (ws.edge_lines(g.nodes, g.a, g.b, g.interior, edges) for edges in (streets, mapped))
+    total = 0.0
+    chains: list[list[np.ndarray]] = []
+    for line in ws.sidewalk_lines(curbs, street_lines, reach, mapped_lines, tf.meters_per_unit(lat)):
+        length = polyline_m(line)
+        # At least two pieces for one that ends where it starts.
+        chains.append(split_polyline(line, max(1 + int(np.array_equal(line[0], line[-1])), math.ceil(length / max_edge_m))))
+        total += length
+    ends = [np.array([*(piece[0] for piece in chain), chain[-1][-1]]) for chain in chains]
+    closed = [np.array_equal(points[0], points[-1]) for points in ends]
+    nodes = iter(add_nodes(g, np.concatenate([p[:-1] if c else p for p, c in zip(ends, closed)]) if ends else np.zeros((0, 2))))
+    for chain, close in zip(chains, closed):
+        at = [next(nodes) for _ in range(len(chain) + (not close))]
+        for k, piece in enumerate(chain):
+            g.a.append(at[k])
+            g.b.append(at[(k + 1) % len(at)])
+            g.kind_flags.append(ws.SIDEWALK_FLAGS)
+            g.way_ids.append(ws.SIDEWALK_WAY)
+            g.interior.append(piece[1:-1])
+    return total
+
+
+def join_sidewalks(g: Graph) -> int:
+    """Join the sidewalks of `add_sidewalks` to every walk or alley on the ground that crosses them, and return how many joints that made."""
+    kinds = np.array(g.kind_flags, dtype=np.int64)
+    ground = kinds & (wf.FLAG_BIT["bridge"] | wf.FLAG_BIT["tunnel"] | wf.FLAG_BIT["indoor"]) == 0
+    ours = np.array(g.way_ids, dtype=np.int64) == ws.SIDEWALK_WAY
+    geoms, scale, _ = edge_geometry(g)
+    others = np.flatnonzero(ground & ~ours)
+    own = np.flatnonzero(ours)
+    i, j = shapely.STRtree(geoms[others]).query(geoms[own], predicate="intersects")
+    crossings: list[tuple[int, int, np.ndarray]] = []
+    for e, f in zip(own[i].tolist(), others[j].tolist()):
+        for part in shapely.get_parts(shapely.intersection(geoms[e], geoms[f])):
+            crossings.append((e, f, shapely.get_coordinates(part)[0]))
+    cuts_of: dict[int, list[tuple[float, int]]] = collections.defaultdict(list)
+    links: list[tuple[int, int]] = []
+    fresh = iter(add_nodes(g, np.array([xy for _, _, xy in crossings]).reshape(-1, 2)))
+    for e, f, xy in crossings:
+        spot = next(fresh)
+        point = shapely.Point(xy)
+        for edge in (e, f):
+            t = float(shapely.line_locate_point(geoms[edge], point))
+            rest = float(shapely.length(geoms[edge])) - t
+            if min(t, rest) * scale[edge] > ws.SNAP_M:
+                cuts_of[edge].append((t, spot))
+            else:
+                links.append((g.a[edge] if t < rest else g.b[edge], spot))
+    split_edges(g, cuts_of, geoms)
+    for node, spot in links:
+        g.a.append(node)
+        g.b.append(spot)
+        g.kind_flags.append(ws.SIDEWALK_FLAGS)
+        g.way_ids.append(ws.SIDEWALK_WAY)
+        g.interior.append(np.zeros((0, 2), dtype=np.float64))
+    return len(crossings)
 
 
 def street_degree(g: Graph) -> np.ndarray:
@@ -765,39 +902,11 @@ def add_corner_links(g: Graph, centers: np.ndarray, max_edge_m: float = math.inf
 
     if not links:
         return stats
-    # Give the new nodes unique coordinates, as `build_graph` does.
-    taken = {(int(x), int(y)) for x, y in g.nodes.tolist()}
-    added = np.rint(np.array(new_xy, dtype=np.float64)).astype(np.int64).reshape(-1, 2)
-    for i in range(len(added)):
-        p = (int(added[i, 0]), int(added[i, 1]))
-        while p in taken:
-            p = (p[0] + 1, p[1])
-            g.nudged += 1
-        taken.add(p)
-        added[i] = p
-    g.nodes = np.vstack([g.nodes, added])
+    add_nodes(g, np.array(new_xy, dtype=np.float64).reshape(-1, 2))
     by_edge: dict[int, list[tuple[float, int]]] = collections.defaultdict(list)
     for (e, k), n in point_node.items():
         by_edge[e].append((splits[e][k], n))
-    for e, cuts in by_edge.items():
-        cuts.sort()
-        line = geoms[e]
-        total = float(shapely.length(line))
-        stops = [(0.0, g.a[e]), *cuts, (total, g.b[e])]
-        for (t0, n0), (t1, n1) in zip(stops[:-1], stops[1:]):
-            piece = shapely.get_coordinates(shapely.ops.substring(line, t0, t1))
-            g.a.append(n0)
-            g.b.append(n1)
-            g.kind_flags.append(g.kind_flags[e])
-            g.way_ids.append(g.way_ids[e])
-            g.interior.append(piece[1:-1])
-    gone = set(by_edge)
-    keep = [i for i in range(len(g.a)) if i not in gone]
-    g.a = [g.a[i] for i in keep]
-    g.b = [g.b[i] for i in keep]
-    g.kind_flags = [g.kind_flags[i] for i in keep]
-    g.way_ids = [g.way_ids[i] for i in keep]
-    g.interior = [g.interior[i] for i in keep]
+    split_edges(g, by_edge, geoms)
     for (n0, n1), d in links.items():
         g.a.append(n0)
         g.b.append(n1)
@@ -862,6 +971,7 @@ def main() -> None:
     parser.add_argument("out_dir", type=Path, help="directory for tiles and `manifest.json`")
     parser.add_argument("debug_dir", type=Path, help="directory for files only `walk_check.py` uses")
     parser.add_argument("--max-edge-m", type=float, default=50.0)
+    parser.add_argument("--curbs", type=Path, help="the city's curbs, to make the sidewalks that aren't mapped from")
     parser.add_argument("--force", action="store_true", help="rebuild even if nothing changed")
     add_city_argument(parser)
     args = parser.parse_args()
@@ -872,9 +982,10 @@ def main() -> None:
     source = json.loads(source_file.read_text()) if source_file.exists() else {}
     stamp = {
         "inputMd5": input_md5(args.pbf),
-        "scriptsSha256": file_hash([here / "walk_build.py", here / "walkformat.py", here / "tileformat.py", here / "cities.py"]),
+        "scriptsSha256": file_hash([here / "walk_build.py", here / "walk_sidewalks.py", here / "walkformat.py", here / "tileformat.py", here / "cities.py"]),
         "maxEdgeM": args.max_edge_m,
         "city": args.city,
+        "curbs": None if args.curbs is None else file_hash(sorted(args.curbs.glob("page-*.csv"))),
     }
     stamp_file = args.debug_dir / "build-stamp.json"
     if (
@@ -907,15 +1018,25 @@ def main() -> None:
     print(f"graph: {len(g.nodes)} nodes, {len(g.a)} edges, {g.nudged} nudges", flush=True)
     edges_before = len(g.a)
     degree_before = street_degree(g)
-    doubled, doubled_m, doubled_kept = drop_doubled_streets(g)
-    print(
-        f"dropped {doubled} street edges ({doubled_m / 1000:.0f} km) doubled by sidewalks, "
-        f"kept {doubled_kept} to stay connected",
-        flush=True,
-    )
+    curb_m = 0.0
+    if args.curbs is not None:
+        curb_m = add_sidewalks(g, ws.read_curbs(args.curbs), (city.bbox[1] + city.bbox[3]) / 2, args.max_edge_m)
+        print(f"added {curb_m / 1000:.0f} km of sidewalks from the curbs, {time.time() - t0:.0f} s", flush=True)
+    # They only go back once the sidewalks are joined up.
+    doubled_all = doubled_streets(g)
+    removed = take_out(g, doubled_all)
     streets = [w for w in kept if w.kind_flags & wf.FLAG_BIT["street"]]
     centers = dropped_intersections(g, degree_before, streets, ext.separate_streets)
+    joints = join_sidewalks(g) if args.curbs is not None else 0
     corners = add_corner_links(g, centers, args.max_edge_m)
+    lengths = [doubled_all[i] for i in sorted(doubled_all)]
+    back = put_back_needed(g, removed)
+    doubled, doubled_m, doubled_kept = len(lengths) - len(back), sum(lengths) - sum(lengths[i] for i in back), len(back)
+    print(
+        f"dropped {doubled} street edges ({doubled_m / 1000:.0f} km) doubled by sidewalks, "
+        f"kept {doubled_kept} to stay connected; joined the curbs' sidewalks to other walks at {joints} points",
+        flush=True,
+    )
     print(
         f"added {corners.links} corner links ({corners.links_m / 1000:.1f} km) at {corners.intersections} intersections "
         f"that lost a street, splitting {corners.split_edges} edges; "
@@ -1016,6 +1137,7 @@ def main() -> None:
     (args.debug_dir / "edge_ways.json").write_text(json.dumps(edge_ways))
     names = {str(w.id): ext.names[w.id] for w in kept}
     names[str(CORNER_LINK_WAY)] = ("", "corner link")
+    names[str(ws.SIDEWALK_WAY)] = ("", "sidewalk from the curbs")
     (args.debug_dir / "ways.json").write_text(json.dumps(names, ensure_ascii=False))
     dropped = {str(k): v for k, v in ext.dropped_named.items()}
     (args.debug_dir / "dropped.json").write_text(json.dumps(dropped, ensure_ascii=False))

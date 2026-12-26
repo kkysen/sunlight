@@ -21,7 +21,7 @@ uv run python tree_build.py $S/raw/trees $S/street-trees $S/debug/trees --city p
 
 # Walking graph, from Geofabrik's Pennsylvania extract
 curl -L -o $S/osm/pennsylvania-latest.osm.pbf https://download.geofabrik.de/north-america/us/pennsylvania-latest.osm.pbf
-uv run python walk_build.py $S/osm/pennsylvania-latest.osm.pbf $S/data/walk $S/debug/walk --city philly
+uv run python walk_build.py $S/osm/pennsylvania-latest.osm.pbf $S/data/walk $S/debug/walk --city philly --curbs $S/raw/curbs
 
 # Terrain, from the elevation model's 963 squares (1.1 GB), downloaded into $S/dem
 uv run python philly_terrain.py $S/dem $S/terrain-raw \
@@ -48,6 +48,7 @@ Each directory in `$S/merged` is one tarball of the data release (`README.md`).
 - **Bridges:** the city's 2015 planimetric survey (`PLANIMETRIC_2015`),
   codes 1200 (road), 1210 (elevated rail), and 1220 (foot), 1,476 outlines.
 - **Walking paths:** OpenStreetMap (`WALK.md`), clipped to relation 188022.
+- **Sidewalks** that OpenStreetMap doesn't have: from the city's `Curbs_No_Cartways`, 17,355 polygons (`WALK.md`).
 - **Terrain:** the city's [2025 LiDAR elevation model](https://www.pasda.psu.edu/uci/DataSummary.aspx?dataset=7161),
   3 ft pixels, in feet above NAVD88.
 
