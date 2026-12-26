@@ -24,7 +24,8 @@ FORMAT = "places1"
 # The tags that make something a place to walk to, the most telling first, and the values that don't.
 KEYS: dict[str, set[str]] = {
     "railway": {"subway_entrance", "abandoned", "disused", "razed", "construction", "proposed", "rail", "subway", "light_rail", "platform",
-                "switch", "signal", "yard", "junction", "spur", "tram", "service_station", "level_crossing", "crossing", "stop", "site"},
+                "switch", "signal", "yard", "junction", "spur", "tram", "service_station", "level_crossing", "crossing", "stop", "site",
+                "buffer_stop", "signal_box", "ventilation_shaft"},
     "aeroway": {"runway", "taxiway", "gate", "apron", "parking_position"},
     "tourism": {"information"},
     "amenity": {"parking", "parking_space", "parking_entrance", "bicycle_parking", "bench", "waste_basket", "vending_machine", "atm",
@@ -38,9 +39,10 @@ KEYS: dict[str, set[str]] = {
     "club": set(),
     "natural": {"tree", "coastline", "wetland", "wood", "scrub", "bay", "strait", "peak"},
     "place": {"city", "town", "county", "state", "region", "locality", "borough", "plot", "sea", "ocean"},
-    "man_made": {"surveillance", "utility_pole", "street_cabinet", "manhole", "pipeline", "storage_tank", "monitoring_station"},
+    "man_made": {"surveillance", "utility_pole", "street_cabinet", "manhole", "pipeline", "storage_tank", "monitoring_station",
+                 "buoy", "ventilation_shaft"},
     "landuse": {"residential", "construction", "railway", "industrial", "commercial", "retail", "grass", "brownfield", "garages"},
-    "building": set(),
+    "building": {"ventilation_shaft"},
 }
 # These alone don't say what a place is.
 VAGUE = {"yes", "no"}
