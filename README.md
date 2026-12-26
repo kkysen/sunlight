@@ -15,15 +15,15 @@ and [`spec.md`](spec.md) for what's currently implemented.
 - Pan to put the green dot at your start, or use the location arrow.
   Tap a destination, drag either pin, or select a row in the planner to search for places in the current map view.
   With the map focused, the arrow keys pan and `Enter` places the selected pin at the center.
-- Choose **More sun** or **More shade**.
-  Compare the walks by tapping a result or its dashed line.
-  **Sun & Shade** colors the selected walk orange for mostly sunny stretches and blue for mostly shady ones.
+- Choose **More sun** or **More shade** (the sun and the umbrella on a phone).
+  The walk is orange where it's mostly sunny and blue where it's mostly shady.
+  Tap the result or the dashed line to compare it with the shortest walk.
   Dots between a pin and the nearest path are outside the measured walk.
 - Drag the sun or moon to change the time, tap the date to plan another day, or tap **Now** to follow the clock.
   All times are in New York.
-  On a phone, the sliders button opens the detour and flexible departure settings.
-- Collapse the planner to explore shadows without dropping pins.
-  Use **Transit** for subway tracks, stations, bus stops, and entrances as you zoom in.
+  On a phone, the sliders button opens the detour, flexible departure, and route color settings.
+- Tap the map again to move the destination, or **×** to clear the walk. Panning and zooming never move a pin.
+  **Transit** shows the subway in its line colors at any zoom, and bus stops and entrances up close.
   **NYC** shows all five boroughs.
 
 ## Releasing

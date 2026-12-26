@@ -17,32 +17,21 @@
     <div id="map" aria-label="New York City walking map"></div>
     <main class="panels">
       <section class="planner card" aria-label="Plan a walk" id="planner">
-        <header class="brand-row">
+        <div id="plan">
           <h1>
             <img class="brand-sun" src="/icon.svg" width="38" height="38" alt="" />
-            sunlight
+            <span>sunlight</span>
           </h1>
-          <button id="city" title="See all five boroughs" aria-label="Show all of New York City">
-            <i data-icon="pin"></i>NYC
+          <button id="from" class="stop" aria-pressed="false">
+            <span class="origin-dot"></span><span id="from-name">Map center</span>
           </button>
-          <button id="fold" class="icon-button" aria-controls="plan" aria-expanded="true">
-            <span id="fold-label"></span><i data-icon="chevron"></i>
+          <button id="to" class="stop" aria-pressed="false">
+            <i data-icon="pin"></i><span id="to-name">Where to? Tap the map or search</span>
           </button>
-        </header>
-        <div id="plan">
-          <div class="endpoints">
-            <div class="stops">
-              <button id="from" class="stop" aria-pressed="false">
-                <span class="origin-dot"></span><span id="from-name">Map center</span>
-              </button>
-              <button id="to" class="stop" aria-pressed="false">
-                <i data-icon="pin"></i><span id="to-name">Search or tap the map</span>
-              </button>
-            </div>
-            <button class="icon-button" id="swap" aria-label="Swap start and destination" title="Swap start and destination" disabled>
-              <i data-icon="swap"></i>
-            </button>
-          </div>
+          <button class="icon-button" id="swap" aria-label="Swap start and destination" title="Swap start and destination" hidden>
+            <i data-icon="swap"></i>
+          </button>
+          <button id="clear" aria-label="Clear the walk" title="Clear the walk" hidden><i data-icon="close"></i><span>Clear</span></button>
           <div id="place-picker" role="search" hidden>
             <div class="place-field">
               <i data-icon="search"></i>
@@ -53,14 +42,12 @@
             <div id="places"></div>
             <div id="place-note" role="status"></div>
           </div>
-          <div class="mode-row">
-            <div class="route-modes" role="radiogroup" aria-label="Route preference">
-              <label><input type="radio" name="mode" value="sun" /><i data-icon="sun"></i>More sun</label>
-              <label><input type="radio" name="mode" value="shade" /><i data-icon="shade"></i>More shade</label>
-            </div>
-            <button id="options" class="icon-button" aria-controls="preferences" aria-expanded="false"
-              aria-label="Detour and departure options" title="Detour and departure options"><i data-icon="settings"></i></button>
+          <div class="route-modes" role="radiogroup" aria-label="Route preference">
+            <label title="More sun"><input type="radio" name="mode" value="sun" /><i data-icon="sun"></i><span>More sun</span></label>
+            <label title="More shade"><input type="radio" name="mode" value="shade" /><i data-icon="shade"></i><span>More shade</span></label>
           </div>
+          <button id="options" class="icon-button" aria-controls="preferences" aria-expanded="false"
+            aria-label="Detour and departure options" title="Detour and departure options"><i data-icon="settings"></i></button>
           <div id="preferences">
             <label class="route-detour">
               Max detour
@@ -87,10 +74,9 @@
           <div id="results" hidden>
             <div class="result-head">
               <button id="fit"><i data-icon="fit"></i>Fit route</button>
-              <button id="exposure" aria-label="Show sun and shade along the route" aria-pressed="false" hidden>
+              <button id="exposure" aria-label="Show sun and shade along the route" aria-pressed="true" hidden>
                 <i data-icon="shadow"></i><span>Sun</span><span aria-hidden="true">&amp;</span><span>Shade</span>
               </button>
-              <button id="clear"><i data-icon="close"></i>Clear</button>
             </div>
             <div id="routes"></div>
             <button id="use-time" hidden></button>
@@ -105,6 +91,7 @@
         <button id="transit" aria-pressed="false" title="Show or hide transit">
           <i data-icon="train"></i><span>Transit</span>
         </button>
+        <button id="city" title="See all five boroughs" aria-label="Show all of New York City">NYC</button>
       </div>
       <div id="notice" role="status"></div>
       <section id="daylight" class="sun-panel card" aria-label="Sun and departure time">

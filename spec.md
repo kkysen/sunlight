@@ -75,16 +75,22 @@ Suggestions show straight-line distances from the start for destinations, or fro
 The start follows the map center until the first destination is chosen, or your location when tracking.
 A move over 50 m replans the walk.
 The location arrow replaces a dropped start while keeping the destination.
-"Fit route" frames both walks in the visible space, collapsing the planner on short screens.
-The collapsed planner shows the selected walk's minutes and distance, and ignores map taps.
+"Fit route" frames both walks in the visible space.
+A tap on the map always sets the destination, or moves it.
+
+On a phone, the planner is two rows (96 px) across the top of the screen, with the logo in the corner.
+Before a walk they hold the destination, then the start, the sun and shade switch, and the sliders button.
+With one, the first row holds both ends, swap, and clear, and the second the selected walk.
+Tapping that walk switches to the other one, whose time it also shows.
+Zoom buttons are hidden on small touchscreens, where pinching does the same.
 
 The planner offers "More sun" (the default from October to April) and "More shade",
 a detour slider (0% to 30%, default 15%), and a flexible departure window.
-On a phone, the sliders button reveals the detour and window.
+On a phone, the sliders button reveals the detour, the window, "Fit route", and "Sun & Shade".
 When the preferred walk differs from the shortest, tap either result or the dashed alternative to switch instantly.
 Each shows distance, minutes, and the share in sun or shade.
 The choice survives a clock refresh.
-"Sun & Shade" colors each edge of the selected route blue if at least half shaded, orange otherwise,
+"Sun & Shade" (on by default) colors each edge of the selected route blue if at least half shaded, orange otherwise,
 using the same time slices as its score.
 Dots connect off-path pins to the walking graph without counting those gaps in the route.
 

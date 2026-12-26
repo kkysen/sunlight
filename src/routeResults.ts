@@ -17,7 +17,7 @@ export function routeResults(
   const exposure = element("exposure");
   let shown: { walk: Walk; request: RouteRequest; forecast: Point } | null = null;
   let shortest = false;
-  let colorByShade = false;
+  let colorByShade = true;
 
   function renderStatus(): void {
     if (shown === null) {
@@ -61,12 +61,6 @@ export function routeResults(
     }
     const { walk, request } = shown;
     shortest = direct;
-    const stats = direct ? walkStats(walk.shortestLengthM, walk.shortestTargetM) : walkStats(walk.lengthM, walk.targetM);
-    const caption = `${stats.minutes} min · ${stats.distance}`;
-    element("planner").dataset.summary = caption;
-    if (element("plan").hidden) {
-      element("fold-label").textContent = caption;
-    }
     for (const option of choices.querySelectorAll("button")) {
       option.setAttribute("aria-pressed", String(shortest === (option.dataset.route === "shortest")));
     }
@@ -84,7 +78,15 @@ export function routeResults(
       row.className = "walk-option";
       row.dataset.route = direct ? "shortest" : "preferred";
       if (!same) {
-        row.addEventListener("click", () => select(direct));
+        row.addEventListener("click", () => {
+          // A phone shows only the selected walk, so tapping it switches to the other one.
+          const other = [...choices.children].find((node) => node !== row);
+          const switching = direct === shortest && other !== undefined && other.getClientRects().length === 0;
+          select(switching ? !direct : direct);
+          if (switching) {
+            choices.querySelector<HTMLButtonElement>('[aria-pressed="true"]')?.focus({ preventScroll: true });
+          }
+        });
       }
       const title = document.createElement("span");
       title.className = "walk-label";
@@ -94,6 +96,14 @@ export function routeResults(
       const distance = document.createElement("span");
       distance.textContent = stats.distance;
       row.append(title, duration, distance);
+      if (!same) {
+        const minutes = direct ? walkStats(walk.lengthM, walk.targetM).minutes
+          : walkStats(walk.shortestLengthM, walk.shortestTargetM).minutes;
+        const compare = document.createElement("span");
+        compare.className = "walk-compare";
+        compare.textContent = `${direct ? mode === "sun" ? "Sunnier" : "Shadier" : "Shortest"} ${minutes} min`;
+        row.append(compare);
+      }
       if (walk.lengthOnly === null) {
         const share = document.createElement("span");
         share.className = "walk-share";
@@ -147,10 +157,6 @@ export function routeResults(
         }
       } else {
         exposure.hidden = true;
-        delete element("planner").dataset.summary;
-        if (element("plan").hidden) {
-          element("fold-label").textContent = "Show walk";
-        }
         draw(null);
         choices.replaceChildren();
         choices.removeAttribute("aria-label");

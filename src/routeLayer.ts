@@ -38,9 +38,6 @@ function marker(stop: Stop): maplibregl.Marker {
 
 export function addRouting(map: maplibregl.Map) {
   const planner = element("planner");
-  const plan = element("plan");
-  const fold = element("fold");
-  const foldLabel = element("fold-label");
   const status = element("route-status");
   const resultBox = element("results");
   const fromButton = element("from");
@@ -48,7 +45,7 @@ export function addRouting(map: maplibregl.Map) {
   const detour = element<HTMLInputElement>("detour");
   const options = element("options");
   const flex = element<HTMLSelectElement>("flex");
-  const radios = plan.querySelectorAll<HTMLInputElement>("input[name=mode]");
+  const radios = planner.querySelectorAll<HTMLInputElement>("input[name=mode]");
   const fromMarker = marker("from");
   const toMarker = marker("to");
   const lines = addRouteMap(map);
@@ -91,24 +88,20 @@ export function addRouting(map: maplibregl.Map) {
   function showPins(): void {
     const fromName = start?.name ?? (location === null ? "Map center" : staleLocation ? "Last location" : "My location");
     element("from-name").textContent = fromName;
-    element("to-name").textContent = end?.name ?? "Search or tap the map";
+    element("to-name").textContent = end?.name ?? "Where to? Tap the map or search";
     fromButton.setAttribute("aria-label", `Start, ${fromName}. Search or pick on map`);
     toButton.setAttribute("aria-label", `Destination, ${end?.name ?? "not set"}. Search or pick on map`);
     toButton.classList.toggle("placeholder", end === null);
-    element<HTMLButtonElement>("swap").disabled = end === null;
-    element("fit").hidden = end === null;
-    resultBox.hidden = start === null && end === null;
-    foldLabel.textContent = plan.hidden ? planner.dataset.summary ?? (end === null ? "Plan a walk" : "Show walk") : "";
+    planner.classList.toggle("has-walk", end !== null);
+    element("swap").hidden = end === null;
+    element("clear").hidden = start === null && end === null;
+    resultBox.hidden = end === null;
     const node = fromMarker.getElement();
     node.classList.toggle("following", start === null);
     node.classList.toggle("center", start === null && location === null);
-    if (plan.hidden && start === null && location === null && end === null) {
-      fromMarker.remove();
-    } else {
-      fromMarker.setLngLat(origin());
-      if (!node.isConnected) {
-        fromMarker.addTo(map);
-      }
+    fromMarker.setLngLat(origin());
+    if (!node.isConnected) {
+      fromMarker.addTo(map);
     }
     if (end !== null) {
       toMarker.setLngLat(end.point);
@@ -140,25 +133,8 @@ export function addRouting(map: maplibregl.Map) {
     button.focus({ preventScroll: true });
   }
 
-  function expand(expanded: boolean): void {
-    plan.hidden = !expanded;
-    fold.setAttribute("aria-expanded", String(expanded));
-    fold.setAttribute("aria-label", expanded ? "Collapse planner to explore shadows" : "Show walk planner");
-    fold.title = expanded ? "Explore without setting pins" : "Plan a walk";
-    if (!expanded) {
-      setChoosing(null);
-    }
-    showPins();
-  }
-
   function fit(onlyIfNeeded: boolean): void {
     if (end !== null) {
-      const box = planner.getBoundingClientRect();
-      const room = element("daylight").getBoundingClientRect().top - box.bottom;
-      // On short screens the cards can otherwise meet and hide both pins.
-      if (window.innerWidth - box.right < 270 && room < 165) {
-        expand(false);
-      }
       fitWalk(map, [origin(), end.point, ...results.points()], onlyIfNeeded);
     }
   }
@@ -239,10 +215,14 @@ export function addRouting(map: maplibregl.Map) {
       ...(windowMs > 0 ? { windowMs } : {}),
     };
     results.reset(!moved, resetChoice);
+    const keptWalk = element("routes").childElementCount > 0;
     resultBox.setAttribute("aria-busy", "true");
-    setStatus(windowMs > 0
-      ? `Comparing ${windowMs / (SLICE_S * 1000) + 1} times to leave…`
-      : "Finding a walk…");
+    if (windowMs > 0) {
+      setStatus(`Comparing ${windowMs / (SLICE_S * 1000) + 1} times to leave…`);
+    } else if (!keptWalk) {
+      // Otherwise the dimmed walk shows it, without the planner changing height on every step of the timeline.
+      setStatus("Finding a walk…");
+    }
     const send = (): void => {
       worker ??= startWorker();
       worker.postMessage(request);
@@ -295,7 +275,6 @@ export function addRouting(map: maplibregl.Map) {
     replan({ moved: true });
   }
 
-  fold.addEventListener("click", () => expand(Boolean(plan.hidden)));
   options.addEventListener("click", () => {
     options.setAttribute("aria-expanded", String(options.getAttribute("aria-expanded") === "false"));
   });
@@ -335,7 +314,7 @@ export function addRouting(map: maplibregl.Map) {
   map.on("click", (event) => {
     window.clearTimeout(tap);
     const target = event.originalEvent.target;
-    if (plan.hidden || map.isZooming() || event.originalEvent.detail > 1 || (target instanceof Node
+    if (map.isZooming() || event.originalEvent.detail > 1 || (target instanceof Node
       && (toMarker.getElement().contains(target) || fromMarker.getElement().contains(target)))) {
       return;
     }
@@ -375,7 +354,7 @@ export function addRouting(map: maplibregl.Map) {
     shouldFit = false;
   });
   map.on("move", () => {
-    if (start === null && location === null && end === null && !plan.hidden) {
+    if (start === null && location === null && end === null) {
       fromMarker.setLngLat(map.getCenter());
     }
   });
@@ -409,15 +388,16 @@ export function addRouting(map: maplibregl.Map) {
     window.clearTimeout(timer);
     worker?.terminate();
   });
+  // A message under the walk makes the planner taller. Search and options cover the map's buttons only while open.
+  new ResizeObserver(() => {
+    if (choosing === null && options.getAttribute("aria-expanded") === "false") {
+      document.documentElement.style.setProperty("--planner-height", `${planner.offsetHeight}px`);
+    }
+  }).observe(planner);
   planner.dataset.mode = mode;
   showDetour();
   showLeave();
-  const shortScreen = window.matchMedia("(max-height: 559px)");
-  expand(!shortScreen.matches);
-  shortScreen.addEventListener("change", () => {
-    // A software keyboard can shrink the viewport while someone is typing.
-    if (choosing === null) expand(!shortScreen.matches);
-  });
+  showPins();
   return {
     refreshStatus: results.refreshStatus,
     refreshTime: () => {
