@@ -4,10 +4,25 @@ import { nearestCity } from "./cities";
 import { placesFrom, rankPlaces, searchPlaces, withAddresses, type Pin, type Place } from "./places";
 import { placeIndex } from "./placeSearch";
 import type { Point } from "./routeMap";
+import { isStation, parseStations, searchStations, withoutCopies, type Station } from "./stationSearch";
+import subwayUrl from "./subway.geojson?url";
 import { element, icon } from "./ui";
 
 const searchCity = placeIndex(`${import.meta.env.BASE_URL}data/places/`);
 const searchAddresses = addressIndex(`${import.meta.env.BASE_URL}data/places/`);
+
+let stations: Promise<Station[]> | null = null;
+/** The subway's stations, or none if they can't be loaded, which the next search tries again. */
+function loadStations(): Promise<Station[]> {
+  stations ??= fetch(subwayUrl).then(async (response) => {
+    if (!response.ok) throw new Error(`stations: HTTP ${response.status}`);
+    return parseStations(await response.json());
+  });
+  return stations.catch(() => {
+    stations = null;
+    return [];
+  });
+}
 
 const TYPES: Record<string, string> = {
   railway: "Station", bus: "Bus stop", bicycle_rental: "Bike station", atm: "ATM", fast_food: "Food",
@@ -38,18 +53,20 @@ export function addPlacePicker(
     const id = latest;
     searching = true;
     const from = origin();
-    const onScreen = searchPlaces(map, query, from);
-    showPlaces(rankPlaces([...onScreen], query));
-    note.textContent = onScreen.length === 0 ? "Searching…" : "";
     const city = nearestCity(from);
     const address = parseAddress(query);
+    const subway = searchStations(await loadStations(), city.id, query, from, address !== null && address.street[0] !== "saint");
+    if (id !== latest) return;
+    const onScreen = [...subway, ...withoutCopies(searchPlaces(map, query, from), subway)];
+    showPlaces(rankPlaces([...onScreen], query));
+    note.textContent = onScreen.length === 0 ? "Searching…" : "";
     try {
       const [inCity, addresses] = await Promise.allSettled([
         searchCity(city.id, query),
         address === null ? [] : searchAddresses(city.id, address),
       ]);
       if (id !== latest) return;
-      const found = placesFrom(from, inCity.status === "fulfilled" ? inCity.value : []);
+      const found = withoutCopies(placesFrom(from, inCity.status === "fulfilled" ? inCity.value : []), subway);
       const located = addresses.status === "fulfilled" ? addresses.value : [];
       // Either is worth showing without the other.
       if (found.length + located.length === 0 && (inCity.status === "rejected" || addresses.status === "rejected")) {
@@ -86,7 +103,7 @@ export function addPlacePicker(
       const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(1)} km`;
       hint.textContent = `${type} · ${distance}`;
       name.append(hint);
-      button.append(icon(kind === "railway" || kind === "station" ? "train" : "pin"), name);
+      button.append(icon(isStation(kind) ? "train" : "pin"), name);
       button.addEventListener("click", () => pick(place));
       list.append(button);
     }

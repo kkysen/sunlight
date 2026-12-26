@@ -75,6 +75,10 @@ With an endpoint selected, `Enter` places it at the map center and `Escape` canc
 Pin names come from nearby labels or a named street within 30 m.
 Selecting an endpoint also opens a search of the whole city's places by name, including transit stops (`src/placeSearch.ts`,
 from [`pipeline/PLACES.md`](pipeline/PLACES.md)): the words in any order, partly typed, and with a mistake in a longer one if nothing matches as it's spelled.
+Subway stations come from the file that the map draws them from (`src/stationSearch.ts`), so they show at once, offline too, each with its lines.
+Their names match however they're abbreviated ("14th street union square" is 14 St-Union Sq), numbers match whole,
+and a line finds its stations, the nearest first ("L train", or "72 st 2" for one on that line).
+Platforms of one name within 200 m are one result, and OpenStreetMap's copies are left out, but commuter rail stations aren't.
 The city is the one nearest the start or the map's center. What's on screen shows at once, and is all there is offline until the city's list is cached.
 A query that starts with a house number, such as "350 5th ave" or "25-07 93 st queens", is also looked up as a street address (`src/addressSearch.ts`),
 from the cities' own address points: the street's words spelled out or abbreviated, with or without a borough, zip code, or apartment.

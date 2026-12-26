@@ -1,9 +1,9 @@
 {
   "types": {
-    "aly": "alley", "av": "avenue", "ave": "avenue", "blvd": "boulevard", "brg": "bridge", "cir": "circle", "cmns": "commons",
+    "aly": "alley", "av": "avenue", "ave": "avenue", "avs": "avenue", "aves": "avenue", "avenues": "avenue", "blvd": "boulevard", "brg": "bridge", "cir": "circle", "cmns": "commons",
     "cres": "crescent", "ct": "court", "cv": "cove", "dr": "drive", "expy": "expressway", "ext": "extension", "gdns": "gardens",
     "grn": "green", "hts": "heights", "hwy": "highway", "ln": "lane", "pkwy": "parkway", "pl": "place", "plz": "plaza",
-    "prom": "promenade", "rd": "road", "sq": "square", "st": "street", "ter": "terrace", "terr": "terrace", "tpke": "turnpike",
+    "prom": "promenade", "rd": "road", "sq": "square", "st": "street", "sts": "street", "streets": "street", "ter": "terrace", "terr": "terrace", "tpke": "turnpike",
     "trl": "trail", "vlg": "village", "wy": "way"
   },
   "directions": { "n": "north", "s": "south", "e": "east", "w": "west" },

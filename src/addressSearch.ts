@@ -20,6 +20,11 @@ const BOROUGHS = ["manhattan", "brooklyn", "queens", "bronx", "staten island"];
 const AFTER_STREET = [...BOROUGHS, "the bronx", "new york city", "new york", "philadelphia", "philly", "nyc", "ny", "pa", "usa"]
   .map((name) => name.split(" ")).sort((a, b) => b.length - a.length);
 
+/** What alone after a number isn't a street that people live on, as in "14 street station". */
+const NOT_STREETS = new Set([
+  ...Object.keys(streetWordTable.types), "street", "avenue", "station", "stop", "subway", "train", "line",
+]);
+
 export interface AddressQuery {
   /** Without its hyphen, as people leave it out: "25-07" is "2507". */
   number: string;
@@ -83,7 +88,8 @@ export function parseAddress(query: string): AddressQuery | null {
     if (length === 0 || length >= typed.length) break;
     after.unshift(...typed.splice(-length));
   }
-  if (typed.length === 0) return null;
+  // "14 st" and "72 st station" are stations, and Court Street, all common words too, is spelled out by now.
+  if (typed.every((word) => NOT_STREETS.has(word))) return null;
   const areaText = after.join(" ");
   return {
     number: plainNumber(number),
@@ -94,7 +100,7 @@ export function parseAddress(query: string): AddressQuery | null {
 }
 
 /** How closely words must match, the strictest first: all of each, only their starts, or their starts with one mistake in each longer one. */
-const MATCHES = ["whole", "start", "forgiving"] as const;
+export const MATCHES = ["whole", "start", "forgiving"] as const;
 type Match = (typeof MATCHES)[number];
 
 /** Whether a street has every word typed, in any order. Numbers and single letters are always whole. */
@@ -160,7 +166,8 @@ export function addressIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city
     // Without the last words, if no street has them all: they can be a neighborhood or a floor.
     for (let length = typed.length; length > 0; length--) {
       const street = typed.slice(0, length);
-      if (length < typed.length && street.every((word) => COMMON.has(word))) break;
+      // "14 st union sq" isn't on every street named after a saint.
+      if (length < typed.length && street.every((word) => COMMON.has(word) || word === "saint")) break;
       const streets = await load(`${city}-addresses`, keysOf(street));
       let known = false;
       // Water Street before Waterbury Street, for "55 water".

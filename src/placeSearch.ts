@@ -1,4 +1,5 @@
 import { dataFetch } from "./firstView";
+import streetWordTable from "./streetWords.json";
 import { fetchManifest, type Fetch } from "./tileSource";
 
 /**
@@ -8,6 +9,9 @@ import { fetchManifest, type Fetch } from "./tileSource";
  */
 
 const FORMAT = "places1";
+const LONG = new Map(Object.entries({ ...streetWordTable.types, ...streetWordTable.others }));
+/** Railways' names, which their stations' don't have. */
+const RAILWAYS = new Set(["lirr", "amtrak", "septa", "mta", "njt", "metronorth"]);
 export const DEGREE_UNITS = 100_000;
 /** Words that no file is made for, as in `place_build.py`, and that a name needn't have: it's "High Line", not "the High Line". */
 const SKIPPED_WORDS = new Set(["the", "of", "and", "at", "in", "on", "for", "to"]);
@@ -46,10 +50,13 @@ export function nearlyStarts(typed: string, word: string): boolean {
     || (rest[0] === word[i + 1] && rest[1] === word[i] && word.startsWith(rest.slice(2), i + 2)));
 }
 
-/** Whether each word typed starts one of a name's, in any order; `forgiving` lets each longer word have one mistake. */
+/** Whether a word is the number typed, as itself or as "14th" for "14". */
+const isNumber = (typed: string, word: string): boolean => word.replace(/(?<=\d)(st|nd|rd|th)$/, "") === typed;
+
+/** Whether each word typed starts one of a name's, in any order, or is it, for a number; `forgiving` lets each longer word have one mistake. */
 export function matchesWords(typed: readonly string[], name: readonly string[], forgiving = false): boolean {
   return typed.length > 0 && typed.every((part) =>
-    name.some((word) => word.startsWith(part) || (forgiving && part.length >= MIN_FORGIVING && nearlyStarts(part, word))));
+    name.some((word) => /^\d+$/.test(part) ? isNumber(part, word) : word.startsWith(part) || word === LONG.get(part) || (forgiving && part.length >= MIN_FORGIVING && nearlyStarts(part, word))));
 }
 
 export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
@@ -127,9 +134,12 @@ export function cityFiles<T>(
 export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: string, query: string) => Promise<IndexedPlace[]> {
   const load = cityFiles(dataUrl, FORMAT, parsePlaces, fetchFn);
   return async (city, query) => {
-    const typed = queryWords(query);
-    // The longest is likely the least common.
-    const word = typed.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part)).sort((a, b) => b.length - a.length)[0];
+    const all = queryWords(query);
+    const telling = all.filter((part) => !RAILWAYS.has(part));
+    const typed = telling.length > 0 ? telling : all;
+    // The longest is likely the least common, and an abbreviation can be spelled out in the name.
+    const word = typed.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part))
+      .sort((a, b) => Number(LONG.has(a)) - Number(LONG.has(b)) || b.length - a.length)[0];
     if (word === undefined) {
       return [];
     }

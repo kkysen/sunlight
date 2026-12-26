@@ -2,9 +2,10 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Position } from "geojson";
 import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
-import type { Address } from "./addressSearch";
+import { streetWords, type Address } from "./addressSearch";
 import { matchesWords, queryWords, searchWords, type IndexedPlace } from "./placeSearch";
 import type { Point } from "./routeMap";
+import { isStation, stationWords } from "./stationSearch";
 
 export interface Pin {
   point: Point;
@@ -16,15 +17,15 @@ export interface Place extends Pin {
   distanceM: number;
   /** Known well enough to be meant from farther away. */
   notable?: boolean;
-  /** An address's borough and zip code. */
+  /** An address's borough and zip code, or a subway station's lines. */
   area?: string;
+  /** From the map's own subway stations (`src/stationSearch.ts`). */
+  subway?: boolean;
 }
 
 /** How many times as far away a notable place can be and still come first. */
 const NOTABLE_REACH = 5;
 const MAX_RESULTS = 6;
-/** What the map's tiles and OpenStreetMap call a station. */
-const isStation = (kind: string): boolean => kind === "railway" || kind === "station";
 
 function nameOf(properties: Record<string, unknown> | null): string {
   const name = properties?.name_en ?? properties?.name;
@@ -89,21 +90,28 @@ export function nearbyName(map: MapLibreMap, point: Point, fallback: string): st
   return name;
 }
 
+/** A name's telling words, spelled out: "Times Sq" is Times Square. */
+const spelled = (name: string): string => streetWords(queryWords(name).join(" ")).join(" ");
+
 /** Prefer exact or prefix matches and stations, then nearby or notable places. Combine duplicate labels at a stop. */
 export function rankPlaces(places: Place[], query: string): Place[] {
-  const typed = queryWords(query).join(" ");
+  const typed = spelled(query);
+  const station = stationWords(query).join(" ");
   const rank = (place: Place): number => {
-    const name = queryWords(place.name).join(" ");
-    if (name === typed) return 0;
-    if (isStation(place.kind)) return 1;
-    if (name.startsWith(typed)) return 2;
-    return 3;
+    // A trolley's corner, such as "Girard Avenue & 8th Street", after other stations, which are fewer and more often meant.
+    if (isStation(place.kind)) return stationWords(place.name).join(" ") === station ? 0 : place.subway || !place.name.includes("&") ? 2 : 2.5;
+    const name = spelled(place.name);
+    if (name === typed) return 1;
+    if (name.startsWith(typed)) return 3;
+    return 4;
   };
   const reach = (place: Place): number => place.distanceM / (place.notable ? NOTABLE_REACH : 1);
   const results: Place[] = [];
   for (const place of places.sort((a, b) => rank(a) - rank(b) || reach(a) - reach(b))) {
     const projection = createProjection(...place.point);
-    const duplicate = results.some((p) => p.name === place.name && isStation(p.kind) === isStation(place.kind)
+    const words = stationWords(place.name).join(" ");
+    const duplicate = results.some((p) => isStation(p.kind) === isStation(place.kind)
+      && (p.name === place.name || (isStation(p.kind) && !p.subway && stationWords(p.name).join(" ") === words))
       && Math.hypot(...projection.project(...p.point)) < (isStation(place.kind) ? 120 : 60));
     if (!duplicate) results.push(place);
     if (results.length === MAX_RESULTS) break;
@@ -119,14 +127,15 @@ export function placesFrom(origin: Point, found: readonly IndexedPlace[]): Place
   }));
 }
 
-/** A search's results: `places`, already ranked, with addresses, the nearest first, before all but those whose names start with the query. */
+/** A search's results: `places`, already ranked, with addresses, the nearest first, before all but stations and those whose names start with the query. */
 export function withAddresses(places: readonly Place[], addresses: readonly Address[], query: string, origin: Point): Place[] {
+  if (addresses.length === 0) return places.slice(0, MAX_RESULTS);
   const projection = createProjection(...origin);
   const found = addresses
     .map(({ name, area, point }): Place => ({ name, area, point, kind: "address", distanceM: Math.hypot(...projection.project(...point)) }))
     .sort((a, b) => a.distanceM - b.distanceM);
   const typed = queryWords(query).join(" ");
-  const named = places.filter((place) => queryWords(place.name).join(" ").startsWith(typed));
+  const named = places.filter((place) => place.subway || queryWords(place.name).join(" ").startsWith(typed));
   return [...named, ...found, ...places.filter((place) => !named.includes(place))].slice(0, MAX_RESULTS);
 }
 

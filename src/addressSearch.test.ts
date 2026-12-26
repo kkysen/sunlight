@@ -76,7 +76,7 @@ describe("parseAddress", () => {
   });
 
   it("leaves other searches alone", () => {
-    for (const query of ["reading market", "30th street station", "350", "350 ", "7-eleven"]) {
+    for (const query of ["reading market", "30th street station", "350", "350 ", "7-eleven", "14 st", "8 av", "72nd st station", "72 st station", "1 train"]) {
       expect(parseAddress(query), query).toBeNull();
     }
   });
