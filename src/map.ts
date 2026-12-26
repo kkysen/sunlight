@@ -16,9 +16,6 @@ maplibregl.setWorkerUrl(maplibreWorkerUrl);
 /** OpenFreeMap "liberty" style: free, no API key. */
 const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 
-/** Credit for the walking graph, as OSMF's attribution guidelines suggest. */
-const OSM_CREDIT = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>';
-
 /** Close enough to see both park paths and street shadows. */
 export const WALK_ZOOM = 15.4;
 
@@ -65,13 +62,29 @@ function markResizes(map: maplibregl.Map): void {
   };
 }
 
-export function createMap(container: HTMLElement): maplibregl.Map {
-  const transit = element("transit");
+/** The app's version, which opens to its commit too when tapped. */
+function addVersion(): void {
+  const button = element("version");
   // Unlike the sun's times, in the visitor's own time zone and format.
   const commitTime = __APP_COMMIT_TIME__ === "" ? "" : new Date(__APP_COMMIT_TIME__).toLocaleString(undefined, {
     dateStyle: "medium", timeStyle: "short",
   });
-  const version = `sunlight v${__APP_VERSION__} (${[__APP_COMMIT__, commitTime].filter(Boolean).join(", ")})`;
+  const short = `v${__APP_VERSION__}`;
+  const full = `${short} (${[__APP_COMMIT__, commitTime].filter(Boolean).join(", ")})`;
+  button.title = full;
+  button.textContent = short;
+  button.addEventListener("click", () => {
+    const open = button.getAttribute("aria-expanded") !== "true";
+    button.setAttribute("aria-expanded", String(open));
+    button.textContent = open ? full : short;
+  });
+}
+
+export function createMap(container: HTMLElement): maplibregl.Map {
+  const transit = element("transit");
+  const transitCredit = element("transit-credit");
+  transitCredit.hidden = transit.getAttribute("aria-pressed") !== "true";
+  addVersion();
   const map = new maplibregl.Map({
     container,
     style: STYLE_URL,
@@ -85,17 +98,10 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     maxZoom: 20,
     maxPitch: 0,
     renderWorldCopies: false,
-    // Routes use OpenStreetMap data (ODbL), whose credit must stay visible without interaction
-    // (`pipeline/WALK.md`, "License and attribution"); a compact control hides it behind a button
-    // on narrow screens once the map moves.
-    attributionControl: { compact: false, customAttribution: [OSM_CREDIT, version] },
+    // The credits are in `index.html`, on one line: MapLibre's own repeat OpenStreetMap's, or hide it behind a button,
+    // but it must stay visible without interaction (`pipeline/WALK.md`, "License and attribution").
+    attributionControl: false,
   });
-
-  // Along the bottom of the map, the credits kept the sun panel off the edge of the screen.
-  const credits = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
-  if (credits) {
-    element("daylight").append(credits);
-  }
 
   markResizes(map);
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }));
@@ -104,6 +110,7 @@ export function createMap(container: HTMLElement): maplibregl.Map {
   transit.addEventListener("click", () => {
     const enabled = transit.getAttribute("aria-pressed") !== "true";
     transit.setAttribute("aria-pressed", String(enabled));
+    transitCredit.hidden = !enabled;
     for (const id of TRANSIT_IDS) {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");

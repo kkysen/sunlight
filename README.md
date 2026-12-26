@@ -28,7 +28,7 @@ and [`spec.md`](spec.md) for what's currently implemented.
 ## Releasing
 
 Bump `version` in `package.json` before pushing to `main`:
-the app shows it in the map's attribution,
+the app shows it beside the map's credits,
 and CI refuses a push whose version is already live.
 
 ## License

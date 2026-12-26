@@ -88,8 +88,8 @@ On an interactive map the credit should be visible without interaction,
 typically in a corner;
 it may collapse after a dismiss, on map interaction, or after five seconds,
 as long as the license stays findable.
-The base map's attribution control already credits OpenStreetMap for the map itself;
-the routing data needs that credit too, so it should stay.
+The app's one line of credits (`index.html`) names OpenStreetMap once, always in view,
+for both the map itself and the routing data.
 
 ## Walkable ways
 

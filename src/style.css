@@ -16,7 +16,7 @@
   --right: max(var(--edge), env(safe-area-inset-right));
   --top: max(var(--edge), env(safe-area-inset-top));
   /* Room for the credits at the foot of the sun panel, and for the map's scale beside it. */
-  --bottom: calc(36px + env(safe-area-inset-bottom));
+  --bottom: calc(24px + env(safe-area-inset-bottom));
   --planner-bottom: var(--bottom);
   --planner-width: 360px;
   --tool-size: 44px;
@@ -621,18 +621,31 @@ input[type="range"] {
   padding-top: 7px;
 }
 
-/* The map's credits, which `map.ts` moves here so the panel can reach the bottom of the screen. */
-.sun-panel .maplibregl-ctrl-attrib {
-  margin: 8px 0 0;
-  padding: 0;
-  background: none;
+/* The map's credits, on one line, here so the panel can reach the bottom of the screen. */
+.credits {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 9px;
+  margin-top: 4px;
   color: #5b666c;
-  font: 500 10px/1.35 "DM Sans Variable", system-ui, sans-serif;
-  text-align: center;
+  font: 500 10px/1.3 "DM Sans Variable", system-ui, sans-serif;
 }
 
-.sun-panel:has(#timeline[hidden]) .maplibregl-ctrl-attrib {
-  margin-top: 3px;
+.credits > * {
+  color: inherit;
+  font: inherit;
+  text-decoration: none;
+}
+
+#version {
+  padding: 0;
+  height: auto;
+  min-height: 0;
+}
+
+.sun-panel:has(#timeline[hidden]) .credits {
+  margin-top: 2px;
 }
 
 .time-head {
@@ -1012,7 +1025,7 @@ input[type="range"] {
 @media (max-width: 760px) {
   :root {
     --edge: 10px;
-    --bottom: calc(44px + env(safe-area-inset-bottom));
+    --bottom: calc(31px + env(safe-area-inset-bottom));
     --planner-bottom: max(var(--edge), env(safe-area-inset-bottom));
     --planner-width: 360px;
   }
@@ -1107,7 +1120,7 @@ input[type="range"] {
 @media (max-width: 375px), (max-height: 550px) and (max-width: 760px) {
   :root {
     --edge: 8px;
-    --bottom: calc(51px + env(safe-area-inset-bottom));
+    --bottom: calc(31px + env(safe-area-inset-bottom));
   }
 
   .sun-panel {
@@ -1183,7 +1196,7 @@ input[type="range"] {
     --timeline-space: 0px;
   }
 
-  body:has(#place-picker:not([hidden])) .sun-panel > :not(.maplibregl-ctrl-attrib) {
+  body:has(#place-picker:not([hidden])) .sun-panel > :not(.credits) {
     display: none;
   }
 }
