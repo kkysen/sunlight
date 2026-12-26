@@ -75,6 +75,16 @@ describe("parseAddress", () => {
     expect(parseAddress("1 new york plaza")?.street).toEqual(["new", "york", "plaza"]);
   });
 
+  it("takes numbers that are spelled out", () => {
+    const streets = {
+      "twenty-third st": "23", "fifth st": "5", "fortieth street": "40", "ninety ninth st": "99", "one hundred twenty-fifth st": "125",
+      "one hundred and tenth st": "110", "hundredth st": "100", "one hundred first st": "101",
+    };
+    for (const [street, number] of Object.entries(streets)) {
+      expect(parseAddress(`10 w ${street}`)?.street, street).toEqual(["west", number, "street"]);
+    }
+  });
+
   it("takes streets named only with common words", () => {
     expect(parseAddress("1 ct sq")?.street).toEqual(["court", "square"]);
     expect(parseAddress("157-02 station rd")?.street).toEqual(["station", "road"]);

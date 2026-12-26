@@ -28,6 +28,7 @@ describe("searchStations", () => {
       "St George": ["st george", "saint george"],
       "Jackson Hts-Roosevelt Av": ["roosevelt ave", "jackson heights roosevelt"],
       "8 St-NYU": ["8 st nyu", "8th st nyu"],
+      "82 St-Jackson Hts": ["eighty-second street jackson heights"],
     };
     for (const [name, queries] of Object.entries(names)) {
       for (const query of queries) {

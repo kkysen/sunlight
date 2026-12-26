@@ -52,9 +52,25 @@ interface Street {
 
 const plainNumber = (number: string): string => number.replaceAll("-", "").toLowerCase();
 
+const TENS = ["twenty", "thirty", "forty", "fifty", "sixty", "seventy", "eighty", "ninety"];
+/** Ordinals up to 99th: "third", "twentieth", and "twenty third", each with its number. */
+const ORDINALS = new Map(Object.entries(streetWordTable.others).filter(([, number]) => /^\d+$/.test(number)).map(([word, number]) => [word, Number(number)]));
+TENS.forEach((ten, i) => {
+  ORDINALS.set(`${ten.slice(0, -1)}ieth`, 20 + 10 * i);
+  for (const [word, number] of [...ORDINALS].filter(([, unit]) => unit < 10)) ORDINALS.set(`${ten} ${word}`, 20 + 10 * i + number);
+});
+/** An ordinal of more than one word, or over twentieth: "one hundred and twenty fifth". Only people write those out, not the cities' data. */
+const SPELLED_NUMBER = new RegExp(`\\b((?:one )?hundred (?:and )?)?(${[...ORDINALS.keys()].sort((a, b) => b.length - a.length).join("|")})\\b`, "g");
+
+/** With the numbers that are spelled out as digits. */
+const withDigits = (words: readonly string[]): string[] => words.join(" ")
+  .replace(/\b(?:one )?hundredth\b/g, "100")
+  .replace(SPELLED_NUMBER, (_, hundred: string | undefined, ordinal: string) => String((hundred === undefined ? 0 : 100) + (ORDINALS.get(ordinal) ?? 0)))
+  .split(" ").filter((word) => word !== "");
+
 /** A street's words, spelled out. `address_build.py` splits them the same way. */
 export function streetWords(street: string): string[] {
-  const found = searchWords(street).map((word) => word.replace(/^(\d+)(st|nd|rd|th)$/, "$1"));
+  const found = withDigits(searchWords(street)).map((word) => word.replace(/^(\d+)(st|nd|rd|th)$/, "$1"));
   const result: string[] = [];
   found.forEach((word, i) => {
     const next = found[i + 1];
