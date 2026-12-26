@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
+import { DeckSource } from "./decks";
 import { edgeShadeFromIndexes, findRoute, SLICE_M } from "./route";
-import { chooseDeparture, edgeArea, planRoute, prefetchShadeTiles, type RoutePlanRequest } from "./routePlanner";
+import { chooseDeparture, edgeArea, emptyMemo, planRoute, prefetchShadeTiles, type RoutePlanRequest } from "./routePlanner";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { decodeTerrainTile, type TerrainData } from "./terrainTiles";
 import { encodeWalk } from "./testWalkTiles";
@@ -48,6 +49,41 @@ describe("planRoute with missing tiles", () => {
       const plan = await planRoute(walk, buildings, { ...request, windowMs }, never);
       expect(plan?.type === "route" && plan.failedTiles).toBeGreaterThan(0);
     }
+  });
+
+  it("waits for the decks near the walk, reports those that fail, and plans afresh once they load", async () => {
+    const [west, north] = request.from;
+    const tile = { x: 1, y: 1, west, south: north - 0.001, east: west + 0.001, north, maxTopM: 20, decks: 1, bytes: 1 };
+    // Past the reach of any shadow.
+    const far = { ...tile, x: 2, west: west + 1, east: west + 1.001 };
+    const asked: number[] = [];
+    let online = false;
+    const source = new DeckSource([tile, far], "v", async (tileX) => {
+      asked.push(tileX);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      if (!online) {
+        throw new Error("offline");
+      }
+      const ring: Array<[number, number]> = [[tile.west, tile.south], [tile.east, tile.south], [tile.east, tile.north]];
+      return { ...tile, decks: [{ kind: "road", topM: 20, bottomM: 18, groundM: 5, rings: [ring] }] };
+    });
+    const empty: BuildingData = { ...buildings, manifest: { maxHeightM: 0, tiles: [] } };
+    const memo = emptyMemo();
+    const failures = async (): Promise<number | null> => {
+      const plan = await planRoute(walk, empty, request, never, null, null, null, null, memo, source);
+      return plan?.type === "route" ? plan.failedTiles : null;
+    };
+    expect(await failures()).toBe(1);
+    const partial = memo.walk;
+    expect(await failures()).toBe(1);
+    expect(memo.walk).toBe(partial);
+    online = true;
+    expect(await failures()).toBe(0);
+    const whole = memo.walk;
+    expect(whole).not.toBe(partial);
+    expect(await failures()).toBe(0);
+    expect(memo.walk).toBe(whole);
+    expect(asked).toEqual([1, 1, 1]);
   });
 
   it("keeps only the first departure when there is no building data to compare", async () => {

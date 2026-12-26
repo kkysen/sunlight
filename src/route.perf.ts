@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { loadDeckData, type DeckData } from "./decks";
+import { loadDeckSource, type DeckSource } from "./decks";
 import { readLocal } from "./localTiles";
 import { emptyTimings, planRoute, type PlanTimings, type RoutePlan, type RoutePlanRequest } from "./routePlanner";
 import { loadShedData, type ShedData } from "./sheds";
@@ -61,7 +61,7 @@ describe("route performance", () => {
       console.log(trees === null ? "without trees" : "with trees");
       const sheds: ShedData | null = await loadShedData("sheds/", localFetch).catch(() => null);
       console.log(sheds === null ? "without sheds" : `with ${String(sheds.polygons.length)} shed bands`);
-      const decks: DeckData | null = await loadDeckData("decks/", localFetch).catch(() => null);
+      const decks: DeckSource | null = await loadDeckSource("decks/", localFetch).catch(() => null);
       console.log(decks === null ? "without decks" : "with decks");
       const loadTerrain = (): Promise<TerrainData | null> =>
         loadTerrainData("terrain/", localFetch, ROUTE_TILE_CACHE_CAPACITY).catch(() => null);

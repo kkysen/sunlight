@@ -2,7 +2,8 @@
 
 Every city's tiles are on the same worldwide grid, so joining them is putting them side by side:
 the app loads the tiles around what it shows, wherever that is, and never asks which city it's in.
-Takes one data directory per city, each with `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`. See `PHILLY.md`.
+Takes one data directory per city, each with `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`.
+The decks, one file for each city, are cut into tiles here (`deckformat.py`). See `PHILLY.md`.
 """
 
 import argparse
@@ -11,6 +12,8 @@ import os
 import shutil
 from pathlib import Path
 from typing import cast
+
+from deckformat import DeckDocument, read_city, write_tiles
 
 TILED = ["buildings", "trees", "walk", "terrain"]
 # How each total over a manifest's tiles joins with another city's.
@@ -51,7 +54,7 @@ def merge_manifests(manifests: list[Manifest]) -> Manifest:
     return out
 
 
-def merge_decks(documents: list[Manifest]) -> Manifest:
+def merge_decks(documents: list[DeckDocument]) -> DeckDocument:
     first = documents[0]
     if any((d["format"], d["kinds"]) != (first["format"], first["kinds"]) for d in documents):
         raise ValueError("the decks have different formats")
@@ -59,7 +62,7 @@ def merge_decks(documents: list[Manifest]) -> Manifest:
         "format": first["format"],
         "source": {"cities": [d["source"] for d in documents]},
         "kinds": first["kinds"],
-        "decks": [deck for d in documents for deck in cast(list[object], d["decks"])],
+        "decks": [deck for d in documents for deck in d["decks"]],
     }
 
 
@@ -78,7 +81,7 @@ def main() -> None:
     args = parser.parse_args()
     # All of it is read and joined first, so that a failure leaves the last merge as it was.
     manifests = {layer: merge_manifests([read(city / layer / "manifest.json") for city in args.cities]) for layer in TILED}
-    merged = merge_decks([read(city / "decks" / "decks.json") for city in args.cities])
+    merged = merge_decks([read_city(city / "decks" / "decks.json") for city in args.cities])
     for layer, manifest in manifests.items():
         out = args.out_dir / layer
         shutil.rmtree(out, ignore_errors=True)
@@ -91,9 +94,8 @@ def main() -> None:
         write(out / "manifest.json", manifest)
         print(f"{layer}: {len(cast(list[object], manifest['tiles']))} tiles")
     decks = args.out_dir / "decks"
-    decks.mkdir(parents=True, exist_ok=True)
-    write(decks / "decks.json", merged)
-    print(f"decks: {len(cast(list[object], merged['decks']))}")
+    shutil.rmtree(decks, ignore_errors=True)
+    print(f"decks: {len(merged['decks'])} in {write_tiles(decks, merged)} tiles")
 
 
 if __name__ == "__main__":

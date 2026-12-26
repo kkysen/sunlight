@@ -1,4 +1,4 @@
-import { loadDeckData, type DeckData } from "./decks";
+import { loadDeckSource, type DeckSource } from "./decks";
 import { dataFetch, recordFirstView } from "./firstView";
 import { emptyMemo, planRoute } from "./routePlanner";
 import { isRouteCancel, isRouteRequest, type RouteRequest, type RouteResponse } from "./routeProtocol";
@@ -33,7 +33,7 @@ const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, dataFetch, no
 const terrainData = releaseSource((onMismatch) =>
   loadTerrainData(TERRAIN_URL, dataFetch, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
 );
-const deckData = releaseSource(() => loadDeckData(DECKS_URL, dataFetch));
+const deckData = releaseSource((onMismatch) => loadDeckSource(DECKS_URL, dataFetch, onMismatch));
 
 /**
  * Start every load together, so the first route waits for one round of requests instead of six in a row.
@@ -47,7 +47,7 @@ function startLoading(): {
   trees: Promise<TreeData | null>;
   sheds: Promise<ShedData | null>;
   terrain: Promise<TerrainData | null>;
-  decks: Promise<DeckData | null>;
+  decks: Promise<DeckSource | null>;
 } {
   return {
     walk: walkData(),

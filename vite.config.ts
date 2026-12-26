@@ -239,12 +239,25 @@ export default defineConfig({
             },
           },
           {
-            // The decks of viaducts and bridges: one file for the city, so its URL names no version,
-            // and an unchanged one is revalidated without sending its 3.4 MB again.
-            urlPattern: /\/data\/decks\/decks\.json$/,
+            // The decks of viaducts and bridges, versioned like the building tiles, but at zoom 12.
+            // There are 44 tiles in all, 2 MB, so this holds two releases.
+            urlPattern: /\/data\/decks\/12\/\d+\/\d+\.json(\?|$)/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sunlight-deck-tiles",
+              expiration: {
+                maxEntries: 100,
+                maxAgeSeconds: 90 * 24 * 60 * 60,
+                purgeOnQuotaError: true,
+              },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: /\/data\/decks\/index\.json$/,
             handler: "NetworkFirst",
             options: {
-              cacheName: "sunlight-decks",
+              cacheName: "sunlight-deck-index",
               networkTimeoutSeconds: 3,
               expiration: { maxEntries: 1 },
               cacheableResponse: { statuses: [200] },

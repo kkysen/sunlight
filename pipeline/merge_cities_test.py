@@ -2,6 +2,7 @@
 
 import unittest
 
+from deckformat import Deck, DeckDocument
 from merge_cities import Manifest, merge_decks, merge_manifests
 
 
@@ -35,9 +36,9 @@ class MergeTest(unittest.TestCase):
                 merge_manifests([manifest(), other])
 
     def test_decks_are_listed_one_city_after_another(self) -> None:
-        a: Manifest = {"format": "decks1", "source": 1, "kinds": ["road"], "decks": [[0, 9, 1, []]]}
-        b: Manifest = {**a, "source": 2, "decks": [[0, 7, 1, []]]}
-        self.assertEqual(merge_decks([a, b])["decks"], [[0, 9, 1, []], [0, 7, 1, []]])
+        a: DeckDocument = {"format": "decks1", "source": 1, "kinds": ["road"], "decks": [Deck(0, 9, 1, [])]}
+        b: DeckDocument = {**a, "source": 2, "decks": [Deck(0, 7, 1, [])]}
+        self.assertEqual(merge_decks([a, b])["decks"], [Deck(0, 9, 1, []), Deck(0, 7, 1, [])])
         with self.assertRaises(ValueError):
             merge_decks([a, {**b, "kinds": ["rail"]}])
 

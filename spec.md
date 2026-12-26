@@ -494,8 +494,8 @@ Tiles are published as `terrain-tiles.tar.gz` on the same data release.
 ## Decks
 
 `pipeline/deck_build.py` turns the city's outlines of bridges, viaducts, and elevated stations,
-and the heights it surveyed along them, into `decks.json`; see [`pipeline/DECKS.md`](pipeline/DECKS.md).
-`src/decks.ts` reads it.
+and the heights it surveyed along them, into `decks.json`, and `pipeline/deckformat.py` cuts that into tiles; see [`pipeline/DECKS.md`](pipeline/DECKS.md).
+`src/decks.ts` reads them.
 
 - **Decks:** flat pieces, each with an outline, a kind (road, rail, or foot), the elevation of its surface, and that of the ground under it.
   A road or rail deck is taken to be 2 m thick, and a footbridge 1 m.
@@ -509,10 +509,15 @@ and the heights it surveyed along them, into `decks.json`; see [`pipeline/DECKS.
   The map draws roads and footbridges over the ground, so the shade beneath those, and the buildings under them, are taken away;
   tracks are thin lines with the street in view under them, so their shade stays.
   A higher deck's shadow on a lower road or footbridge is then added, where it falls at that one's height (`addDeckSurfaces`).
-- **Without the file**, decks cast no shade, and bridges take their ends' heights.
+- **Loading** (`DeckSource`): the index first, then the zoom-12 tiles with a deck within 1,000 m, the longest shadow drawn,
+  of the view or of the streets a route can use, whichever way the sun is.
+  A route waits for all of them. One that fails is counted as missing, like a building tile, and tried again the next time.
+  Loaded decks are kept, in the index's order whatever order they came in,
+  and are the same object until more load, since a route's kept ground and shade are for that object.
+- **Without the index**, decks cast no shade, and bridges take their ends' heights.
   Without the terrain, or where a path's height isn't known, decks don't shade routes, since it can't be told if the path is on one.
 - **Tests** (`src/decks.test.ts`): against a brute-force ray and slab test, for routes and for the map.
-- **Size:** 21,431 pieces, 3.4 MB in one file for the city.
+- **Size:** 27,063 pieces in both cities, in 44 tiles of up to 50 KB gzipped: 41 to 90 KB for a view, with the index.
 
 ## Shed data
 

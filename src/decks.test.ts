@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import type { Building } from "./buildings";
-import { decksAt, decksForArea, deckOutline, parseDeckData, type Deck, type DeckData } from "./decks";
+import {
+  decksAt, decksForArea, deckOutline, decodeDeckTile, indexDecks, loadDeckSource, parseDeckIndex, type Deck, type DeckData, type DeckSource,
+} from "./decks";
 import { WalkGround } from "./ground";
 import { readLocalData } from "./localTiles";
 import { createProjection, type MetricPoint } from "./projection";
@@ -34,11 +36,7 @@ function deckOf(kind: Deck["kind"], topM: number, ...rings: MetricPoint[][]): De
 }
 
 function dataOf(...decks: Deck[]): DeckData {
-  return parseDeckData({
-    format: "decks1",
-    kinds: ["road", "rail", "foot"],
-    decks: decks.map((deck) => [["road", "rail", "foot"].indexOf(deck.kind), deck.topM, deck.groundM, deck.rings]),
-  });
+  return indexDecks(decks);
 }
 
 const [west, south] = projection.unproject(-200, -200);
@@ -216,9 +214,14 @@ describe("deck shade", () => {
 
 describe("deck data", () => {
   it("rejects anything unexpected", () => {
-    expect(() => parseDeckData({ format: "decks2", kinds: ["road", "rail", "foot"], decks: [] })).toThrow();
-    expect(() => parseDeckData({ format: "decks1", kinds: ["road"], decks: [] })).toThrow();
-    expect(() => parseDeckData({ format: "decks1", kinds: ["road", "rail", "foot"], decks: [[0, 5, 1, []]] })).toThrow();
+    expect(() => parseDeckIndex({ format: "decks1", kinds: ["road", "rail", "foot"], tiles: [] })).toThrow();
+    expect(() => parseDeckIndex({ format: "decks2", kinds: ["road"], tiles: [] })).toThrow();
+    expect(() => parseDeckIndex({ format: "decks2", kinds: ["road", "rail", "foot"], tiles: [{ x: 1, y: 2 }] })).toThrow();
+    const tile = (...decks: unknown[]): Uint8Array => new TextEncoder().encode(JSON.stringify({ format: "decks2", x: 1, y: 2, decks }));
+    expect(decodeDeckTile(tile([0, 5, 1, [[0, 0, 1, 0, 0, 1]]])).decks).toHaveLength(1);
+    for (const deck of [[0, 5, 1, []], [3, 5, 1, [[0, 0, 1, 0, 0, 1]]], [0, 5, 1, [[0, 0, 1, 0, 0]]], [0, 5, 1, [[0, 0, 1, 0, 0, 0.5]]], 7]) {
+      expect(() => decodeDeckTile(tile(deck))).toThrow();
+    }
     expect(dataOf().index).toBeNull();
   });
 
@@ -317,14 +320,158 @@ describe("deck data", () => {
   });
 
   it("has the city's viaducts at their heights (skipped without local data)", async (context) => {
-    const bytes = await readLocalData("decks", "decks.json");
-    if (bytes === null) {
+    if (await readLocalData("decks", "index.json") === null) {
       context.skip();
       return;
     }
-    const data = parseDeckData(JSON.parse(new TextDecoder().decode(bytes)));
+    const source = await loadDeckSource("", async (url) => {
+      const bytes = await readLocalData("decks", url.replace(/\?.*$/, ""));
+      return bytes === null ? new Response(null, { status: 404 }) : new Response(Uint8Array.from(bytes));
+    });
+    const { data, failedTiles } = await source.near({ west: -73.9969, south: 40.7061, east: -73.9969, north: 40.7061 }, 100);
+    expect(failedTiles).toBe(0);
     // The middle of the Brooklyn Bridge's walkway clears the river by about 41 m.
     expect(decksAt(data, -73.9969, 40.7061)[0]?.topM).toBeGreaterThan(38);
     expect(decksAt(data, -73.9969, 40.7061)[0]?.topM).toBeLessThan(43);
+  });
+});
+
+describe("deck tiles", () => {
+  /** A deck as a tile's file has it, by its middle: 0.002 degrees wide, and `top` half meters high. */
+  interface Square { lng: number; lat: number; top: number }
+  const square = (lng: number, lat: number, top: number): Square => ({ lng, lat, top });
+  /** Three tiles side by side, their decks in the middle of each, all in reach of each other's edges. */
+  const TILES: ReadonlyMap<string, Square[]> = new Map([
+    ["1205/1540", [square(-74.04, 40.7, 20), square(-74.045, 40.7, 21)]],
+    ["1206/1540", [square(-73.96, 40.7, 40)]],
+    ["1207/1540", [square(-73.87, 40.7, 60)]],
+  ]);
+  const microdegrees = (degrees: number): number => Math.round(degrees * 1e6);
+
+  function encode(key: string, squares: readonly Square[]): string {
+    let [lng, lat] = [0, 0];
+    const decks = squares.map((at) => {
+      const [x, y] = [microdegrees(at.lng), microdegrees(at.lat)];
+      const row = [0, at.top, 57, [[x - 1000 - lng, y - 1000 - lat, 2000, 0, 0, 2000, -2000, 0]]];
+      [lng, lat] = [x - 1000, y + 1000];
+      return row;
+    });
+    const [x, y] = key.split("/").map(Number);
+    return JSON.stringify({ format: "decks2", x, y, decks });
+  }
+
+  /** Serves the tiles, holding or failing those in `held` and `failing`, and lists the URLs asked for. */
+  function server(): { fetchFn: (url: string) => Promise<Response>; urls: string[]; failing: Set<string>; held: Map<string, Promise<void>>; files: Map<string, string> } {
+    const files = new Map([...TILES].map(([key, squares]) => [key, encode(key, squares)]));
+    const tiles = [...TILES].map(([key, squares]) => {
+      const [x, y] = key.split("/").map(Number);
+      const edge = (pick: (...values: number[]) => number, side: "lng" | "lat", by: number): number =>
+        (pick(...squares.map((at) => microdegrees(at[side]))) + by) / 1e6;
+      return {
+        x, y,
+        west: edge(Math.min, "lng", -1000), south: edge(Math.min, "lat", -1000), east: edge(Math.max, "lng", 1000), north: edge(Math.max, "lat", 1000),
+        maxTopM: Math.max(...squares.map(({ top }) => top)) / 2, decks: squares.length, bytes: files.get(key)?.length,
+      };
+    });
+    // The index's own order doesn't matter.
+    const index = JSON.stringify({ format: "decks2", kinds: ["road", "rail", "foot"], tiles: tiles.reverse() });
+    const urls: string[] = [];
+    const failing = new Set<string>();
+    const held = new Map<string, Promise<void>>();
+    return {
+      urls, failing, held, files,
+      fetchFn: async (url) => {
+        urls.push(url);
+        if (url === "decks/index.json") {
+          return new Response(index);
+        }
+        const key = /^decks\/12\/(\d+\/\d+)\.json\?v=./.exec(url)?.[1] ?? "";
+        await held.get(key);
+        const file = files.get(key);
+        return file === undefined || failing.has(key) ? new Response(null, { status: 503 }) : new Response(file);
+      },
+    };
+  }
+
+  const around = (lng: number): { west: number; south: number; east: number; north: number } => ({ west: lng - 0.001, south: 40.699, east: lng + 0.001, north: 40.701 });
+  const LEFT = around(-74.04);
+  const MIDDLE = around(-73.96);
+  const ALL = { ...LEFT, east: -73.87 };
+  const tops = (decks: readonly Deck[]): number[] => decks.map((deck) => deck.topM);
+  const topsNear = async (source: DeckSource, area: typeof LEFT): Promise<number[]> => tops((await source.near(area, 1000)).data.decks);
+
+  it("reads a tile's decks as they were", () => {
+    const { west, south, east, north, decks } = decodeDeckTile(new TextEncoder().encode(encode("1205/1540", TILES.get("1205/1540") ?? [])));
+    expect([west, south, east, north]).toEqual([-74.046, 40.699, -74.039, 40.701]);
+    expect(decks).toEqual([
+      { kind: "road", topM: 10, bottomM: 8, groundM: 5.7, rings: [[[-74.041, 40.699], [-74.039, 40.699], [-74.039, 40.701], [-74.041, 40.701]]] },
+      { kind: "road", topM: 10.5, bottomM: 8.5, groundM: 5.7, rings: [[[-74.046, 40.699], [-74.044, 40.699], [-74.044, 40.701], [-74.046, 40.701]]] },
+    ]);
+  });
+
+  it("loads only the tiles within reach, once each, and gives the same object until there are more", async () => {
+    const { fetchFn, urls } = server();
+    const source = await loadDeckSource("decks/", fetchFn);
+    const [first, again] = await Promise.all([source.near(LEFT, 1000), source.near(LEFT, 1000)]);
+    expect(urls).toEqual(["decks/index.json", `decks/12/1205/1540.json?v=${source.version}`]);
+    expect(first.failedTiles).toBe(0);
+    expect(again.data).toBe(first.data);
+    expect((await source.near(around(-74.5), 1000)).data).toBe(first.data);
+    const more = await source.near(MIDDLE, 1000);
+    expect(tops(more.data.decks)).toEqual([10, 10.5, 20]);
+    // It only grows, so going back changes nothing.
+    expect((await source.near(LEFT, 1000)).data).toBe(more.data);
+    expect(urls).toHaveLength(3);
+    // About 6.6 km from the middle one.
+    expect(await topsNear(source, { ...MIDDLE, east: -73.95 })).toEqual([10, 10.5, 20]);
+    expect(tops((await source.near(MIDDLE, 8000)).data.decks)).toEqual([10, 10.5, 20, 30]);
+  });
+
+  it("has the decks in one order whatever order their tiles load in", async () => {
+    const forward = await loadDeckSource("decks/", server().fetchFn);
+    await forward.near(LEFT, 1000);
+    const want = await forward.near(ALL, 1000);
+    const { fetchFn, held } = server();
+    let release = (): void => undefined;
+    held.set("1205/1540", new Promise((resolve) => {
+      release = resolve;
+    }));
+    const backward = await loadDeckSource("decks/", fetchFn);
+    const all = backward.near(ALL, 1000);
+    // Another area's plan isn't kept waiting, and has none of the held tile.
+    expect(await topsNear(backward, MIDDLE)).toEqual([20, 30]);
+    release();
+    const got = await all;
+    expect(got.data.decks).toEqual(want.data.decks);
+    const sun = { azimuthDeg: 270, altitudeDeg: 1 };
+    expect(decksForArea(got.data, ALL, sun, 1000)).toEqual(decksForArea(want.data, ALL, sun, 1000));
+    expect(decksForArea(got.data, LEFT, sun, 1000).map(({ topM }) => topM)).toEqual([10, 10.5]);
+  });
+
+  it("counts a tile that fails, and tries it again", async () => {
+    const { fetchFn, failing } = server();
+    failing.add("1206/1540");
+    const source = await loadDeckSource("decks/", fetchFn);
+    const partial = await source.near(ALL, 1000);
+    expect([partial.failedTiles, tops(partial.data.decks)]).toEqual([1, [10, 10.5, 30]]);
+    const still = await source.near(ALL, 1000);
+    expect(still.failedTiles).toBe(1);
+    expect(still.data).toBe(partial.data);
+    expect((await source.near(LEFT, 1000)).failedTiles).toBe(0);
+    failing.clear();
+    const whole = await source.near(ALL, 1000);
+    expect([whole.failedTiles, tops(whole.data.decks)]).toEqual([0, [10, 10.5, 20, 30]]);
+    expect(whole.data).not.toBe(partial.data);
+  });
+
+  it("refuses a tile of another release", async () => {
+    const { fetchFn, files } = server();
+    files.set("1206/1540", encode("1206/1540", [square(-73.96, 40.7, 42)]));
+    let mismatches = 0;
+    const source = await loadDeckSource("decks/", fetchFn, () => {
+      mismatches += 1;
+    });
+    const { data, failedTiles } = await source.near(MIDDLE, 1000);
+    expect([failedTiles, data.decks.length, mismatches]).toEqual([1, 0, 1]);
   });
 });

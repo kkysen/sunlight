@@ -36,7 +36,7 @@ import {
   type TileExtent,
 } from "./tileSource";
 import { gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS } from "./tiles";
-import { decksForArea, type DeckData } from "./decks";
+import { decksForArea, type DeckData, type DeckSource } from "./decks";
 import { shedsForArea, type ShedData } from "./sheds";
 import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, latToGrid, lngToGrid, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
@@ -265,11 +265,18 @@ function sameKey(a: readonly unknown[], b: readonly unknown[]): boolean {
 }
 
 /**
+ * How far a walk's streets can go outside {@link walkArea}, with room to spare, in meters:
+ * each has its middle inside, and is at most 50 m long.
+ */
+const STREET_OVERHANG_M = 100;
+
+/**
  * Plan a walk. `buildings` is null when there's no building data (shade can't be scored).
  * `checkpoint` runs between steps; when it resolves true, planning stops and this returns null.
  * `trees` adds street-tree shade when there's tree data (and building data),
  * and `sheds` the sidewalk sheds, in shade at any hour.
- * `decks` are those of viaducts and bridges, which shade walks and set the height of walks on them.
+ * `deckSource` has those of viaducts and bridges, which shade walks and set the height of walks on them:
+ * those near the walk are loaded before anything is worked out from them.
  * `timings`, when given, is filled in with where the time went.
  * `terrain`, when there's terrain data (and building data), casts the shadows in 3D on it (see {@link loadPlanTerrain}).
  * `memo`, when given, is read and updated, so planning the same walk again is faster; the plan is the same without it.
@@ -284,7 +291,7 @@ export async function planRoute(
   timings: PlanTimings | null = null,
   terrain: TerrainData | null = null,
   memo: PlanMemo = emptyMemo(),
-  decks: DeckData | null = null,
+  deckSource: DeckSource | null = null,
 ): Promise<RoutePlan | null> {
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
@@ -316,9 +323,19 @@ export async function planRoute(
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
-  const walkKey = [walk, buildings, trees, terrain, decks, ...from, ...to];
-  if (memo.walk !== null && !sameKey(memo.walk.key, walkKey)) {
+  const placeKey = [walk, buildings, trees, terrain, ...from, ...to];
+  if (memo.walk !== null && !sameKey(memo.walk.key.slice(0, placeKey.length), placeKey)) {
     // Freed before this walk's own is made, rather than after.
+    memo.walk = null;
+  }
+  const [foundDecks, startedGraph] = await Promise.all([
+    deckSource?.near(area, STREET_OVERHANG_M + MAX_DRAWN_SHADOW_M),
+    memo.walk === null ? walkGraphForArea(walk, area) : null,
+  ]);
+  const decks = foundDecks?.data ?? null;
+  // The same object unless more of them were loaded.
+  const walkKey = [...placeKey, decks];
+  if (memo.walk !== null && !sameKey(memo.walk.key, walkKey)) {
     memo.walk = null;
   }
   let kept = memo.walk;
@@ -328,7 +345,7 @@ export async function planRoute(
     reason: failedTiles > 0 ? "Walking data unavailable for part of this area" : reason,
   });
   if (kept === null) {
-    const loaded = await walkGraphForArea(walk, area);
+    const loaded = startedGraph ?? await walkGraphForArea(walk, area);
     failedTiles = loaded.failedTiles;
     const start = snapToGraph(loaded.graph, ...from);
     const end = snapToGraph(loaded.graph, ...to);
@@ -414,6 +431,8 @@ export async function planRoute(
   const bounds = routeBounds(graph, ends.start, ends.end, shortest.lengthM * (1 + detour));
   const usable = usableEdges(graph, bounds);
   const shadeArea = edgeArea(graph, usable.edges) ?? area;
+  // The next plan tries these again. If they load, its decks are another object, so it uses nothing kept from this plan.
+  failedTiles += foundDecks?.failedTiles ?? 0;
   const foundSheds = sheds === null ? [] : shedsForArea(sheds, shadeArea);
   /** The streets that any departure of the window can have got to by the end of one slice. */
   const coverOf = (slice: number): StreetCover => {

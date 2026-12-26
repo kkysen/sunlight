@@ -19,7 +19,7 @@ it("loads trees alongside buildings, skips cancelled work, and never waits on a 
   const send = (data: ShadowRequest | ShadowCancel): void => {
     worker.dispatchEvent(new MessageEvent("message", { data }));
   };
-  vi.spyOn(decks, "loadDeckData").mockResolvedValue({ version: "", decks: [], index: null, highestM: 0 });
+  vi.spyOn(decks, "loadDeckSource").mockResolvedValue(new decks.DeckSource([], "", () => Promise.reject(new Error("no tiles"))));
   vi.spyOn(buildings, "loadBuildingData").mockResolvedValue({
     version: "", manifest: { tiles: [], maxHeightM: 0 },
     tiles: new buildings.TileCache(async () => new Uint8Array(), 1, decodeTile),

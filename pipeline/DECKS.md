@@ -8,14 +8,16 @@ which the app casts shade from and sets walks on them by.
 ```sh
 cd pipeline
 uv run python deck_build.py ../.scratch/decks/raw ../.scratch/terrain/tiles ../.scratch/decks/tiles
-uv run python -m unittest deck_test
+uv run python deckformat.py ../.scratch/decks/tiles/decks.json ../.scratch/decks/tiles
+uv run python -m unittest deck_test deckformat_test
 ```
 
 It needs the terrain tiles (`TERRAIN.md`), and the network the first time:
 delete `../.scratch/decks/raw` to fetch newer data.
-`../.scratch/decks/tiles/decks.json` is what gets served, as `data/decks/decks.json`
-(locally, `ln -s ../../.scratch/decks/tiles public/data/decks`),
-and published as `decks.tar.gz` on the data release.
+`deck_build.py` writes one `decks.json` for the city, and `deckformat.py` cuts it into the tiles that get served, as `data/decks/`
+(locally, `ln -s ../../.scratch/decks/tiles public/data/decks`).
+For all the cities, `merge_cities.py` does that from each one's `decks.json` instead (`PHILLY.md`),
+and its `decks/` is published as `decks.tar.gz` on the data release.
 
 ## Sources
 
@@ -47,9 +49,9 @@ An outline with no heights is guessed to be 6 m over the lowest ground under it,
 or level with the highest ground at its edge, whichever is higher.
 That is most footbridges: 337 of 376.
 
-## Format
+## City format
 
-`decks.json` is one object:
+Each city's `decks.json`, from `deck_build.py` or `philly_decks.py`, is one object. It isn't served:
 
 - `format`: `"decks1"`.
 - `source`: the `datasets`, when they were `fetched`, and the `datum` of the elevations (NAVD88, as the terrain's).
@@ -59,3 +61,30 @@ That is most footbridges: 337 of 376.
   as `[longitude, latitude]` points without the closing one.
 
 The thickness of a deck isn't in the data; the app assumes it (`src/decks.ts`).
+
+## Tile format
+
+`deckformat.py` writes the served files. All are JSON, and nothing is lost from `decks.json`.
+
+Each deck is in the file of the zoom-12 Web Mercator tile holding the center of its box, `12/<x>/<y>.json`,
+in the order of `decks.json`, so a deck can reach past its tile:
+
+- `format`: `"decks2"`.
+- `x`, `y`: the tile.
+- `decks`: each `[kind, top, ground, rings]`, all integers: the elevation of the surface in half meters, and of the ground in tenths.
+  A ring is one flat array, `[dlon, dlat, dlon, dlat, ...]`, in millionths of a degree,
+  each point from the one before it in the file, whichever ring or deck that was in, and the first from 0, 0.
+
+`index.json` lists them:
+
+- `format`: `"decks2"`.
+- `source` and `kinds`: as in `decks.json`; for several cities, `source` is `{"cities": [...]}`.
+- `sha256`: of all the tiles' bytes, one after another,
+  so that the index changes whenever a tile does: a hash of it is the version in the tiles' URLs.
+- `tiles`: sorted by `x`, then `y`, each with its `x` and `y`,
+  the `west`, `south`, `east`, and `north` of its decks' outer rings in degrees, its highest top `maxTopM` in meters,
+  how many `decks` it has, and its `bytes`.
+  The app checks a tile against these, and doesn't use one of another release.
+
+On 2026-12-26, New York and Philadelphia's 27,063 decks were 44 tiles of 1.6 MB (521 KB gzipped), the largest 50 KB gzipped,
+and the index 1.7 KB gzipped. As one file in the city format, they were 761 KB gzipped.

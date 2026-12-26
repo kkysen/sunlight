@@ -1,4 +1,4 @@
-import { decksForArea, loadDeckData, type DeckData } from "./decks";
+import { decksForArea, loadDeckSource, type DeckSource } from "./decks";
 import { dataFetch, recordFirstView } from "./firstView";
 import { loadPlanTerrain } from "./routePlanner";
 import {
@@ -30,7 +30,7 @@ const DATA_URL = `${import.meta.env.BASE_URL}data/buildings/`;
 const TREES_URL = `${import.meta.env.BASE_URL}data/trees/`;
 /** The ground's heights, served the same way as `data/terrain/`. */
 const TERRAIN_URL = `${import.meta.env.BASE_URL}data/terrain/`;
-/** The decks of viaducts and bridges, served the same way as `data/decks/decks.json`. */
+/** The decks of viaducts and bridges, served the same way as `data/decks/`. */
 const DECKS_URL = `${import.meta.env.BASE_URL}data/decks/`;
 
 /**
@@ -70,7 +70,7 @@ const terrainData = releaseSource(
 
 /** The decks, rechecked and retried like the trees. */
 const deckData = releaseSource(
-  () => loadDeckData(DECKS_URL, dataFetch).catch((error: unknown) => {
+  (onMismatch) => loadDeckSource(DECKS_URL, dataFetch, onMismatch).catch((error: unknown) => {
     console.warn("deck data failed to load; retrying in 5 minutes", error);
     throw error;
   }),
@@ -90,10 +90,10 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   let loaded: BuildingData;
   let treeSource: TreeData | null;
   let terrain: TerrainData | null;
-  let decks: DeckData | null;
+  let deckSource: DeckSource | null;
   try {
     // Only the buildings are required. Start all the independent reads together.
-    [loaded, treeSource, terrain, decks] = await Promise.all([
+    [loaded, treeSource, terrain, deckSource] = await Promise.all([
       buildingData(),
       detail.trees ? treeData().catch(() => null) : null,
       detail.terrain ? terrainData().catch(() => null) : null,
@@ -105,6 +105,8 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   if (latest !== request) {
     return null;
   }
+  // Started before the terrain is waited for. It never rejects.
+  const decksNear = deckSource?.near(area, MAX_DRAWN_SHADOW_M);
   const previous = terrain !== null && lastGround?.version === terrain.version ? lastGround.field : null;
   const ground = terrain === null ? null : await loadPlanTerrain(terrain, loaded, treeSource, area, [sun], null, previous);
   if (latest !== request) {
@@ -114,11 +116,12 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   if (field !== null && terrain !== null) {
     lastGround = { version: terrain.version, field };
   }
-  const [found, foundTrees] = await Promise.all([
+  const [found, foundTrees, foundDecks] = await Promise.all([
     buildingsForArea(loaded, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach),
     treeSource === null
       ? { trees: [], failedTiles: 0 }
       : treesForArea(treeSource, area, sun, MAX_DRAWN_SHADOW_M, ground?.reach),
+    decksNear,
   ]);
   await yieldToMessages();
   if (latest !== request) {
@@ -128,7 +131,7 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
   const mesh = shadowMesh({
     buildings: found.buildings,
     trees: foundTrees.trees,
-    decks: decks === null ? [] : decksForArea(decks, area, sun, MAX_DRAWN_SHADOW_M),
+    decks: foundDecks === undefined ? [] : decksForArea(foundDecks.data, area, sun, MAX_DRAWN_SHADOW_M),
     sun,
     date: new Date(dateMs),
     field,
@@ -142,7 +145,7 @@ async function handle(request: ShadowRequest): Promise<ShadowResponse | null> {
     buildings: found.buildings.length,
     treeCount: foundTrees.trees.length,
     // There's terrain under every building, so none at all means that all of it failed to load.
-    failedTiles: found.failedTiles + foundTrees.failedTiles
+    failedTiles: found.failedTiles + foundTrees.failedTiles + (foundDecks?.failedTiles ?? 0)
       + (ground?.failedTiles ?? (terrain !== null && found.buildings.length > 0 ? 1 : 0)),
     ms: performance.now() - start,
   };
