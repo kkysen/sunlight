@@ -9,7 +9,7 @@ import { fetchManifest, type Fetch } from "./tileSource";
 
 const FORMAT = "places1";
 const DEGREE_UNITS = 100_000;
-/** Words that no file is made for, as in `place_build.py`. */
+/** Words that no file is made for, as in `place_build.py`, and that a name needn't have: it's "High Line", not "the High Line". */
 const SKIPPED_WORDS = new Set(["the", "of", "and", "at", "in", "on", "for", "to"]);
 /** Words shorter than this must be spelled right. */
 const MIN_FORGIVING = 5;
@@ -26,6 +26,13 @@ export interface IndexedPlace {
 /** The words of a name or a query, without case, accents, or apostrophes. `place_build.py` splits them the same way. */
 export function searchWords(text: string): string[] {
   return text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f'\u2019.]/g, "").split(/[^a-z0-9]+/).filter((word) => word !== "");
+}
+
+/** The words of a query that a name must have. */
+export function queryWords(text: string): string[] {
+  const typed = searchWords(text);
+  const telling = typed.filter((word) => !SKIPPED_WORDS.has(word));
+  return telling.length > 0 ? telling : typed;
 }
 
 /** Whether `typed` starts `word`, but for one letter wrong, missing, extra, or swapped with the next. */
@@ -101,7 +108,7 @@ export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: 
   }
 
   return async (city, query) => {
-    const typed = searchWords(query);
+    const typed = queryWords(query);
     // The longest is likely the least common.
     const word = typed.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part)).sort((a, b) => b.length - a.length)[0];
     if (word === undefined) {

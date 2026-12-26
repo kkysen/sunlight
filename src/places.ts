@@ -2,7 +2,7 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Position } from "geojson";
 import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
-import { matchesWords, searchWords, type IndexedPlace } from "./placeSearch";
+import { matchesWords, queryWords, searchWords, type IndexedPlace } from "./placeSearch";
 import type { Point } from "./routeMap";
 
 export interface Pin {
@@ -88,9 +88,9 @@ export function nearbyName(map: MapLibreMap, point: Point, fallback: string): st
 
 /** Prefer exact or prefix matches and stations, then nearby or notable places. Combine duplicate labels at a stop. */
 export function rankPlaces(places: Place[], query: string): Place[] {
-  const typed = searchWords(query).join(" ");
+  const typed = queryWords(query).join(" ");
   const rank = (place: Place): number => {
-    const name = searchWords(place.name).join(" ");
+    const name = queryWords(place.name).join(" ");
     if (name === typed) return 0;
     if (isStation(place.kind)) return 1;
     if (name.startsWith(typed)) return 2;
@@ -119,7 +119,7 @@ export function placesFrom(origin: Point, found: readonly IndexedPlace[]): Place
 /** Matches among the labels on screen, which need no download. */
 export function searchPlaces(map: MapLibreMap, query: string, origin: Point): Place[] {
   if (!map.getSource("openmaptiles")) return [];
-  const typed = searchWords(query);
+  const typed = queryWords(query);
   const features = map.querySourceFeatures("openmaptiles", { sourceLayer: "poi" });
   const projection = createProjection(...origin);
   const { clientWidth, clientHeight } = map.getContainer();

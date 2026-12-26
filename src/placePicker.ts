@@ -26,12 +26,15 @@ export function addPlacePicker(
   let waitingForMap = false;
   /** Only the newest search shows its results. */
   let latest = 0;
+  /** The city's results haven't come yet, so the first in the list may not stay first. */
+  let searching = false;
   /** `Enter` came before the results did. */
   let pickFirst = false;
 
   async function showMatches(query: string): Promise<void> {
     latest += 1;
     const id = latest;
+    searching = true;
     const from = origin();
     const onScreen = searchPlaces(map, query, from);
     showPlaces(rankPlaces([...onScreen], query));
@@ -48,6 +51,7 @@ export function addPlacePicker(
       if (id !== latest) return;
       note.textContent = onScreen.length > 0 ? "" : "Couldn't search the city. Check your connection, or tap the map.";
     }
+    searching = false;
     if (pickFirst) {
       pickFirst = false;
       list.querySelector("button")?.click();
@@ -80,7 +84,7 @@ export function addPlacePicker(
   function search(immediate = false): void {
     window.clearTimeout(timer);
     latest += 1;
-    pickFirst = immediate;
+    searching = false;
     list.replaceChildren();
     note.textContent = "";
     const query = input.value.trim().toLowerCase();
@@ -93,13 +97,21 @@ export function addPlacePicker(
     }
   }
 
-  input.addEventListener("input", () => search());
+  input.addEventListener("input", () => {
+    pickFirst = false;
+    search();
+  });
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.isComposing && input.value.trim() !== "") {
       event.preventDefault();
       const first = list.querySelector("button");
-      if (first) first.click();
-      else search(true);
+      if (first && !searching) {
+        first.click();
+        return;
+      }
+      // Kept through a pan or a load, until the results are in.
+      pickFirst = true;
+      if (!searching) search(true);
     }
   });
   picker.addEventListener("keydown", (event) => {
@@ -125,6 +137,7 @@ export function addPlacePicker(
   return (open: boolean): void => {
     picker.hidden = !open;
     input.value = "";
+    pickFirst = false;
     search();
     if (open) {
       const focus = window.matchMedia("(pointer: coarse)").matches ? map.getCanvas() : input;

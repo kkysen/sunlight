@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { matchesWords, parsePlaces, placeIndex, searchWords } from "./placeSearch";
+import { matchesWords, parsePlaces, placeIndex, queryWords, searchWords } from "./placeSearch";
 
 const FILES: Record<string, unknown> = {
   "/places/philly/manifest.json": { format: "places1", files: ["ma", "re"] },
@@ -37,6 +37,12 @@ describe("matchesWords", () => {
     }
     expect(matchesWords(searchWords("reding makret"), market, true)).toBe(true);
     expect(matchesWords(searchWords("riding"), market, true)).toBe(false);
+  });
+
+  it("doesn't need the words that say little", () => {
+    expect(matchesWords(queryWords("the high line"), searchWords("High Line"))).toBe(true);
+    expect(matchesWords(queryWords("barnes and noble"), searchWords("Barnes & Noble"))).toBe(true);
+    expect(queryWords("the of")).toEqual(["the", "of"]);
   });
 
   it("ignores accents, case, and apostrophes", () => {
