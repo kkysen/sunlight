@@ -42,7 +42,7 @@ Each directory in `$S/merged` is one tarball of the data release (`README.md`).
 
 - **Buildings:** the city's `LI_BUILDING_FOOTPRINTS`, 546,388 on 2026-12-26.
   `approx_hgt` is the main roof's height; `max_hgt`, the highest point (such as a spire), stands in where it's missing.
-  566 have neither and are left out.
+  566 have neither and are left out, as are Penn's Landing's two platforms, which are ground, not buildings.
 - **Street trees:** the city's `ppr_tree_inventory_2026`, 152,413 trees.
   Its names are New York's in capitals, so the crowns come from the same equations (`TREES.md`).
 - **Bridges:** the city's 2015 planimetric survey (`PLANIMETRIC_2015`),

@@ -2,7 +2,7 @@
 
 import unittest
 
-from philly_download import latin_name, roof_height
+from philly_download import Feature, footprint_row, latin_name, roof_height
 from tree_crown import species_for
 
 
@@ -12,6 +12,17 @@ class RowTest(unittest.TestCase):
         self.assertEqual(roof_height(None, 12.5), "12.5")
         self.assertEqual(roof_height(0, 12.5), "12.5")
         self.assertEqual(roof_height(None, 0), "")
+
+    def test_leaves_out_platforms_listed_as_buildings(self) -> None:
+        def height(bin_number: int) -> str:
+            feature: Feature = {
+                "properties": {"objectid": 1, "bin": bin_number, "fcode": 1810, "base_elevation": 9.95, "approx_hgt": 13, "max_hgt": 20},
+                "geometry": None,
+            }
+            return footprint_row(feature)["height_roof"]
+
+        self.assertEqual(height(3998000), "")
+        self.assertEqual(height(3998001), "13")
 
     def test_species_match_new_yorks_names(self) -> None:
         self.assertEqual(latin_name("PLATANUS X ACERIFOLIA - LONDON PLANETREE"), "Platanus x acerifolia - London planetree")

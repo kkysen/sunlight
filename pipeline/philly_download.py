@@ -28,6 +28,8 @@ CURBS = "Curbs_No_Cartways"
 PLANIMETRIC = "PLANIMETRIC_2015"
 # Outlines of road bridges, elevated rail, and footbridges.
 DECKS = "fcode in (1200, 1210, 1220)"
+# Penn's Landing's platforms (by `bin`), which are listed as buildings of 4 and 1 hectares, but are the ground people walk on.
+NOT_BUILDINGS = ("3998000", "1508325")
 # The server's limit.
 PAGE_SIZE = 2000
 
@@ -90,7 +92,8 @@ def footprint_row(feature: Feature) -> Row:
         "doitt_id": text(p["objectid"]),
         "bin": text(p["bin"]),
         "feature_code": text(p["fcode"]),
-        "height_roof": roof_height(p["approx_hgt"], p["max_hgt"]),
+        # Without a height, a building is left out.
+        "height_roof": "" if text(p["bin"]) in NOT_BUILDINGS else roof_height(p["approx_hgt"], p["max_hgt"]),
         "ground_elevation": text(p["base_elevation"]),
         "the_geom": "" if geometry is None else shapely.to_wkt(shapely.from_geojson(json.dumps(geometry)), rounding_precision=8),
     }
