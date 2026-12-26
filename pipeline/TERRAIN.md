@@ -153,7 +153,7 @@ for instance by falling back to flat ground at the nearest known elevation.
 ## Tile format (`SLE1`)
 
 Zoom-15 tiles at `tiles/15/<x>/<y>.bin`.
-The 4 ASCII bytes `SLE1`, then varints and svarints as in `SLB1`:
+The 4 ASCII bytes `SLE1`, then varints and svarints as in `SLB2`:
 
 ```
 "SLE1"
@@ -237,5 +237,5 @@ From `measure.py` on the 2026-12-05 build: 1,108 tiles, 73.5 MB (22.3 MB gzipped
 the median tile is 66 KB (22 KB gzipped) and the largest 72 KB (32 KB gzipped),
 while a tile that's mostly `NODATA` gzips to as little as 187 bytes.
 The manifest is 79 KB (12 KB gzipped), and `terrain-tiles.tar.gz` is 22 MB.
-That's about as much as the building tiles (21.9 MB gzipped),
+That's more than the building tiles (17.7 MB gzipped),
 and a walk's 16 to 36 tiles are 0.35 to 0.8 MB gzipped.

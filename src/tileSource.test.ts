@@ -42,7 +42,7 @@ function fullTile(x: number, y: number): ManifestTile {
 
 function manifestJson(tiles: ManifestTile[], maxHeightM = 100): Record<string, unknown> {
   return {
-    format: "SLB1", tileZoom: 15, coordZoom: 31, simplifyM: 0.1, buildings: tiles.length,
+    format: "SLB2", tileZoom: 15, coordZoom: 31, simplifyM: 0.1, buildings: tiles.length,
     maxHeightM, maxOverhangM: 10, tiles,
   };
 }
@@ -59,7 +59,7 @@ describe("parseManifest", () => {
 
   it("rejects other formats and malformed tiles", () => {
     expect(() => parseManifest(null)).toThrow();
-    expect(() => parseManifest({ ...manifestJson([]), format: "SLB2" })).toThrow(/format/);
+    expect(() => parseManifest({ ...manifestJson([]), format: "SLB1" })).toThrow(/format/);
     expect(() => parseManifest({ ...manifestJson([]), tiles: {} })).toThrow(/tiles/);
     expect(() => parseManifest(manifestJson([{ ...fullTile(TX, TY), minX: "0" } as unknown as ManifestTile])))
       .toThrow(/minX/);

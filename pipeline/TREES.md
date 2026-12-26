@@ -96,28 +96,32 @@ and trees cut down or planted since 2017 are wrong unless the inventory has them
 Zoom-15 tiles at `tiles/15/<x>/<y>.bin`, each tree in the tile holding its trunk,
 Morton-ordered by trunk position.
 
-### Tile format (`SLT1`)
+### Tile format (`SLT2`)
 
-The 4 ASCII bytes `SLT1`, then varints and svarints as in `SLB1`:
+The 4 ASCII bytes `SLT2`, then varints and svarints as in `SLB2`, also in columns:
 
 ```
-"SLT1"
+"SLT2"
 z                 varint, always 15
 x                 varint, the tile column
 y                 varint, the tile row
 treeCount         varint
-treeCount times:
-  dx              svarint, trunk position as a delta from the cursor
-  dy              svarint
-  radiusDm        varint, crown radius in decimeters (>= 1)
-  baseDm          varint, crown base above the ground, in decimeters
-  crownDm         varint, crown's vertical extent (top minus base), in decimeters (>= 1)
-  kind            varint: 0 deciduous, 1 evergreen
+then, each with one value per tree:
+dx[]              svarints, the trunk's cell as a delta from the last tree's
+dy[]              svarints
+radiusDm[]        varints, crown radius in decimeters (>= 1)
+baseDm[]          varints, crown base above the ground, in decimeters
+crownDm[]         varints, crown's vertical extent (top minus base), in decimeters (>= 1)
+kind[]            varints: 0 deciduous, 1 evergreen
 ```
 
-The cursor starts at (0, 0), the tile's northwest corner, and each trunk becomes the new cursor,
-so positions are tile-local grid units, as for building vertices.
+A trunk is stored as the cell it's in, of 16 by 16 grid units (23 cm in NYC), since it's only known to within a meter or so.
+The first delta is from cell (0, 0), at the tile's northwest corner.
+A trunk in cell `(cx, cy)` is read as in the cell's middle, `(16 * cx + 8, 16 * cy + 8)` in tile-local grid units,
+so it's at most 8 units off each way, and never in another tile than its own.
 `treeformat.py`'s `decode_tile` is the reference decoder.
+It also reads `SLT1`, of builds before 2026-12-26 (each tree's values together, and trunks to the grid unit),
+which `merge_cities.py` re-encodes.
 
 ### Manifest
 
@@ -129,7 +133,7 @@ and content bounds (`minX`, `minY`, `maxX`, `maxY`, tile-local grid units) cover
 
 ## Size
 
-From `measure.py` on the 2026-12-23 build: 1,116 tiles, 24.4 MB (20.8 MB gzipped), about 8 bytes per tree;
-the median tile is 22 KB (18 KB gzipped) and the largest 97 KB,
-and `tree-tiles.tar.gz` is 21 MB.
-The inventory alone was 1,007 tiles and 7.2 MB.
+On the 2026-12-23 build, re-encoded as `SLT2`: 1,116 tiles, 20.0 MB (15.0 MB gzipped), about 7 bytes per tree;
+the median tile is 18 KB (13 KB gzipped) and the largest 78 KB (55 KB gzipped).
+The coarser grid and the columns took 28% off the gzipped tiles of `SLT1`.
+The inventory alone was 1,007 tiles and 7.2 MB in `SLT1`.

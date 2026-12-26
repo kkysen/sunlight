@@ -55,8 +55,8 @@ describe("decodeTile", () => {
   it("carries the cursor across rings, polygons, and buildings, with negative and large deltas", () => {
     const outer: Array<[number, number]> = [[-500, -40], [70_000, -40], [70_000, 900], [-500, 900]];
     const hole: Array<[number, number]> = [[0, 0], [100, 0], [100, 100]];
-    const part2: Array<[number, number]> = [[3, 3], [9, 3], [9, 9]];
-    const other: Array<[number, number]> = [[65_535, 65_535], [65_000, 65_535], [65_000, 65_000]];
+    const part2: Array<[number, number]> = [[4, 4], [12, 4], [12, 12]];
+    const other: Array<[number, number]> = [[65_532, 65_532], [65_000, 65_532], [65_000, 65_000]];
     const tile = decodeTile(encode(TX, TY, [
       [3000, [[outer, hole], [part2]]],
       [1, [[other]]],
@@ -69,6 +69,8 @@ describe("decodeTile", () => {
     ]);
     expect(tile.allBuildings()[1]?.rings).toEqual([part2.map(([x, y]) => lngLat(x, y))]);
     expect(tile.allBuildings()[2]?.rings).toEqual([other.map(([x, y]) => lngLat(x, y))]);
+    expect(tile.buildingCount).toBe(2);
+    expect(tile.extent).toEqual({ minX: -500, minY: -40, maxX: 70_000, maxY: 65_532 });
     // Bounds come from the outer ring only.
     const [west, north] = lngLat(-500, -40);
     const [east, south] = lngLat(70_000, 900);
@@ -76,19 +78,29 @@ describe("decodeTile", () => {
   });
 
   it("decodes varints beyond 32 bits exactly", () => {
-    const big = 2 ** 40 + 3;
-    const ring: Array<[number, number]> = [[big, 0], [big + 1, 0], [big + 1, 1]];
+    const big = 2 ** 40 + 12;
+    const ring: Array<[number, number]> = [[big, 0], [big + 4, 0], [big + 4, 4]];
     const tile = decodeTile(encode(TX, TY, [[10, [[ring]]]]));
     expect(tile.allBuildings()[0]?.rings[0]?.[0]).toEqual(lngLat(big, 0));
   });
 
   it("rejects a bad magic, truncation, and trailing bytes", () => {
-    const good = encode(TX, TY, [[10, [[[[0, 0], [1, 0], [1, 1]]]]]]);
+    const good = encode(TX, TY, [[10, [[[[0, 0], [4, 0], [4, 4]]]]]]);
     const badMagic = good.slice();
-    badMagic[3] = 0x32;
-    expect(() => decodeTile(badMagic)).toThrow(/not an SLB1/);
+    badMagic[3] = 0x31;
+    expect(() => decodeTile(badMagic)).toThrow(/not an SLB2/);
     expect(() => decodeTile(good.subarray(0, good.length - 1))).toThrow(/truncated/);
     expect(() => decodeTile(Uint8Array.from([...good, 0]))).toThrow(/trailing/);
+    // A count larger than the file could hold is refused before anything is made for it.
+    const huge = [0x53, 0x4c, 0x42, 0x32, 15, 1, 2, ...varint(2 ** 40)];
+    expect(() => decodeTile(Uint8Array.from(huge))).toThrow(/truncated/);
+  });
+
+  it("decodes the bytes `pipeline/tile_test.py` encodes", () => {
+    const tile = decodeTile(Uint8Array.from([0x53, 0x4c, 0x42, 0x32, 15, 1, 2, 1, 7, 1, 1, 3, 2, 2, 0, 2, 0, 2]));
+    expect([tile.x, tile.y, tile.heights[0]]).toEqual([1, 2, 0.7]);
+    expect(tile.building(0).rings).toEqual([[[4, 4], [8, 4], [8, 8]].map(([x = 0, y = 0]) =>
+      [gridToLng(TILE_UNITS + x), gridToLat(2 * TILE_UNITS + y)])]);
   });
 });
 
@@ -97,7 +109,7 @@ describe("TileBuilding", () => {
   const hole: Array<[number, number]> = [[100, 100], [200, 100], [200, 200]];
   const sliver: Array<[number, number]> = [[500, 500], [600, 500], [500, 500]];
   const bytes = encode(TX, TY, [
-    [125, [[outer, hole, sliver], [[[900, 900], [950, 900], [950, 980]]]]],
+    [125, [[outer, hole, sliver], [[[900, 900], [952, 900], [952, 980]]]]],
     [40, [[[[2000, 2000], [2000, 2000]]], []]],
   ]);
   const tile = decodeTile(bytes);

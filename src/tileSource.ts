@@ -58,7 +58,7 @@ export function parseManifest(json: unknown): Manifest {
     throw new Error("manifest: not an object");
   }
   const record = json as Record<string, unknown>;
-  if (record["format"] !== "SLB1" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
+  if (record["format"] !== "SLB2" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
     throw new Error("manifest: unsupported format");
   }
   const tiles = record["tiles"];

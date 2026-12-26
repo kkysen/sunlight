@@ -1,7 +1,9 @@
-"""Tests of the crown model and the `SLT1` round trip: `uv run python -m unittest tree_test`."""
+"""Tests of the crown model and the `SLT2` round trip: `uv run python -m unittest tree_test`."""
 
 import math
 import unittest
+
+import numpy as np
 
 import tileformat as tf
 import treeformat as trf
@@ -56,8 +58,18 @@ class FormatTest(unittest.TestCase):
         ]
         decoded = trf.decode_tile(trf.encode_tile(tx, ty, trees))
         self.assertEqual((decoded.z, decoded.x, decoded.y), (15, tx, ty))
-        local = [trf.Tree(t.x - ox, t.y - oy, t.radius_dm, t.base_dm, t.crown_dm, t.evergreen) for t in trees]
-        self.assertEqual(decoded.trees, local)
+        # Each trunk decodes to the middle of its 16-unit cell.
+        self.assertEqual(decoded.trees, [trf.Tree(104, 200, 35, 20, 70, False), trf.Tree(-8, 65_608, 1, 0, 1, True)])
+        self.assertEqual(trf.encode_tile(tx, ty, [trf.quantize(t) for t in trees]), trf.encode_tile(tx, ty, trees))
+
+    def test_a_trunk_stays_in_its_tile(self) -> None:
+        for x, middle in ((0, 8), (15, 8), (65_535, 65_528)):
+            self.assertEqual(trf.quantize(trf.Tree(x, x, 1, 0, 1, False)), trf.Tree(middle, middle, 1, 0, 1, False))
+
+    def test_reads_an_old_tile(self) -> None:
+        values = [15, 9650, 12320, 1, 200, 5, 35, 20, 70, 1]
+        data = b"SLT1" + tf.varint_encode(np.array(values, dtype=np.uint64))
+        self.assertEqual(trf.decode_tile(data).trees, [trf.Tree(100, -3, 35, 20, 70, True)])
 
 
 if __name__ == "__main__":

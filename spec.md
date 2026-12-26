@@ -183,8 +183,8 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
 ### On the map
 
 - **Tiles** (`src/tiles.ts`, `src/tileSource.ts`):
-  `decodeTile` decodes `SLB1` tiles into flat typed arrays, read through `TileBuilding` views
-  (about 370 KB for one of the densest tiles, 65 KB on disk).
+  `decodeTile` decodes `SLB2` tiles into flat typed arrays, read through `TileBuilding` views
+  (about 370 KB for one of the densest tiles).
   The app loads `data/buildings/manifest.json`,
   then only the tiles and buildings whose shadows can reach the view (padded 10%),
   keeping 24 decoded tiles in memory.
@@ -362,9 +362,9 @@ the cleaning rules, and the exact format.
 - **Tiles:** zoom-15 Web Mercator tiles (about 925 m across in NYC), `15/<x>/<y>.bin`,
   each building in the one tile holding its bounding-box center,
   plus `manifest.json` listing every tile, its content bounds, and the largest overhang.
-- **Format (`SLB1`):** varint-encoded, footprints simplified to 0.1 m
-  and quantized to about 1.4 cm.
-- **Size:** 1,063 tiles, 27.6 MB (21.9 MB gzipped), median tile 24 KB.
+- **Format (`SLB2`):** varint-encoded in columns, footprints simplified to 0.1 m
+  and quantized to about 5.7 cm.
+- **Size:** 1,063 tiles, 23.8 MB (17.7 MB gzipped), median tile 20 KB.
 - **Check:** `check_tiles.py` decodes every tile and compares samples against the source.
 
 Tiles are published as `buildings-tiles.tar.gz` on a GitHub release
@@ -409,8 +409,8 @@ found in NYC's 2017 LiDAR; see [`pipeline/TREES.md`](pipeline/TREES.md).
 - **Trees from LiDAR:** 2,117,234 crowns the inventory doesn't have,
   split out of the canopy's heights where the city's 2017 land cover says there are trees, all taken as deciduous.
   The LiDAR shows 20,984 in Central Park, inventoried ones included; its Conservancy counts 18,000.
-- **Format (`SLT1`):** trunk position, crown radius, base, and vertical extent in decimeters, and evergreen or not.
-- **Size:** 1,116 tiles, 24.4 MB (20.8 MB gzipped), median tile 22 KB.
+- **Format (`SLT2`):** trunk position to 23 cm, crown radius, base, and vertical extent in decimeters, and evergreen or not.
+- **Size:** 1,116 tiles, 20.0 MB (15.0 MB gzipped), median tile 18 KB.
 - **Cost** of the added trees: planning a walk through Central Park takes 1.4 to 2.1 times the instructions,
   and one by Morningside Park 1.1 times.
   A map view's tree shadows take 1.5 to 2.2 times as long, up to the 6,000 trees drawn.

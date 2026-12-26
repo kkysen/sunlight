@@ -23,8 +23,8 @@ from build_tiles import FEET_TO_M, project, signed_area
 
 csv.field_size_limit(sys.maxsize)
 
-# Rounding moves a vertex by at most half a unit diagonally, about 0.01 m in NYC.
-QUANTIZATION_M = 0.75 * tf.meters_per_unit(40.4)
+# Rounding moves a vertex by at most half a grid step diagonally, about 0.04 m in NYC.
+QUANTIZATION_M = 0.75 * tf.GRID_UNITS * tf.meters_per_unit(40.4)
 
 
 def decoded_geometry(tile: tf.DecodedTile, b: tf.Building) -> shapely.Geometry:

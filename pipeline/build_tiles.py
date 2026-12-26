@@ -1,4 +1,4 @@
-"""Turn a city's downloaded building footprint pages into `SLB1` tiles and a manifest.
+"""Turn a city's downloaded building footprint pages into `SLB2` tiles and a manifest.
 
 Reads the `page-NNNN.csv` files written by `download.py` (or `philly_download.py`) one page at a time,
 cleans heights, projects and quantizes footprints,
@@ -53,13 +53,8 @@ def project(coords: tf.FloatArray) -> tf.FloatArray:
 
 
 def quantize_ring(ring: shapely.LinearRing) -> tf.IntArray | None:
-    """Round a ring to integer units, unclosed, without repeated vertices; None if degenerate."""
-    q = np.rint(shapely.get_coordinates(ring)).astype(np.int64)[:-1]
-    keep = np.any(q != np.roll(q, 1, axis=0), axis=1)
-    q = q[keep]
-    if len(q) < 3:
-        return None
-    return q
+    """Round a ring to the tiles' grid, unclosed, without repeated vertices; None if degenerate."""
+    return tf.quantize_ring(shapely.get_coordinates(ring)[:-1])
 
 
 def signed_area(ring: tf.IntArray) -> float:
@@ -177,7 +172,7 @@ def tile_center_lat(tx: int, ty: int) -> float:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw_dir", type=Path, help="directory of `page-NNNN.csv` files")
-    parser.add_argument("out_dir", type=Path, help="tile output directory (served)")
+    parser.add_argument("out_dir", type=Path, help="tile output directory")
     parser.add_argument("debug_dir", type=Path, help="directory for `tile_ids.json` and `stats.json`")
     parser.add_argument(
         "--simplify-m",
@@ -235,7 +230,7 @@ def main() -> None:
         tile_ids[f"{tx}/{ty}"] = [e[1] for e in entries]
 
     manifest = {
-        "format": "SLB1",
+        "format": "SLB2",
         "tileZoom": tf.TILE_ZOOM,
         "coordZoom": tf.COORD_ZOOM,
         "source": {

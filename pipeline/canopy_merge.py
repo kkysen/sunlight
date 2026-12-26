@@ -70,7 +70,7 @@ def main() -> None:
     parser.add_argument("trees_dir", type=Path, help="street-tree tiles from `tree_build.py`")
     parser.add_argument("crowns_dir", type=Path)
     parser.add_argument("buildings_dir", type=Path, help="building tiles from `build_tiles.py`")
-    parser.add_argument("out_dir", type=Path, help="tile output directory (served)")
+    parser.add_argument("out_dir", type=Path, help="tile output directory")
     parser.add_argument("debug_dir", type=Path)
     add_city_argument(parser)
     args = parser.parse_args()

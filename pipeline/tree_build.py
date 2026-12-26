@@ -35,6 +35,19 @@ def quantiles(a: np.ndarray) -> dict[str, float]:
     return {str(q): float(a[min(len(a) - 1, int(q * len(a)))]) for q in (0, 0.1, 0.5, 0.9, 0.99, 1)}
 
 
+def content_bounds(tx: int, ty: int, trees: list[trf.Tree]) -> dict[str, int]:
+    """Tile-local bounds of every crown, not just the trunks, for the manifest."""
+    per_m = 1 / tf.meters_per_unit(tile_center_lat(tx, ty))
+    ox = tx * tf.TILE_UNITS
+    oy = ty * tf.TILE_UNITS
+    return {
+        "minX": min(t.x - ox - math.ceil(t.radius_dm / 10 * per_m) for t in trees),
+        "minY": min(t.y - oy - math.ceil(t.radius_dm / 10 * per_m) for t in trees),
+        "maxX": max(t.x - ox + math.ceil(t.radius_dm / 10 * per_m) for t in trees),
+        "maxY": max(t.y - oy + math.ceil(t.radius_dm / 10 * per_m) for t in trees),
+    }
+
+
 def write_tiles(out_dir: Path, tiles: dict[tuple[int, int], list[KeyedTree]], source: dict[str, str]) -> dict[str, object]:
     """Write each tile's trees in order of their keys, and the manifest; returns the crowns' sizes for `stats.json`."""
     tile_dir = out_dir / str(tf.TILE_ZOOM)
@@ -46,38 +59,21 @@ def write_tiles(out_dir: Path, tiles: dict[tuple[int, int], list[KeyedTree]], so
     radii: list[int] = []
     tops: list[int] = []
     for tx, ty in sorted(tiles):
-        trees = [e[2] for e in sorted(tiles[(tx, ty)], key=lambda e: (e[0], e[1]))]
+        trees = [trf.quantize(e[2]) for e in sorted(tiles[(tx, ty)], key=lambda e: (e[0], e[1]))]
         data = trf.encode_tile(tx, ty, trees)
         path = tile_dir / str(tx) / f"{ty}.bin"
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
-        # Content bounds cover every crown, not just the trunks.
-        per_m = 1 / tf.meters_per_unit(tile_center_lat(tx, ty))
-        ox = tx * tf.TILE_UNITS
-        oy = ty * tf.TILE_UNITS
-        lo_x = min(t.x - ox - math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        lo_y = min(t.y - oy - math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        hi_x = max(t.x - ox + math.ceil(t.radius_dm / 10 * per_m) for t in trees)
-        hi_y = max(t.y - oy + math.ceil(t.radius_dm / 10 * per_m) for t in trees)
         max_top_dm = max(max_top_dm, max(t.base_dm + t.crown_dm for t in trees))
         max_radius_dm = max(max_radius_dm, max(t.radius_dm for t in trees))
         radii += [t.radius_dm for t in trees]
         tops += [t.base_dm + t.crown_dm for t in trees]
         manifest_tiles.append(
-            {
-                "x": tx,
-                "y": ty,
-                "trees": len(trees),
-                "bytes": len(data),
-                "minX": lo_x,
-                "minY": lo_y,
-                "maxX": hi_x,
-                "maxY": hi_y,
-            }
+            {"x": tx, "y": ty, "trees": len(trees), "bytes": len(data), **content_bounds(tx, ty, trees)}
         )
 
     manifest = {
-        "format": "SLT1",
+        "format": "SLT2",
         "tileZoom": tf.TILE_ZOOM,
         "coordZoom": tf.COORD_ZOOM,
         "source": {**source, "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
@@ -100,7 +96,7 @@ def write_tiles(out_dir: Path, tiles: dict[tuple[int, int], list[KeyedTree]], so
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("raw_dir", type=Path, help="directory of `page-NNNN.csv` files")
-    parser.add_argument("out_dir", type=Path, help="tile output directory (served)")
+    parser.add_argument("out_dir", type=Path, help="tile output directory")
     parser.add_argument("debug_dir", type=Path, help="directory for `stats.json`")
     add_city_argument(parser)
     args = parser.parse_args()

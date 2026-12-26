@@ -458,8 +458,8 @@ That's 1,107 tiles and 1,108 files,
 about 9.3 bytes per edge.
 Gzip saves about 29%.
 
-Together with the building tiles (27.6 MB raw, 21.9 MB gzip),
-the data is 37.2 MB raw (28.7 MB gzipped) in 2,172 files,
+Together with the building tiles (23.8 MB raw, 17.7 MB gzip),
+the data is 33.4 MB raw (24.5 MB gzipped) in 2,172 files,
 under 4% of GitHub Pages' 1 GB limit on a published site,
 with every file under 125 KB
 (limits as listed in [`README.md`](README.md#size), read 2026-11-28).

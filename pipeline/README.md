@@ -108,7 +108,7 @@ At NYC's latitude a zoom-15 tile is about 925 m on a side.
 A walk of a few kilometers, plus a margin for shadow length
 (a 100 m building's shadow is about 190 m long at the late-November noon sun),
 covers roughly 4 by 4 to 6 by 6 tiles:
-16 to 36 requests of about 19 KB gzipped each (the median), so well under 1 MB.
+16 to 36 requests of about 15 KB gzipped each (the median), so well under 1 MB.
 Zoom 14 (1.85 km) would fetch up to four times the area actually needed at a walk's edges,
 and zoom 16 (460 m) would quadruple the number of requests and files
 for little saving.
@@ -151,11 +151,13 @@ They're usually in `[0, 65536)`, but can be negative or larger for buildings tha
 
 Footprints are simplified with Douglas-Peucker at a tolerance of 0.1 m
 (`--simplify-m`), far below anything that shows in a shadow,
-then rounded to the grid, so a decoded vertex is within about 0.11 m of the source outline.
+then rounded to every fourth unit of the grid (5.7 cm in NYC),
+so a decoded vertex is within about 0.14 m of the source outline.
+A ring left with fewer than 3 different vertices is dropped.
 
-### Tile format (`SLB1`)
+### Tile format (`SLB2`)
 
-A tile is the 4 ASCII bytes `SLB1`, followed by a sequence of varints and nothing else.
+A tile is the 4 ASCII bytes `SLB2`, followed by a sequence of varints and nothing else.
 
 - A **varint** is an unsigned integer in LEB128:
   7 bits per byte, least significant group first,
@@ -169,28 +171,27 @@ A tile is the 4 ASCII bytes `SLB1`, followed by a sequence of varints and nothin
 The layout, in order:
 
 ```
-"SLB1"                      4 bytes, ASCII 0x53 0x4C 0x42 0x31
+"SLB2"                      4 bytes, ASCII 0x53 0x4C 0x42 0x32
 z                           varint, the tile zoom, always 15
 x                           varint, the tile column
 y                           varint, the tile row
 buildingCount               varint
-buildingCount times:
-  heightDm                  varint, height above ground in decimeters (>= 1)
-  polygonCount              varint (>= 1)
-  polygonCount times:
-    ringCount               varint (>= 1): the exterior ring, then its holes
-    ringCount times:
-      vertexCount           varint (>= 3)
-      vertexCount times:
-        dx                  svarint
-        dy                  svarint
+heightDm[]                  a varint per building, height above ground in decimeters (>= 1)
+polygonCount[]              a varint per building (>= 1)
+ringCount[]                 a varint per polygon (>= 1): the exterior ring, then its holes
+vertexCount[]               a varint per ring (>= 3)
+dx[]                        an svarint per vertex
+dy[]                        an svarint per vertex
 ```
 
-Vertex coordinates are deltas from a cursor:
-the cursor starts at (0, 0), the tile's northwest corner, at the start of the tile,
-each vertex is `(cursor.x + dx, cursor.y + dy)` and becomes the new cursor,
-and the cursor carries over from one ring, polygon, and building to the next,
-never resetting within a tile.
+Values of a kind are stored together, a column at a time, since gzip finds more to repeat in them than interleaved:
+all the buildings' heights, then all their polygon counts, and so on, each in the order of the buildings,
+their polygons, those polygons' rings, and those rings' vertices.
+A column's length is the sum of the column of counts it depends on (`ringCount` has the sum of `polygonCount` entries).
+
+Vertex coordinates are deltas in steps of 4 units, from the vertex before in the whole tile,
+across rings, polygons, and buildings alike, and the first from (0, 0), the tile's northwest corner:
+the `i`th vertex is at `x = 4 * (dx[0] + ... + dx[i])`, `y = 4 * (dy[0] + ... + dy[i])`.
 The result is the tile-local `(x, y)` described above.
 
 Rings are not closed: the first vertex isn't repeated at the end,
@@ -207,8 +208,11 @@ Buildings are sorted along a Z-order (Morton) curve of their bounding box center
 so neighbors are close in the file and their deltas are small.
 The order has no other meaning.
 
-`tileformat.py`'s `decode_tile` is a reference decoder in about 40 lines,
-which a TypeScript decoder can follow line by line.
+`tileformat.py`'s `decode_tile` is the reference decoder, and `src/tiles.ts` has the app's.
+
+Builds before 2026-12-26 are in `SLB1`: the same values, but each building's, polygon's, ring's, and vertex's together,
+and vertices on every unit of the grid. The app doesn't read it, but `decode_tile` does,
+and `merge_cities.py` re-encodes it (`upgrade_tiles.py`), so a city needn't be built again.
 
 ### Manifest
 
@@ -252,20 +256,21 @@ It's written without whitespace; laid out, with one of its 1,063 tiles:
 
 ## Size
 
-From `measure.py` on the 2026-11-28 build
+From `measure.py` on the 2026-11-28 build, re-encoded as `SLB2`
 (gzip at level 6, as servers compressing on the fly typically use):
 
 | | Raw | Gzip |
 | --- | ---: | ---: |
-| All files (tiles and manifest) | 27.6 MB | 21.9 MB |
-| Tiles only | 27.5 MB | 21.9 MB |
-| Largest tile (`15/9664/12323.bin`, 4,128 buildings) | 93.7 KB | 73.5 KB |
-| Median tile | 23.6 KB | 19.1 KB |
+| All files (tiles and manifest) | 23.8 MB | 17.7 MB |
+| Tiles only | 23.7 MB | 17.7 MB |
+| Largest tile (`15/9664/12323.bin`, 4,128 buildings) | 79.1 KB | 57.6 KB |
+| Median tile | 20.2 KB | 15.2 KB |
 | `manifest.json` | 108 KB | 24 KB |
 
 That's 1,063 tiles and 1,064 files,
-about 25 bytes per building (6.3 million vertices after simplification, from 9.7 million).
-Gzip saves only about 20%, since varints are already dense.
+about 22 bytes per building (6.3 million vertices after simplification, from 9.7 million).
+Gzip saves only about 25%, since varints are already dense.
+The coarser grid and the columns together took 21% off the gzipped tiles of `SLB1`.
 The build takes about a minute and peaks at about 1 GB of memory.
 
 GitHub Pages' limits, from <https://docs.github.com/en/pages/getting-started-with-github-pages/github-pages-limits>
@@ -282,7 +287,7 @@ So the tiles fit easily:
 under 3% of the 1 GB site limit, with every file under 100 KB.
 At well under 1 MB of tiles per walk,
 100 GB a month covers over 100,000 walks.
-Committing a rebuilt 28 MB of tiles to the repository on every data update
+Committing a rebuilt 24 MB of tiles to the repository on every data update
 would grow its history toward the 1 GB recommendation after a few dozen updates,
 so deploying them from a GitHub Actions build rather than committing them is worth considering.
 

@@ -3,7 +3,8 @@
 Every city's tiles are on the same worldwide grid, so joining them is putting them side by side:
 the app loads the tiles around what it shows, wherever that is, and never asks which city it's in.
 Takes one data directory per city, each with `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`.
-The decks, one file for each city, are cut into tiles here (`deckformat.py`). See `PHILLY.md`.
+The decks, one file for each city, are cut into tiles here (`deckformat.py`).
+Building and tree tiles of the formats before the current ones are re-encoded (`upgrade_tiles.py`). See `PHILLY.md`.
 """
 
 import argparse
@@ -14,14 +15,13 @@ from pathlib import Path
 from typing import cast
 
 from deckformat import DeckDocument, read_city, write_tiles
+from upgrade_tiles import Manifest, upgrade_layer
 
 TILED = ["buildings", "trees", "walk", "terrain"]
 # How each total over a manifest's tiles joins with another city's.
 SUMS = {"buildings", "trees", "nodes", "edges"}
 LARGEST = {"maxHeightM", "maxTopM", "maxRadiusM", "maxOverhangM", "maxM"}
 SMALLEST = {"minM"}
-
-type Manifest = dict[str, object]
 
 
 def merge_manifests(manifests: list[Manifest]) -> Manifest:
@@ -80,17 +80,23 @@ def main() -> None:
     parser.add_argument("cities", type=Path, nargs="+", help="each city's data directory")
     args = parser.parse_args()
     # All of it is read and joined first, so that a failure leaves the last merge as it was.
-    manifests = {layer: merge_manifests([read(city / layer / "manifest.json") for city in args.cities]) for layer in TILED}
+    layers = {
+        layer: [upgrade_layer(read(city / layer / "manifest.json"), city / layer) for city in args.cities] for layer in TILED
+    }
+    manifests = {layer: merge_manifests([manifest for manifest, _ in cities]) for layer, cities in layers.items()}
     merged = merge_decks([read_city(city / "decks" / "decks.json") for city in args.cities])
     for layer, manifest in manifests.items():
         out = args.out_dir / layer
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
-        for city in args.cities:
-            for tile in cast(list[dict[str, int]], read(city / layer / "manifest.json")["tiles"]):
+        for city, (city_manifest, upgraded) in zip(args.cities, layers[layer], strict=True):
+            for tile in cast(list[dict[str, int]], city_manifest["tiles"]):
                 name = f"15/{tile['x']}/{tile['y']}.bin"
                 (out / name).parent.mkdir(parents=True, exist_ok=True)
-                os.link((city / layer / name).resolve(), out / name)
+                if name in upgraded:
+                    (out / name).write_bytes(upgraded[name])
+                else:
+                    os.link((city / layer / name).resolve(), out / name)
         write(out / "manifest.json", manifest)
         print(f"{layer}: {len(cast(list[object], manifest['tiles']))} tiles")
     decks = args.out_dir / "decks"

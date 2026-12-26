@@ -1,21 +1,31 @@
 import type { Building } from "./buildings";
 
 /**
- * Decoder for the pipeline's `SLB1` building tiles
- * (see `pipeline/README.md`, "Tile format (`SLB1`)"),
- * following `pipeline/tileformat.py`'s `decode_tile` line by line,
+ * Decoder for the pipeline's `SLB2` building tiles
+ * (see `pipeline/README.md`, "Tile format (`SLB2`)"),
+ * reading the same columns as `pipeline/tileformat.py`'s `decode_tile`,
  * but writing the buildings into flat arrays rather than one object per building and point.
  */
 
 /** Zoom of the building tiles. */
 export const TILE_ZOOM = 15;
-/** Zoom of the integer coordinate grid the vertices are stored on. */
+/** Zoom of the integer world grid that tiles' positions are in. */
 export const COORD_ZOOM = 31;
 /** Grid units on a side of one tile: 2^(31 - 15). */
 export const TILE_UNITS = 2 ** (COORD_ZOOM - TILE_ZOOM);
 const WORLD_UNITS = 2 ** COORD_ZOOM;
+/** World grid units per step of the coarser grid building vertices are stored on: 5.7 cm in NYC. */
+export const GRID_UNITS = 4;
 
-const MAGIC = [0x53, 0x4c, 0x42, 0x31];
+const MAGIC = [0x53, 0x4c, 0x42, 0x32];
+
+/** A box of tile-local grid units, each side inclusive. */
+export interface GridExtent {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
 
 /**
  * A decoded tile: its address and its buildings, kept in flat typed arrays
@@ -29,6 +39,10 @@ export class DecodedTile {
     readonly z: number,
     readonly x: number,
     readonly y: number,
+    /** How many buildings the tile was built from, before splitting those with several parts. */
+    readonly buildingCount: number,
+    /** The box of every point, holes' too; inverted infinities when there are none. */
+    readonly extent: GridExtent,
     /** Height of each building, in meters. */
     readonly heights: Float64Array,
     /**
@@ -50,7 +64,7 @@ export class DecodedTile {
     readonly coords: Float64Array,
   ) {}
 
-  /** How many buildings the tile has. */
+  /** How many buildings the tile has, each part of one counted. */
   get count(): number {
     return this.heights.length;
   }
@@ -120,7 +134,7 @@ export function latToTileY(lat: number, zoom: number = TILE_ZOOM): number {
   return Math.floor(((1 - Math.log(Math.tan(rad) + 1 / Math.cos(rad)) / Math.PI) / 2) * 2 ** zoom);
 }
 
-/** Varint reader shared by the `SLB1` and `SLW1` decoders. */
+/** Varint reader shared by the tile decoders. */
 export class Reader {
   pos = 0;
   constructor(private readonly data: Uint8Array) {}
@@ -150,105 +164,113 @@ export class Reader {
   }
 }
 
-/** A copy of `array` with room for `length` entries. */
-function grown<T extends Float64Array | Uint32Array>(array: T, length: number): T {
-  const copy = new (array.constructor as new (length: number) => T)(length);
-  copy.set(array);
-  return copy;
+/** The sum of a column of counts. */
+function total(counts: Uint32Array): number {
+  let sum = 0;
+  for (let i = 0; i < counts.length; i++) {
+    sum += counts[i] as number;
+  }
+  return sum;
 }
 
 /**
- * Decode an `SLB1` tile into flat typed arrays of `[lng, lat]` points, bounds, and heights in meters,
+ * Decode an `SLB2` tile into flat typed arrays of `[lng, lat]` points, bounds, and heights in meters,
  * read one building at a time through `TileBuilding` views.
  */
 export function decodeTile(data: Uint8Array): DecodedTile {
   if (data.length < 4 || MAGIC.some((byte, i) => data[i] !== byte)) {
-    throw new Error("not an SLB1 tile");
+    throw new Error("not an SLB2 tile");
   }
   const r = new Reader(data);
   r.pos = 4;
   const z = r.varint();
   const x = r.varint();
   const y = r.varint();
-  const count = r.varint();
-  // Each building takes at least two bytes, its height and polygon count.
-  if (2 * count > data.length - r.pos) {
-    throw new Error("truncated tile");
-  }
+  // Every value takes at least a byte, which bounds each array's size before it's made.
+  const requireBytes = (values: number): void => {
+    if (values > data.length - r.pos) {
+      throw new Error("truncated tile");
+    }
+  };
+  const counts = (length: number): Uint32Array => {
+    requireBytes(length);
+    const column = new Uint32Array(length);
+    for (let i = 0; i < length; i++) {
+      column[i] = r.varint();
+    }
+    return column;
+  };
+  const buildingCount = r.varint();
+  const heightsDm = counts(buildingCount);
+  const polygonCounts = counts(buildingCount);
+  const ringCounts = counts(total(polygonCounts));
+  const pointCounts = counts(total(ringCounts));
+  const points = total(pointCounts);
+  requireBytes(2 * points);
+
   const originX = x * TILE_UNITS;
   const originY = y * TILE_UNITS;
-  // Sized for one polygon of one ring per building and grown as needed, then cut to size at the end.
-  let heights = new Float64Array(count);
-  let bounds = new Float64Array(4 * count);
-  let ringStarts = new Uint32Array(count + 1);
-  let pointStarts = new Uint32Array(count + 1);
-  // Each point takes at least two bytes, its two deltas.
-  const coords = new Float64Array(data.length);
-  let polygons = 0;
-  let rings = 0;
-  let points = 0;
-  // The cursor carries over across rings, polygons, and buildings.
-  let cx = 0;
-  let cy = 0;
-  for (let b = 0; b < count; b++) {
-    const heightM = r.varint() / 10;
-    const polygonCount = r.varint();
-    for (let p = 0; p < polygonCount; p++) {
-      if (polygons === heights.length) {
-        heights = grown(heights, 2 * polygons + 1);
-        bounds = grown(bounds, 4 * heights.length);
-        ringStarts = grown(ringStarts, heights.length + 1);
-      }
-      const ringCount = r.varint();
-      let minX = Infinity;
-      let minY = Infinity;
-      let maxX = -Infinity;
-      let maxY = -Infinity;
-      for (let k = 0; k < ringCount; k++) {
-        if (rings + 1 === pointStarts.length) {
-          pointStarts = grown(pointStarts, 2 * pointStarts.length);
-        }
-        const n = r.varint();
-        if (2 * (points + n) > data.length) {
-          throw new Error("truncated tile");
-        }
-        for (let i = 0; i < n; i++) {
-          cx += r.svarint();
-          cy += r.svarint();
-          if (k === 0) {
-            minX = Math.min(minX, cx);
-            minY = Math.min(minY, cy);
-            maxX = Math.max(maxX, cx);
-            maxY = Math.max(maxY, cy);
-          }
-          coords[2 * points] = gridToLng(originX + cx);
-          coords[2 * points + 1] = gridToLat(originY + cy);
-          points += 1;
-        }
-        rings += 1;
-        pointStarts[rings] = points;
-      }
-      heights[polygons] = heightM;
-      // Grid y grows south, so the grid's max y is the south edge.
-      bounds[4 * polygons] = gridToLng(originX + minX);
-      bounds[4 * polygons + 1] = gridToLat(originY + maxY);
-      bounds[4 * polygons + 2] = gridToLng(originX + maxX);
-      bounds[4 * polygons + 3] = gridToLat(originY + minY);
-      polygons += 1;
-      ringStarts[polygons] = rings;
-    }
+  const coords = new Float64Array(2 * points);
+  let gridMinX = Infinity;
+  let gridMaxX = -Infinity;
+  let cursor = 0;
+  for (let p = 0; p < points; p++) {
+    cursor += r.svarint();
+    const gridX = cursor * GRID_UNITS;
+    gridMinX = Math.min(gridMinX, gridX);
+    gridMaxX = Math.max(gridMaxX, gridX);
+    coords[2 * p] = gridToLng(originX + gridX);
+  }
+  let gridMinY = Infinity;
+  let gridMaxY = -Infinity;
+  cursor = 0;
+  for (let p = 0; p < points; p++) {
+    cursor += r.svarint();
+    const gridY = cursor * GRID_UNITS;
+    gridMinY = Math.min(gridMinY, gridY);
+    gridMaxY = Math.max(gridMaxY, gridY);
+    coords[2 * p + 1] = gridToLat(originY + gridY);
   }
   if (r.pos !== data.length) {
-    throw new Error(`${data.length - r.pos} trailing bytes in SLB1 tile`);
+    throw new Error(`${data.length - r.pos} trailing bytes in SLB2 tile`);
   }
-  return new DecodedTile(
-    z,
-    x,
-    y,
-    heights.slice(0, polygons),
-    bounds.slice(0, 4 * polygons),
-    ringStarts.slice(0, polygons + 1),
-    pointStarts.slice(0, rings + 1),
-    coords.slice(0, 2 * points),
-  );
+
+  const polygons = ringCounts.length;
+  const heights = new Float64Array(polygons);
+  const bounds = new Float64Array(4 * polygons);
+  const ringStarts = new Uint32Array(polygons + 1);
+  const pointStarts = new Uint32Array(pointCounts.length + 1);
+  for (let ring = 0; ring < pointCounts.length; ring++) {
+    pointStarts[ring + 1] = (pointStarts[ring] as number) + (pointCounts[ring] as number);
+  }
+  let polygon = 0;
+  for (let b = 0; b < buildingCount; b++) {
+    const heightM = (heightsDm[b] as number) / 10;
+    for (let k = 0; k < (polygonCounts[b] as number); k++) {
+      const outer = ringStarts[polygon] as number;
+      const ringCount = ringCounts[polygon] as number;
+      let west = Infinity;
+      let south = Infinity;
+      let east = -Infinity;
+      let north = -Infinity;
+      const end = ringCount === 0 ? 0 : pointStarts[outer + 1] as number;
+      for (let p = pointStarts[outer] as number; p < end; p++) {
+        const lng = coords[2 * p] as number;
+        const lat = coords[2 * p + 1] as number;
+        west = Math.min(west, lng);
+        south = Math.min(south, lat);
+        east = Math.max(east, lng);
+        north = Math.max(north, lat);
+      }
+      heights[polygon] = heightM;
+      bounds[4 * polygon] = west;
+      bounds[4 * polygon + 1] = south;
+      bounds[4 * polygon + 2] = east;
+      bounds[4 * polygon + 3] = north;
+      polygon += 1;
+      ringStarts[polygon] = outer + ringCount;
+    }
+  }
+  const extent = { minX: gridMinX, minY: gridMinY, maxX: gridMaxX, maxY: gridMaxY };
+  return new DecodedTile(z, x, y, buildingCount, extent, heights, bounds, ringStarts, pointStarts, coords);
 }

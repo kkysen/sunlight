@@ -24,9 +24,9 @@ import { gridToLat, gridToLng, Reader, TILE_UNITS, TILE_ZOOM } from "./tiles";
 import { EQUAL_AREA } from "./treeShadow";
 
 /**
- * Street-tree tiles (`SLT1`, see `pipeline/TREES.md`): their decoder, manifest,
+ * Street-tree tiles (`SLT2`, see `pipeline/TREES.md`): their decoder, manifest,
  * and which trees' shadows can reach an area.
- * `decodeTreeTile` is a line-by-line port of `pipeline/treeformat.py`'s `decode_tile`.
+ * `decodeTreeTile` ports `pipeline/treeformat.py`'s `decode_tile`.
  */
 
 /** One tree's crown: an ellipsoid over its trunk, from `baseM` up to `topM`. */
@@ -46,12 +46,15 @@ export interface DecodedTreeTile {
   trees: Tree[];
 }
 
-const MAGIC = [0x53, 0x4c, 0x54, 0x31];
+const MAGIC = [0x53, 0x4c, 0x54, 0x32];
 
-/** Decode an `SLT1` tile. */
+/** World grid units per side of the cells trunks are stored in: 23 cm in NYC. */
+const CELL_UNITS = 16;
+
+/** Decode an `SLT2` tile, whose trunks are read as in the middle of their cells. */
 export function decodeTreeTile(data: Uint8Array): DecodedTreeTile {
   if (data.length < 4 || MAGIC.some((byte, i) => data[i] !== byte)) {
-    throw new Error("not an SLT1 tile");
+    throw new Error("not an SLT2 tile");
   }
   const r = new Reader(data);
   r.pos = 4;
@@ -59,32 +62,42 @@ export function decodeTreeTile(data: Uint8Array): DecodedTreeTile {
   const x = r.varint();
   const y = r.varint();
   const count = r.varint();
-  const originX = x * TILE_UNITS;
-  const originY = y * TILE_UNITS;
-  let cx = 0;
-  let cy = 0;
+  // Six columns of a value per tree, each at least a byte.
+  if (6 * count > data.length - r.pos) {
+    throw new Error("truncated tile");
+  }
+  const originX = x * TILE_UNITS + CELL_UNITS / 2;
+  const originY = y * TILE_UNITS + CELL_UNITS / 2;
+  // Filled in a column at a time, in the file's order.
   const trees: Tree[] = [];
+  let cell = 0;
   for (let i = 0; i < count; i++) {
-    cx += r.svarint();
-    cy += r.svarint();
-    const radiusM = r.varint() / 10;
-    const baseM = r.varint() / 10;
-    const topM = baseM + r.varint() / 10;
+    cell += r.svarint();
+    trees.push({ lng: gridToLng(originX + cell * CELL_UNITS), lat: 0, radiusM: 0, baseM: 0, topM: 0, evergreen: false });
+  }
+  cell = 0;
+  for (const tree of trees) {
+    cell += r.svarint();
+    tree.lat = gridToLat(originY + cell * CELL_UNITS);
+  }
+  for (const tree of trees) {
+    tree.radiusM = r.varint() / 10;
+  }
+  for (const tree of trees) {
+    tree.baseM = r.varint() / 10;
+  }
+  for (const tree of trees) {
+    tree.topM = tree.baseM + r.varint() / 10;
+  }
+  for (const tree of trees) {
     const kind = r.varint();
     if (kind > 1) {
       throw new Error(`unknown tree kind ${kind}`);
     }
-    trees.push({
-      lng: gridToLng(originX + cx),
-      lat: gridToLat(originY + cy),
-      radiusM,
-      baseM,
-      topM,
-      evergreen: kind === 1,
-    });
+    tree.evergreen = kind === 1;
   }
   if (r.pos !== data.length) {
-    throw new Error(`${data.length - r.pos} trailing bytes in SLT1 tile`);
+    throw new Error(`${data.length - r.pos} trailing bytes in SLT2 tile`);
   }
   return { x, y, trees };
 }
@@ -118,7 +131,7 @@ export function parseTreeManifest(json: unknown): TreeManifest {
     throw new Error("tree manifest: not an object");
   }
   const record = json as Record<string, unknown>;
-  if (record["format"] !== "SLT1" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
+  if (record["format"] !== "SLT2" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
     throw new Error("tree manifest: unsupported format");
   }
   const tiles = record["tiles"];

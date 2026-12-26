@@ -8,23 +8,32 @@ import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
 import { metersPerUnit } from "./walkGraph";
 
 describe("tree tiles", () => {
-  it("decode an SLT1 tile", () => {
-    // One evergreen 100 units east and 3 north of tile 9650/12320's corner, crown 3.5 m wide, 2 m to 9 m up.
+  it("decode an SLT2 tile", () => {
+    // An evergreen in the cell 6 east and 1 north of tile 9650/12320's corner, crown 3.5 m wide, 2 m to 9 m up,
+    // then a deciduous tree 10 cells south of it.
     const bytes = Uint8Array.from([
-      0x53, 0x4c, 0x54, 0x31, 15, 0xb2, 0x4b, 0xa0, 0x60, 1,
-      0xc8, 0x01, 5, 35, 20, 70, 1,
+      0x53, 0x4c, 0x54, 0x32, 15, 0xb2, 0x4b, 0xa0, 0x60, 2,
+      12, 0, 1, 20, 35, 10, 20, 0, 70, 30, 1, 0,
     ]);
     const tile = decodeTreeTile(bytes);
     expect([tile.x, tile.y]).toEqual([9650, 12320]);
     expect(tile.trees).toEqual([{
-      lng: gridToLng(9650 * TILE_UNITS + 100),
-      lat: gridToLat(12320 * TILE_UNITS - 3),
+      lng: gridToLng(9650 * TILE_UNITS + 6 * 16 + 8),
+      lat: gridToLat(12320 * TILE_UNITS - 8),
       radiusM: 3.5,
       baseM: 2,
       topM: 9,
       evergreen: true,
+    }, {
+      lng: gridToLng(9650 * TILE_UNITS + 6 * 16 + 8),
+      lat: gridToLat(12320 * TILE_UNITS + 9 * 16 + 8),
+      radiusM: 1,
+      baseM: 0,
+      topM: 3,
+      evergreen: false,
     }]);
-    expect(() => decodeTreeTile(Uint8Array.from([...bytes, 0]))).toThrow();
+    expect(() => decodeTreeTile(Uint8Array.from([...bytes, 0]))).toThrow(/trailing/);
+    expect(() => decodeTreeTile(bytes.subarray(0, bytes.length - 1))).toThrow(/truncated/);
   });
 });
 

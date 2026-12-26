@@ -120,7 +120,7 @@ export default defineConfig({
       workbox: {
         // So the tiles loaded on the first visit are cached, not just those after the app is reopened.
         clientsClaim: true,
-        // Precache the app shell only. The building data (about 28 MB) is cached at runtime,
+        // Precache the app shell only. The building data (about 38 MB) is cached at runtime,
         // tile by tile, as the map needs it.
         // `version.json` isn't matched, and no runtime route below matches it either,
         // so its fetches always reach the server.
@@ -137,7 +137,7 @@ export default defineConfig({
             // so a cached tile never goes stale: a new data release fetches new URLs
             // (once the workers recheck the manifest, see `releaseSource` in `src/tileSource.ts`),
             // and the old entries age out of the limits below.
-            // 300 tiles is about 8 MB at the median tile (25 MB at the densest),
+            // 300 tiles is about 6 MB at the median tile (24 MB at the densest),
             // far more than a walking area.
             urlPattern: /\/data\/buildings\/15\/\d+\/\d+\.bin(\?|$)/,
             handler: "CacheFirst",
@@ -190,7 +190,7 @@ export default defineConfig({
           },
           {
             // Street-tree tiles, versioned like the building tiles.
-            // 300 tiles is about 2 MB at the median tile.
+            // 300 tiles is about 5 MB at the median tile.
             urlPattern: /\/data\/trees\/15\/\d+\/\d+\.bin(\?|$)/,
             handler: "CacheFirst",
             options: {
