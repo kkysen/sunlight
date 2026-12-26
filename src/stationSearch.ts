@@ -1,7 +1,7 @@
 import { matchesStreet, MATCHES, streetWords } from "./addressSearch";
 import { nearestCity } from "./cities";
 import { isRecord, isStation, railwayOf, searchWords } from "./placeSearch";
-import type { Place } from "./places";
+import type { Line, Place } from "./places";
 import { createProjection } from "./projection";
 
 /**
@@ -29,7 +29,9 @@ const LINE_NAMES = new Map(Object.entries({
 export interface Station {
   name: string;
   words: string[];
-  routes: string[];
+  lines: Line[];
+  /** The neighborhood and borough, in New York. */
+  area?: string;
   city: string;
   point: [lng: number, lat: number];
 }
@@ -54,19 +56,21 @@ export function parseStations(json: unknown): Station[] {
     if (!isRecord(properties) || !isRecord(geometry) || geometry["type"] !== "Point" || !Array.isArray(geometry["coordinates"])) {
       continue;
     }
-    const { name, routes } = properties;
+    const { name, routes, colors, area } = properties;
     const [lng, lat] = geometry["coordinates"] as unknown[];
-    if (typeof name !== "string" || typeof routes !== "string" || typeof lng !== "number" || typeof lat !== "number") {
+    if (typeof name !== "string" || typeof routes !== "string" || typeof colors !== "string" || typeof lng !== "number" || typeof lat !== "number") {
       throw new Error("not a station");
     }
+    const colorOf = colors.split(" ");
+    const lines = routes.split(" ").map((line, i) => ({ name: line, color: colorOf[i] ?? "" }));
     const { project } = createProjection(lng, lat);
     const same = stations.find((s) => s.name === name && s.points.some((p) => Math.hypot(...project(...p)) < SAME_STATION_M));
     if (same === undefined) {
       const point: [number, number] = [lng, lat];
-      stations.push({ name, words: stationWords(name), routes: routes.split(" "), city: nearestCity(point).id, point, points: [point] });
+      stations.push({ name, words: stationWords(name), lines, ...(typeof area === "string" && { area }), city: nearestCity(point).id, point, points: [point] });
     } else {
       same.points.push([lng, lat]);
-      same.routes = [...new Set([...same.routes, ...routes.split(" ")])];
+      same.lines.push(...lines.filter(({ name: line }) => !same.lines.some((known) => known.name === line)));
     }
   }
   return stations.map(({ points, ...station }) => {
@@ -81,8 +85,8 @@ export function parseStations(json: unknown): Station[] {
 /** Whether a word is one of a station's lines: "b" is Philadelphia's B1 and B2 too. */
 function hasLine(station: Station, typed: string): boolean {
   const word = LINE_LETTERS.get(typed) ?? typed;
-  return station.routes.some((route) => {
-    const line = route.toLowerCase();
+  return station.lines.some(({ name }) => {
+    const line = name.toLowerCase();
     return line === word || (station.city === "philly" && word.length === 1 && /^[a-z]\d$/.test(line) && line.startsWith(word));
   });
 }
@@ -124,8 +128,11 @@ export function searchStations(stations: readonly Station[], city: string, query
   if (found.length === 0) found = named(names);
   if (found.length === 0 && !address) found = onLine();
   const { project } = createProjection(...origin);
-  return found.map(({ name, routes, point }) => ({
-    name, point, kind: "station", area: routes.join(" "), subway: true, distanceM: Math.hypot(...project(...point)),
+  return found.map(({ name, lines: its, area, point }) => ({
+    name, point, kind: "station", lines: its, subway: true, distanceM: Math.hypot(...project(...point)),
+    ...(area !== undefined && { area }),
+    // New York has six named 86 St.
+    ...(here.filter((station) => station.name === name).length > 1 && { pickedName: `${name} (${its.map((line) => line.name).join(" ")})` }),
   }));
 }
 

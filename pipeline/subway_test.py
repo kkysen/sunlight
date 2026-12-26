@@ -2,9 +2,9 @@
 
 import unittest
 
-from shapely.geometry import LineString
+from shapely.geometry import LineString, Point, box
 
-from subway_build import Coordinates, Edge, add_line, color_of, line_features, near, resample
+from subway_build import Coordinates, Edge, add_line, area_name, area_of, color_of, line_features, near, resample
 
 BLUE = color_of("A")
 ORANGE = color_of("F")
@@ -20,6 +20,18 @@ def network(*lines: tuple[Coordinates, str]) -> list[Edge]:
     for points, color in lines:
         edges = add_line(edges, points, color)
     return edges
+
+
+class AreaTest(unittest.TestCase):
+    def test_names_leave_out_the_side(self) -> None:
+        self.assertEqual(area_name("Upper West Side (Central)", "Manhattan"), "Upper West Side, Manhattan")
+        self.assertEqual(area_name("Sunset Park (East)-Borough Park (West)", "Brooklyn"), "Sunset Park-Borough Park, Brooklyn")
+
+    def test_a_station_is_in_the_nearest_neighborhood(self) -> None:
+        areas = [("West", box(0, 0, 1000, 1000)), ("East", box(1100, 0, 2000, 1000))]
+        self.assertEqual(area_of(Point(500, 500), areas), "West")
+        self.assertEqual(area_of(Point(1080, 500), areas), "East")
+        self.assertIsNone(area_of(Point(5000, 500), areas))
 
 
 class AddLineTest(unittest.TestCase):

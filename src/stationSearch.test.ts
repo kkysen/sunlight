@@ -12,7 +12,7 @@ const CITY_HALL: Place["point"] = [-75.1652, 39.9526];
 function find(query: string, city = "nyc"): string[] {
   const origin = city === "nyc" ? MIDTOWN : CITY_HALL;
   const found = searchStations(stations, city, query, origin, parseAddress(query) !== null);
-  return rankPlaces(found, query).map(({ name, area }) => `${name} (${area})`);
+  return rankPlaces(found, query).map(({ name, lines = [] }) => `${name} (${lines.map((line) => line.name).join(" ")})`);
 }
 
 describe("searchStations", () => {
@@ -63,6 +63,21 @@ describe("searchStations", () => {
     expect(find("broad street line", "philly")[0]).toBe("City Hall (B1 B2)");
     // The street, not the line.
     expect(find("broad street", "philly")).toEqual([]);
+  });
+
+  it("tells stations of one name apart", () => {
+    const found = searchStations(stations, "nyc", "86 st", MIDTOWN, false);
+    expect(found.map(({ pickedName, area }) => `${pickedName}: ${area}`).sort()).toEqual([
+      "86 St (1): Upper West Side, Manhattan",
+      "86 St (4 5 6): Upper East Side-Carnegie Hill, Manhattan",
+      "86 St (C B): Upper West Side, Manhattan",
+      "86 St (N): Gravesend-Homecrest, Brooklyn",
+      "86 St (Q): Upper East Side-Yorkville, Manhattan",
+      "86 St (R): Bay Ridge, Brooklyn",
+    ]);
+    expect(new Set(stations.map(({ city, name, lines }) => `${city} ${name} ${lines.map((line) => line.name).join(" ")}`)).size).toBe(stations.length);
+    expect(stations.every(({ lines }) => lines.every(({ color }) => /^#[0-9A-F]{6}$/.test(color)))).toBe(true);
+    expect(searchStations(stations, "nyc", "times sq", MIDTOWN, false)[0]).not.toHaveProperty("pickedName");
   });
 
   it("keeps to one city", () => {

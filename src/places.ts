@@ -12,13 +12,23 @@ export interface Pin {
   name: string;
 }
 
+/** A subway line, in its color on the map. */
+export interface Line {
+  name: string;
+  color: string;
+}
+
 export interface Place extends Pin {
   kind: string;
   distanceM: number;
   /** Known well enough to be meant from farther away. */
   notable?: boolean;
-  /** An address's borough and zip code, or a subway station's lines. */
+  /** An address's borough and zip code, or a subway station's neighborhood and borough. */
   area?: string;
+  /** A subway station's lines. */
+  lines?: readonly Line[];
+  /** What it's called once it's picked, away from the rest of its result, if not its name: "86 St (4 5 6)". */
+  pickedName?: string;
   /** From the map's own subway stations (`src/stationSearch.ts`). */
   subway?: boolean;
 }

@@ -75,7 +75,8 @@ With an endpoint selected, `Enter` places it at the map center and `Escape` canc
 Pin names come from nearby labels or a named street within 30 m.
 Selecting an endpoint also opens a search of the whole city's places by name, including transit stops (`src/placeSearch.ts`,
 from [`pipeline/PLACES.md`](pipeline/PLACES.md)): the words in any order, partly typed, and with a mistake in a longer one if nothing matches as it's spelled.
-Subway stations come from the file that the map draws them from (`src/stationSearch.ts`), so they show at once, offline too, each with its lines.
+Subway stations come from the file that the map draws them from (`src/stationSearch.ts`), so they show at once, offline too, each with its lines in their colors, and in New York its neighborhood.
+Many share a name (six are 86 St), so the start or destination then says the lines too: "86 St (4 5 6)".
 Their names match however they're abbreviated ("14th street union square" is 14 St-Union Sq), numbers match whole,
 and a line finds its stations, the nearest first ("L train", or "72 st 2" for one on that line).
 Platforms of one name within 200 m are one result, and OpenStreetMap's copies are left out.

@@ -1,7 +1,7 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { addressIndex, parseAddress } from "./addressSearch";
 import { nearestCity } from "./cities";
-import { placesFrom, rankPlaces, searchPlaces, withAddresses, type Pin, type Place } from "./places";
+import { placesFrom, rankPlaces, searchPlaces, withAddresses, type Line, type Pin, type Place } from "./places";
 import { isStation, placeIndex, railwayOf } from "./placeSearch";
 import type { Point } from "./routeMap";
 import { parseStations, searchStations, withoutCopies, type Station } from "./stationSearch";
@@ -27,6 +27,21 @@ function loadStations(): Promise<Station[]> {
 const TYPES: Record<string, string> = {
   railway: "Station", bus: "Bus stop", bicycle_rental: "Bike station", atm: "ATM", fast_food: "Food",
 };
+
+/** Black on yellow, as on the signs, and white on the rest. */
+function textColor(color: string): string {
+  const [red = 0, green = 0, blue = 0] = [1, 3, 5].map((i) => parseInt(color.slice(i, i + 2), 16));
+  return 0.299 * red + 0.587 * green + 0.114 * blue > 170 ? "#000" : "#fff";
+}
+
+function lineSymbol({ name, color }: Line): HTMLElement {
+  const symbol = document.createElement("b");
+  symbol.className = "line";
+  symbol.textContent = name;
+  symbol.style.background = color;
+  symbol.style.color = textColor(color);
+  return symbol;
+}
 
 /** Searches the labels on screen at once, then the whole city around them. Panning refreshes an open search after tiles arrive. */
 export function addPlacePicker(
@@ -106,12 +121,14 @@ export function addPlacePicker(
       const name = document.createElement("span");
       name.textContent = place.name;
       const hint = document.createElement("small");
-      const type = place.area ?? railwayOf(kind) ?? TYPES[kind] ?? kind.replaceAll("_", " ");
+      const lines = place.lines ?? [];
+      const type = place.area ?? railwayOf(kind) ?? (lines.length > 0 ? null : TYPES[kind] ?? kind.replaceAll("_", " "));
       const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(1)} km`;
-      hint.textContent = `${type} · ${distance}`;
+      // The spaces are for screen readers.
+      hint.append(...lines.flatMap((line) => [lineSymbol(line), " "]), type === null ? distance : `${type} · ${distance}`);
       name.append(hint);
       button.append(icon(isStation(kind) ? "train" : "pin"), name);
-      button.addEventListener("click", () => pick(place));
+      button.addEventListener("click", () => pick({ point: place.point, name: place.pickedName ?? place.name }));
       list.append(button);
     }
     if (focused >= 0) {

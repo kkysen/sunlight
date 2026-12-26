@@ -307,6 +307,21 @@ h1 {
   color: var(--muted);
 }
 
+#places small:has(.line) {
+  white-space: normal;
+}
+
+#places .line {
+  display: inline-block;
+  min-width: 17px;
+  padding: 0 4px;
+  border-radius: 9px;
+  font-weight: 700;
+  font-size: 11px;
+  line-height: 17px;
+  text-align: center;
+}
+
 #places small::first-letter {
   text-transform: uppercase;
 }

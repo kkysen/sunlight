@@ -8,6 +8,7 @@ See `SUBWAY.md`.
 import argparse
 import json
 import math
+import re
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
@@ -16,12 +17,16 @@ from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
 from pyproj import Transformer
+import shapely
 from shapely import STRtree
 from shapely.geometry import LineString, MultiLineString, Point, shape
+from shapely.geometry.base import BaseGeometry
 from shapely.ops import linemerge
 
 LINES_URL = "https://data.ny.gov/resource/s692-irgq.geojson?$limit=5000&$order=objectid"
 STATIONS_URL = "https://data.ny.gov/resource/39hk-dx4f.geojson?$limit=5000&$order=gtfs_stop_id"
+# "2020 Neighborhood Tabulation Areas".
+NEIGHBORHOODS_URL = "https://data.cityofnewyork.us/resource/9nt8-h7nd.geojson?$limit=500&$order=nta2020"
 PATH_URL = "https://overpass-api.de/api/interpreter?" + urllib.parse.urlencode({
     "data": "[out:json][timeout:60];"
     "(relation[route=subway][network=PATH](40.6,-74.3,40.9,-73.9);"
@@ -69,6 +74,8 @@ SAME_CORRIDOR = 30.0
 MIN_SHARED = 300.0
 MIN_APART = 150.0
 TOLERANCE = 4.0
+# A station this near a neighborhood is in it, such as one under the street beside a park.
+NEAR_NEIGHBORHOOD = 500.0
 # Platforms of one name this near each other are one station.
 SAME_STATION = 250.0
 
@@ -87,7 +94,11 @@ class LineProperties(TypedDict):
 
 class StationProperties(TypedDict):
     name: str
+    # The lines that stop there, and the color of each, with spaces between.
     routes: str
+    colors: str
+    # The neighborhood and borough, in New York, since many stations there share a name.
+    area: NotRequired[str]
 
 
 class Feature(TypedDict):
@@ -112,6 +123,21 @@ def color_of(service: str) -> str:
         if service[0] in routes:
             return color
     raise ValueError(f"unknown service {service!r}")
+
+
+def philadelphia_color(ref: str) -> str:
+    return PHILADELPHIA[ref if ref == "PATCO" else ref[0]]
+
+
+def area_name(neighborhood: str, borough: str) -> str:
+    """Such as "Upper West Side, Manhattan" for "Upper West Side (Central)"."""
+    return f"{re.sub(r" \([^)]*\)", "", neighborhood)}, {borough}"
+
+
+def area_of(point: Point, areas: list[tuple[str, BaseGeometry]]) -> str | None:
+    """The neighborhood that a point is in or beside, in meters."""
+    name, area = min(areas, key=lambda known: known[1].distance(point))
+    return name if area.distance(point) < NEAR_NEIGHBORHOOD else None
 
 
 def resample(line: LineString) -> Coordinates:
@@ -297,7 +323,11 @@ def stations_of(services: list[Element], stops: dict[int, Element], to_meters: T
     return [
         {
             "type": "Feature",
-            "properties": {"name": name, "routes": " ".join(sorted(routes))},
+            "properties": {
+                "name": name,
+                "routes": " ".join(sorted(routes)),
+                "colors": " ".join(philadelphia_color(route) for route in sorted(routes)),
+            },
             "geometry": {
                 "type": "Point",
                 "coordinates": rounded((
@@ -339,8 +369,7 @@ def main() -> None:
     ]
     for service in services:
         ref = service["tags"]["ref"]
-        color = PHILADELPHIA[ref if ref == "PATCO" else ref[0]]
-        tracks += [(color, line) for line in tracks_of(service, to_meters)]
+        tracks += [(philadelphia_color(ref), line) for line in tracks_of(service, to_meters)]
     # The longest first, so corridors are split as little as possible.
     tracks.sort(key=lambda track: (ORDER.index(track[0]), -track[1].length))
     edges: list[Edge] = []
@@ -349,22 +378,43 @@ def main() -> None:
             edges = add_line(edges, resample(line), color)
     lines = line_features(edges, to_degrees.transform)
 
+    areas: list[tuple[str, BaseGeometry]] = []
+    for feature in fetch(NEIGHBORHOODS_URL, args.raw / "neighborhoods.json"):
+        properties = feature["properties"]
+        assert isinstance(properties, dict)
+        # The rest are parks, cemeteries, and airports.
+        if properties["ntatype"] == "0":
+            name = area_name(str(properties["ntaname"]), str(properties["boroname"]))
+            areas.append((name, shapely.transform(shape(feature["geometry"]), to_meters.transform, interleaved=False)))
+
     stations: list[Feature] = []
     for feature in fetch(STATIONS_URL, args.raw / "stations.json"):
         properties = feature["properties"]
         assert isinstance(properties, dict)
         point = shape(feature["geometry"])
         assert isinstance(point, Point)
+        routes = str(properties["daytime_routes"])
+        station: StationProperties = {
+            "name": str(properties["stop_name"]),
+            "routes": routes,
+            "colors": " ".join(color_of(route) for route in routes.split()),
+        }
+        if (area := area_of(Point(to_meters.transform(point.x, point.y)), areas)) is not None:
+            station["area"] = area
         stations.append({
             "type": "Feature",
-            "properties": {"name": str(properties["stop_name"]), "routes": str(properties["daytime_routes"])},
+            "properties": station,
             "geometry": {"type": "Point", "coordinates": rounded((point.x, point.y))},
         })
     for element in path_elements:
         if element["type"] == "node" and "lon" in element and "lat" in element:
+            station = {"name": element["tags"]["name"], "routes": "PATH", "colors": PATH}
+            # Not New Jersey's.
+            if (area := area_of(Point(to_meters.transform(element["lon"], element["lat"])), areas)) is not None:
+                station["area"] = area
             stations.append({
                 "type": "Feature",
-                "properties": {"name": element["tags"]["name"], "routes": "PATH"},
+                "properties": station,
                 "geometry": {"type": "Point", "coordinates": rounded((element["lon"], element["lat"]))},
             })
 
