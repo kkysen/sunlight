@@ -472,7 +472,8 @@ export async function planRoute(
   }
   // After `addEndpoints`, so the ground has the walk's own start and end.
   const walkGround = planTerrain === null ? null : walkGroundFor(graph, planTerrain.field, decks);
-  const shadeKey = [departureMs, windowMs, detour, sheds, stats, planTerrain?.field];
+  // The speed too: a slice has only the shadows over the streets a walk can have got to by its end.
+  const shadeKey = [departureMs, windowMs, detour, sliceM, sheds, stats, planTerrain?.field];
   if (walkMemo.shade === null || !sameKey(walkMemo.shade.key, shadeKey)) {
     const made: ShadowIndex[] = [];
     const shadeFor = (target: RouteMode): EdgeShade => edgeShadeFromIndexes(graph, made, stats, walkGround, target);
@@ -480,7 +481,6 @@ export async function planRoute(
   }
   const { indexes } = walkMemo.shade;
   const memoShade = walkMemo.shade.shade[mode];
-  // The memo's shade is per slice, whatever the speed.
   const paced = (shade: EdgeShade): EdgeShade => Object.assign(shade, { sliceM });
   const indexedShade = paced((edge, slice) => memoShade(edge, slice));
   if (await checkpoint()) {

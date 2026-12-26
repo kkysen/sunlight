@@ -61,6 +61,9 @@ describe("planRoute's memo", () => {
       { ...BRIDGE, detour: 0.5, departureMs: Date.parse("2026-12-21T15:30:00-05:00") },
       { ...BRIDGE, detour: 0.1, departureMs: Date.parse("2026-12-21T15:30:00-05:00") },
       {},
+      // A faster walk gets to streets that the earlier shadows left out.
+      { speedMps: 1.6 },
+      { speedMps: 1.6, mode: "sun" },
     ] satisfies Array<Partial<RoutePlanRequest>>) {
       const request = { ...base, ...change };
       const kept = await planRoute(walk, buildings, request, never, trees, null, null, terrain, memo);

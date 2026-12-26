@@ -109,10 +109,10 @@ function savedWalked(): Walked {
 let current: Walked | null = null;
 let learn: ((fix: Fix) => Walked | null) | null = null;
 
-/** The visitor's walking speed, in meters per second: the usual one until some is learned. */
+/** The visitor's walking speed, in meters per second: the usual one until some is learned. In steps, so most plans of a walk share their shade. */
 export function walkingSpeedMps(): number {
   current ??= savedWalked();
-  return speedOf(current);
+  return Math.round(speedOf(current) * 20) / 20;
 }
 
 export function learnFromPosition({ coords, timestamp }: GeolocationPosition): void {
