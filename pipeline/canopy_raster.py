@@ -41,6 +41,8 @@ BINS = 23
 UNCLASSIFIED = 1
 GROUND = 2
 
+Floats = npt.NDArray[np.float64]
+
 
 @contextmanager
 def replacing(out_dir: Path, keep: bool = False) -> Iterator[Path]:
@@ -76,14 +78,18 @@ def rasterize(zip_path: Path, member: str, tile_x: int, tile_y: int, out: Path) 
     kind = np.asarray(las.classification)
     x = np.asarray(las.x) - tile_x * TILE_FT
     y = np.asarray(las.y) - tile_y * TILE_FT
+    top, hist = heights_above_ground(x, y, np.asarray(las.z) * FT, kind)
+    save(out, top, hist)
+    return int(hist.sum())
+
+
+def heights_above_ground(x: Floats, y: Floats, z: Floats, kind: npt.NDArray[np.uint8]) -> tuple[Floats, npt.NDArray[np.uint8]]:
+    """One tile's `top`, in meters, and `hist`, from its returns: `x` and `y` in feet from its southwest corner, `z` in meters."""
     keep = ((kind == UNCLASSIFIED) | (kind == GROUND)) & (x >= 0) & (x < TILE_FT) & (y > 0) & (y <= TILE_FT)
-    x, y, kind = x[keep], y[keep], kind[keep]
-    z = np.asarray(las.z)[keep] * FT
-    del las, data
+    x, y, z, kind = x[keep], y[keep], z[keep], kind[keep]
     cell = np.floor((TILE_FT - y) / CELL_FT).astype(np.int64) * CELLS + np.floor(x / CELL_FT).astype(np.int64)
     top = np.zeros(CELLS * CELLS, np.float64)
     hist = np.zeros((CELLS * CELLS, BINS), np.uint8)
-    returns = 0
     on_ground = kind == GROUND
     if on_ground.any():
         ground = ground_heights(cell[on_ground], z[on_ground]).reshape(-1)
@@ -91,17 +97,22 @@ def rasterize(zip_path: Path, member: str, tile_x: int, tile_y: int, out: Path) 
         height = z - ground[cell]
         tall = (height > MIN_HEIGHT_M) & (height < MAX_HEIGHT_M)
         cell, height = cell[tall], height[tall]
-        returns = len(cell)
         np.maximum.at(top, cell, height)
-        counts = np.bincount(cell * BINS + (height / BIN_M).astype(np.int64), minlength=CELLS * CELLS * BINS)
-        hist = np.minimum(counts, 255).astype(np.uint8).reshape(CELLS * CELLS, BINS)
+        # Sorted rather than counted in place: a 64-bit count of every bin takes 470 MB, nearly all of it zeros.
+        found, counts = np.unique((cell * BINS + (height / BIN_M).astype(np.int64)).astype(np.int32), return_counts=True)
+        hist.reshape(-1)[found] = np.minimum(counts, 255)
+    return top.reshape(CELLS, CELLS), hist.reshape(CELLS, CELLS, BINS)
+
+
+def save(out: Path, top: Floats, hist: npt.NDArray[np.uint8]) -> None:
     partial = out.with_suffix(".part")
     with partial.open("wb") as f:
-        np.savez_compressed(
-            f, top=np.rint(top * 100).astype(np.uint16).reshape(CELLS, CELLS), hist=hist.reshape(CELLS, CELLS, BINS)
-        )
+        # What `np.savez_compressed` writes, but at the fastest level: `hist` is nearly all zeros, and that took most of a tile's time.
+        with zipfile.ZipFile(f, "w", zipfile.ZIP_DEFLATED, compresslevel=1) as archive:
+            for name, array in (("top", np.rint(top * 100).astype(np.uint16)), ("hist", hist)):
+                with archive.open(f"{name}.npy", "w", force_zip64=True) as member:
+                    np.lib.format.write_array(member, array, allow_pickle=False)
     os.replace(partial, out)
-    return returns
 
 
 def members(zip_path: Path) -> dict[tuple[int, int], str]:
