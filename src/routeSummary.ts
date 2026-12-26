@@ -32,7 +32,9 @@ export function describeRoute(response: Walk, mode: RouteMode): string {
     const share = laterSunDown ? "after sunset" : `${percent}% ${word}`;
     if (window.departureMs === first.departureMs) {
       const hours = Math.round((last.departureMs - first.departureMs) / 3_600_000);
-      return `Leave ${formatClock(first.departureMs)} (best in the next ${hours} h) · ${km} · ${minutes} · ${share}`;
+      // Overcast skies can keep a slightly better time from being chosen.
+      const best = window.departures.every((departure) => departure.targetFraction <= first.targetFraction);
+      return `Leave ${formatClock(first.departureMs)}${best ? ` (best in the next ${hours} h)` : ""} · ${km} · ${minutes} · ${share}`;
     }
     return `Leave ${formatClock(window.departureMs)} · ${km} · ${minutes} · ${share}`
       + ` (at ${formatClock(first.departureMs)}: ${Math.round(100 * first.targetFraction)}%)`;
