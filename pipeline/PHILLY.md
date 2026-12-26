@@ -40,6 +40,8 @@ uv run python merge_cities.py $S/merged $S/nyc $S/data
 ```
 
 Each directory in `$S/merged` is one tarball of the data release (`README.md`).
+Only this output has the manifests the app reads (`README.md`, "Served manifest"), so a single city goes through it too.
+Cities built before `SLB2` and `SLT2` needn't be built again: their tiles are re-encoded here, in about 2 minutes for both.
 
 The land cover is an Esri raster geodatabase, which `rasterio`'s wheels can't read.
 A full GDAL (from conda-forge) resamples it once to the LiDAR tiles' cells:

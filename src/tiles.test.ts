@@ -12,6 +12,7 @@ import { readLocal } from "./localTiles";
 import { buildingFootprint, buildingShadows, projectionFor, type FootprintCache } from "./shadow";
 import { shadowMesh } from "./shadowMesh";
 import { encode, svarint, varint } from "./testTiles";
+import { boundsSteps, parseManifest } from "./tileSource";
 
 const TX = 9650;
 const TY = 12320;
@@ -161,38 +162,27 @@ describe("a real tile", () => {
       context.skip();
       return;
     }
-    const manifest: unknown = JSON.parse(new TextDecoder().decode(manifestBytes));
-    if (typeof manifest !== "object" || manifest === null || !("tiles" in manifest)
-        || !Array.isArray(manifest.tiles)) {
-      throw new Error("unexpected manifest");
-    }
-    const entry: unknown = manifest.tiles.reduce((a: unknown, b: unknown) => {
-      const count = (t: unknown): number =>
-        typeof t === "object" && t !== null && "buildings" in t && typeof t.buildings === "number"
-          ? t.buildings : -1;
-      return count(b) > count(a) ? b : a;
-    });
-    if (typeof entry !== "object" || entry === null || !("x" in entry) || !("y" in entry)
-        || !("buildings" in entry) || !("minX" in entry) || !("maxY" in entry)) {
-      throw new Error("unexpected manifest entry");
-    }
-    const { x, y, buildings, minX, maxY } = entry;
-    const bytes = await readLocal(`15/${String(x)}/${String(y)}.bin`);
+    const { tiles } = parseManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
+    const entry = tiles.reduce((a, b) => (b.buildings > a.buildings ? b : a));
+    const { x, y, buildings } = entry;
+    const bytes = await readLocal(`15/${x}/${y}.bin`);
     if (bytes === null) {
       throw new Error("tile listed in the manifest is missing");
     }
     const tile = decodeTile(bytes);
     expect([tile.z, tile.x, tile.y]).toEqual([15, x, y]);
-    expect(tile.allBuildings().length).toBeGreaterThanOrEqual(Number(buildings));
+    expect(tile.buildingCount).toBe(buildings);
+    expect(tile.count).toBeGreaterThanOrEqual(buildings);
+    expect(boundsSteps(tile.extent)).toEqual(boundsSteps(entry));
     let west = Infinity;
     let south = Infinity;
     for (let i = 0; i < tile.bounds.length; i += 4) {
       west = Math.min(west, tile.bounds[i] ?? Infinity);
       south = Math.min(south, tile.bounds[i + 1] ?? Infinity);
     }
-    // Manifest bounds cover holes too, but outer rings hold every vertex of their holes.
-    expect(west).toBeCloseTo(gridToLng(Number(x) * TILE_UNITS + Number(minX)), 9);
-    expect(south).toBeCloseTo(gridToLat(Number(y) * TILE_UNITS + Number(maxY)), 9);
+    // The extent covers holes too, but outer rings hold every vertex of their holes.
+    expect(west).toBeCloseTo(gridToLng(x * TILE_UNITS + tile.extent.minX), 9);
+    expect(south).toBeCloseTo(gridToLat(y * TILE_UNITS + tile.extent.maxY), 9);
     for (const building of tile.allBuildings()) {
       expect(building.heightM).toBeGreaterThan(0);
       for (const ring of building.rings) {

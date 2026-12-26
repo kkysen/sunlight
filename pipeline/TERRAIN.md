@@ -212,6 +212,7 @@ and `tiles[]`, sorted by `x` then `y`, each with `x`, `y`, `bytes`,
 `minDm` and `maxDm` (the tile's lowest and highest elevation in decimeters, ignoring `NODATA`,
 which bound how far terrain can shade a point),
 and `noData` (how many of its samples are `NODATA`).
+It's served in columns, without `bytes` (`README.md`, "Served manifest").
 
 ## Checks
 

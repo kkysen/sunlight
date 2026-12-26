@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encode } from "./testTiles";
 import {
+  boundsSteps,
   buildingsForArea,
   buildingsReaching,
   checkedDecoder,
@@ -37,13 +38,23 @@ function area(west: number, north: number, east: number, south: number): Bounds 
 }
 
 function fullTile(x: number, y: number): ManifestTile {
-  return { x, y, buildings: 1, bytes: 1, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS };
+  return { x, y, buildings: 1, minX: 0, minY: 0, maxX: TILE_UNITS - 1, maxY: TILE_UNITS - 1 };
 }
 
-function manifestJson(tiles: ManifestTile[], maxHeightM = 100): Record<string, unknown> {
+function manifestJson(tiles: ManifestTile[], maxHeightM = 100): Record<string, unknown> & { tiles: Record<string, number[]> } {
+  const steps = tiles.map(boundsSteps);
   return {
     format: "SLB2", tileZoom: 15, coordZoom: 31, simplifyM: 0.1, buildings: tiles.length,
-    maxHeightM, maxOverhangM: 10, tiles,
+    maxHeightM, maxOverhangM: 10, boundsUnits: 256,
+    tiles: {
+      x: tiles.map((tile) => tile.x),
+      y: tiles.map((tile) => tile.y),
+      buildings: tiles.map((tile) => tile.buildings),
+      minX: steps.map((tile) => tile.minX),
+      minY: steps.map((tile) => tile.minY),
+      maxX: steps.map((tile) => tile.maxX),
+      maxY: steps.map((tile) => tile.maxY),
+    },
   };
 }
 
@@ -60,9 +71,27 @@ describe("parseManifest", () => {
   it("rejects other formats and malformed tiles", () => {
     expect(() => parseManifest(null)).toThrow();
     expect(() => parseManifest({ ...manifestJson([]), format: "SLB1" })).toThrow(/format/);
-    expect(() => parseManifest({ ...manifestJson([]), tiles: {} })).toThrow(/tiles/);
-    expect(() => parseManifest(manifestJson([{ ...fullTile(TX, TY), minX: "0" } as unknown as ManifestTile])))
-      .toThrow(/minX/);
+    expect(() => parseManifest({ ...manifestJson([]), tiles: [] })).toThrow(/tiles/);
+    expect(() => parseManifest({ ...manifestJson([]), boundsUnits: 1 })).toThrow(/bounds/);
+    const json = manifestJson([fullTile(TX, TY)]);
+    for (const minX of [["0"], [0, 0], [], undefined]) {
+      expect(() => parseManifest({ ...json, tiles: { ...json.tiles, minX } })).toThrow(/minX/);
+    }
+  });
+
+  it("reads bounds that hold the content, and end in the same tiles", () => {
+    for (const at of [-65_537, -65_536, -257, -256, -1, 0, 1, 255, 256, 65_279, 65_535, 65_536]) {
+      const [tile] = parseManifest(manifestJson([{ ...fullTile(TX, TY), minX: at, minY: at, maxX: at, maxY: at }])).tiles;
+      expect(tile?.minX).toBe(tile?.minY);
+      expect(tile?.maxX).toBe(tile?.maxY);
+      expect(tile?.minX).toBeLessThanOrEqual(at);
+      expect(tile?.minX).toBeGreaterThan(at - 256);
+      expect(tile?.maxX).toBeGreaterThanOrEqual(at);
+      expect(tile?.maxX).toBeLessThan(at + 256);
+      expect([tile?.minX, tile?.maxX].map((x) => Math.floor((x ?? NaN) / TILE_UNITS))).toEqual(
+        Array(2).fill(Math.floor(at / TILE_UNITS)),
+      );
+    }
   });
 });
 
@@ -216,7 +245,7 @@ describe("heldTiles", () => {
 
 /** A manifest entry that matches {@link tileBytes}. */
 function servedTile(x: number, y: number): ManifestTile {
-  return { ...fullTile(x, y), bytes: tileBytes(x, y).length };
+  return { ...fullTile(x, y), ...decodeTile(tileBytes(x, y)).extent };
 }
 
 describe("loadBuildingData and buildingsForArea", () => {
@@ -283,14 +312,14 @@ describe("checkedDecoder", () => {
     expect(decode(tileBytes(TX, TY), TX, TY).count).toBe(1);
   });
 
-  it("rejects a tile whose length, address, or content disagrees, or that isn't listed", () => {
+  it("rejects a tile whose format, address, or content disagrees, or that isn't listed", () => {
     let mismatches = 0;
     const onMismatch = (): void => {
       mismatches += 1;
     };
     const entries = [entry, { ...entry, x: TX + 1 }];
     const decode = checkedDecoder(entries, decodeTile, (tile) => tile.count === 2, onMismatch);
-    expect(() => decode(Uint8Array.from([...tileBytes(TX, TY), 0]), TX, TY)).toThrow(/byte length/);
+    expect(() => decode(Uint8Array.from([...tileBytes(TX, TY), 0]), TX, TY)).toThrow(/format/);
     expect(() => decode(tileBytes(TX, TY), TX + 1, TY)).toThrow(/address/);
     expect(() => decode(tileBytes(TX, TY), TX, TY)).toThrow(/content/);
     expect(() => decode(tileBytes(TX, TY), TX, TY + 5)).toThrow(TileMismatchError);

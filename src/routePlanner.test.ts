@@ -24,7 +24,7 @@ describe("planRoute with missing tiles", () => {
   const street = encodeWalk(x, y, [[25000, 32000], [40000, 32000]], [[0, 1, 0, []]]);
   const walk: WalkData = {
     version: "v",
-    tiles: new Map([[`${x}/${y}`, { x, y, nodes: 2, edges: 1, bytes: street.length }]]),
+    tiles: new Map([[`${x}/${y}`, { x, y, nodes: 2, edges: 1 }]]),
     cache: new TileCache(() => Promise.resolve(street), 1, decodeWalkTile),
   };
   const request: RoutePlanRequest = {
@@ -39,7 +39,7 @@ describe("planRoute with missing tiles", () => {
     version: "v",
     manifest: {
       maxHeightM: 300,
-      tiles: [{ x, y, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS, buildings: 1, bytes: 1 }],
+      tiles: [{ x, y, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS, buildings: 1 }],
     },
     tiles: new TileCache(offline, 1, decodeTile),
   };
@@ -108,7 +108,7 @@ describe("planRoute with missing tiles", () => {
     let reads = 0;
     const terrain: TerrainData = {
       version: "v",
-      manifest: { tiles: [{ x, y, minDm: 0, maxDm: 100, noData: 0, bytes: 1 }] },
+      manifest: { tiles: [{ x, y, minDm: 0, maxDm: 100, noData: 0 }] },
       tiles: new TileCache(() => {
         reads++;
         return offline();
@@ -281,7 +281,7 @@ describe("prefetchShadeTiles", () => {
   // Three full tiles in a row in Midtown, and a small area at the middle one's center,
   // about 460 m from its east and west edges, so a long low shadow reaches it from the neighbor on the sun's side.
   const tiles: ManifestTile[] = [9649, 9650, 9651].map((x) => ({
-    x, y: 12313, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS, buildings: 1, bytes: 1,
+    x, y: 12313, minX: 0, minY: 0, maxX: TILE_UNITS, maxY: TILE_UNITS, buildings: 1,
   }));
   const centerX = 9650.5 * TILE_UNITS;
   const centerY = 12313.5 * TILE_UNITS;

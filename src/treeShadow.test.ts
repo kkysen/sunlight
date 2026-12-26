@@ -119,7 +119,7 @@ describe("treesForArea", () => {
     const [east, south] = projection.unproject(50, -100);
     // The tile's content is just the crown, as `pipeline/tree_build.py` writes it.
     const crown = Math.ceil(tree.radiusM / metersPerUnit(tree.lat));
-    const entry = { x, y, trees: 1, bytes: 0, minX: half - crown, minY: half - crown, maxX: half + crown, maxY: half + crown };
+    const entry = { x, y, trees: 1, minX: half - crown, minY: half - crown, maxX: half + crown, maxY: half + crown };
     const data: TreeData = {
       manifest: { maxTopM: tree.topM, maxRadiusM: tree.radiusM, tiles: [entry] },
       version: "v",

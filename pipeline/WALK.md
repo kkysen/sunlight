@@ -441,6 +441,8 @@ It's written without whitespace; laid out, with one of its 1,107 tiles:
   with its node and edge counts, its size in bytes,
   and the bounds of all its nodes and vertices in tile-local units.
 
+It's served in columns, without the sizes and bounds (`README.md`, "Served manifest").
+
 ## Size
 
 From `measure.py` on the 2026-11-28 build (gzip at level 6, as for the building tiles):

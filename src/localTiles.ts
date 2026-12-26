@@ -1,7 +1,7 @@
 /**
- * Test and timing helper: read the locally built tiles from `pipeline/`,
- * from `$SUNLIGHT_TILES_DIR` or else `.scratch/buildings/tiles/` in the repo (`readLocal`),
- * or any kind's, from `$SUNLIGHT_DATA_DIR` or else `.scratch/<kind>/tiles/` (`readLocalData`).
+ * Test and timing helper: read the served tiles, as `pipeline/merge_cities.py` writes them:
+ * the buildings' from `$SUNLIGHT_TILES_DIR` or else `public/data/buildings/` in the repo (`readLocal`),
+ * or any kind's, from `$SUNLIGHT_DATA_DIR` or else `public/data/<kind>/` (`readLocalData`).
  */
 
 interface ReadFile {
@@ -18,7 +18,7 @@ function tilesDir(): URL {
   if (typeof fromEnv === "string" && fromEnv !== "") {
     return new URL(`file://${fromEnv.replace(/\/?$/, "/")}`);
   }
-  return new URL("../.scratch/buildings/tiles/", import.meta.url);
+  return new URL("../public/data/buildings/", import.meta.url);
 }
 
 function dataDir(kind: string): URL {
@@ -26,7 +26,7 @@ function dataDir(kind: string): URL {
   if (typeof fromEnv === "string" && fromEnv !== "") {
     return new URL(`${kind}/`, `file://${fromEnv.replace(/\/?$/, "/")}`);
   }
-  return new URL(`../.scratch/${kind}/tiles/`, import.meta.url);
+  return new URL(`../public/data/${kind}/`, import.meta.url);
 }
 
 async function readFrom(dir: URL, path: string): Promise<Uint8Array | null> {
@@ -51,7 +51,7 @@ export function readLocal(path: string): Promise<Uint8Array | null> {
 /**
  * A file of one kind's tiles (`terrain`, `trees`, `walk`, ...), or null when it isn't there:
  * `<path>` under `$SUNLIGHT_DATA_DIR/<kind>/` (an absolute path to a `public/data`, as CI's)
- * or else under `.scratch/<kind>/tiles/` in the repo.
+ * or else under `public/data/<kind>/` in the repo.
  */
 export function readLocalData(kind: string, path: string): Promise<Uint8Array | null> {
   return readFrom(dataDir(kind), path);

@@ -4,7 +4,8 @@ Every city's tiles are on the same worldwide grid, so joining them is putting th
 the app loads the tiles around what it shows, wherever that is, and never asks which city it's in.
 Takes one data directory per city, each with `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`.
 The decks, one file for each city, are cut into tiles here (`deckformat.py`).
-Building and tree tiles of the formats before the current ones are re-encoded (`upgrade_tiles.py`). See `PHILLY.md`.
+Building and tree tiles of the formats before the current ones are re-encoded (`upgrade_tiles.py`),
+and each layer's manifest is written the compact way the app reads (`served_manifest.py`). See `PHILLY.md`.
 """
 
 import argparse
@@ -15,7 +16,8 @@ from pathlib import Path
 from typing import cast
 
 from deckformat import DeckDocument, read_city, write_tiles
-from upgrade_tiles import Manifest, upgrade_layer
+from served_manifest import Manifest, served_manifest
+from upgrade_tiles import upgrade_layer
 
 TILED = ["buildings", "trees", "walk", "terrain"]
 # How each total over a manifest's tiles joins with another city's.
@@ -97,7 +99,7 @@ def main() -> None:
                     (out / name).write_bytes(upgraded[name])
                 else:
                     os.link((city / layer / name).resolve(), out / name)
-        write(out / "manifest.json", manifest)
+        write(out / "manifest.json", served_manifest(layer, manifest))
         print(f"{layer}: {len(cast(list[object], manifest['tiles']))} tiles")
     decks = args.out_dir / "decks"
     shutil.rmtree(decks, ignore_errors=True)

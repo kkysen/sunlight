@@ -1,6 +1,7 @@
 import {
   checkedDecoder,
   fetchManifest,
+  manifestTiles,
   TILE_CACHE_CAPACITY,
   TileCache,
   versionedTileFetcher,
@@ -212,7 +213,6 @@ export function decodeTerrainTile(data: Uint8Array): DecodedTerrainTile {
 export interface TerrainManifestTile {
   x: number;
   y: number;
-  bytes: number;
   /** The tile's lowest and highest elevation in decimeters, ignoring samples with no data. */
   minDm: number;
   maxDm: number;
@@ -223,14 +223,6 @@ export interface TerrainManifestTile {
 /** The parts of the terrain manifest the app uses. */
 export interface TerrainManifest {
   tiles: TerrainManifestTile[];
-}
-
-function numberField(record: object, key: string): number {
-  const value: unknown = (record as Record<string, unknown>)[key];
-  if (typeof value !== "number" || !Number.isFinite(value)) {
-    throw new Error(`terrain manifest: ${key} is not a number`);
-  }
-  return value;
 }
 
 /** Validate a parsed terrain `manifest.json`; throws on anything this app can't read. */
@@ -245,25 +237,18 @@ export function parseTerrainManifest(json: unknown): TerrainManifest {
   ) {
     throw new Error("terrain manifest: unsupported format");
   }
-  const tiles = record["tiles"];
-  if (!Array.isArray(tiles)) {
-    throw new Error("terrain manifest: tiles is not a list");
+  return { tiles: manifestTiles(json, ["x", "y", "minDm", "maxDm", "noData"]) };
+}
+
+/** Whether a terrain tile has the lowest and highest ground and the count of samples with no data its manifest entry says. */
+function terrainTileMatches(tile: DecodedTerrainTile, entry: TerrainManifestTile): boolean {
+  let lo = Infinity;
+  let hi = -Infinity;
+  for (let i = 0; i < tile.blockMin.length; i++) {
+    lo = Math.min(lo, tile.blockMin[i] as number);
+    hi = Math.max(hi, tile.blockMax[i] as number);
   }
-  return {
-    tiles: tiles.map((tile: unknown): TerrainManifestTile => {
-      if (typeof tile !== "object" || tile === null) {
-        throw new Error("terrain manifest: tile is not an object");
-      }
-      return {
-        x: numberField(tile, "x"),
-        y: numberField(tile, "y"),
-        bytes: numberField(tile, "bytes"),
-        minDm: numberField(tile, "minDm"),
-        maxDm: numberField(tile, "maxDm"),
-        noData: numberField(tile, "noData"),
-      };
-    }),
-  };
+  return tile.noData === entry.noData && lo === entry.minDm && hi === entry.maxDm;
 }
 
 /** The terrain data of one release: its manifest, version, and tile cache. */
@@ -277,7 +262,7 @@ export interface TerrainData {
 /**
  * Load the terrain manifest under `dataUrl` (e.g. `/sunlight/data/terrain/`),
  * fetching tiles as `<dataUrl>15/<x>/<y>.bin?v=<version>` like the building tiles.
- * A tile is checked against the manifest's byte length, address, and count of samples with no data.
+ * A tile is checked against the manifest's address, lowest and highest ground, and count of samples with no data.
  * Rejects when the manifest is missing or unreadable.
  */
 export async function loadTerrainData(
@@ -288,7 +273,7 @@ export async function loadTerrainData(
 ): Promise<TerrainData> {
   const { text, version } = await fetchManifest(dataUrl, fetchFn);
   const manifest = parseTerrainManifest(JSON.parse(text));
-  const decode = checkedDecoder(manifest.tiles, decodeTerrainTile, (tile, entry) => tile.noData === entry.noData, onMismatch);
+  const decode = checkedDecoder(manifest.tiles, decodeTerrainTile, terrainTileMatches, onMismatch);
   const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decode);
   return { manifest, version, tiles };
 }

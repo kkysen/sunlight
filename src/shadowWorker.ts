@@ -22,7 +22,7 @@ import { loadTreeData, treesForArea, type TreeData } from "./treeTiles";
 
 /**
  * Where CI puts the data release's tiles: `public/data/buildings/` in the build.
- * For local development, `public/data/buildings` can be a symlink to the pipeline's output
+ * For local development, `public/data/buildings` can be a symlink to `pipeline/merge_cities.py`'s output
  * (see `.gitignore`).
  */
 const DATA_URL = `${import.meta.env.BASE_URL}data/buildings/`;

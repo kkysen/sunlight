@@ -32,7 +32,7 @@ uv run python measure.py $S/tiles                        # raw and gzip sizes
 uv run python -m unittest discover -p '*_test.py'    # unit tests (plain `unittest` finds none)
 ```
 
-`$S/tiles` is what gets served.
+`$S/tiles` is what `merge_cities.py` joins with the other layers and cities into what's served (`PHILLY.md`).
 `$S/debug` holds `stats.json` (cleaning counts)
 and `tile_ids.json` (each tile's source `doitt_id`s, in tile order),
 which only `check_tiles.py` uses.
@@ -223,7 +223,7 @@ It's written without whitespace; laid out, with one of its 1,063 tiles:
 
 ```json
 {
-  "format": "SLB1",
+  "format": "SLB2",
   "tileZoom": 15,
   "coordZoom": 31,
   "source": {
@@ -236,13 +236,13 @@ It's written without whitespace; laid out, with one of its 1,063 tiles:
   "maxHeightM": 472.4,
   "maxOverhangM": 424,
   "tiles": [
-    {"x": 9664, "y": 12323, "buildings": 4128, "bytes": 93722,
-     "minX": -578, "minY": -735, "maxX": 66064, "maxY": 65938}
+    {"x": 9664, "y": 12323, "buildings": 4128, "bytes": 79141,
+     "minX": -576, "minY": -736, "maxX": 66064, "maxY": 65936}
   ]
 }
 ```
 
-- `format`, `tileZoom`, and `coordZoom`: always `SLB1`, 15, and 31 for this layout.
+- `format`, `tileZoom`, and `coordZoom`: always `SLB2`, 15, and 31 for this layout.
 - `simplifyM`: the simplification tolerance the tiles were built with.
 
 - `buildings`: the total number of buildings in all tiles.
@@ -253,6 +253,39 @@ It's written without whitespace; laid out, with one of its 1,063 tiles:
   with its building count, its size in bytes,
   and the bounds of all its vertices in tile-local units
   (which go outside `[0, 65536)` where buildings overhang).
+
+### Served manifest
+
+The app loads every layer's manifest whole, so `merge_cities.py` writes them smaller (`served_manifest.py`):
+the same but for `tiles`, which has a column of numbers per field instead of an object per tile,
+and only the fields the app reads.
+The first two tiles of the buildings, with what else changes:
+
+```json
+{
+  "boundsUnits": 256,
+  "tiles": {
+    "x": [9531, 9532],
+    "y": [12408, 12407],
+    "buildings": [1, 261],
+    "minX": [240, 88], "minY": [81, 148], "maxX": [250, 260], "maxY": [89, 265]
+  }
+}
+```
+
+- **Buildings and trees:** `x`, `y`, `buildings` or `trees`, and the content bounds.
+- **Walking graph:** `x`, `y`, `nodes`, and `edges`.
+- **Terrain:** `x`, `y`, `minDm`, `maxDm`, and `noData`.
+
+The content bounds are in steps of `boundsUnits` tile-local units (3.6 m), rounded outward, never inward,
+since they decide which tiles are loaded for the shadows over an area.
+`minX` is `floor(min / 256)`, read as `256 * minX`,
+and `maxX` is `floor(max / 256) + 1`, the step just past the content, read as `256 * maxX - 1`,
+so content that ends within its tile is never read as reaching into the next one.
+
+There's no size in bytes: the app checks each tile against the counts, content bounds, or heights here instead
+(`checkedDecoder` in `src/tileSource.ts`), to catch one of another data release.
+Both cities' four manifests are 35 KB gzipped, from 118 KB as objects with sizes and exact bounds.
 
 ## Size
 

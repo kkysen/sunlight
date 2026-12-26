@@ -2,6 +2,7 @@ import { TILE_UNITS, TILE_ZOOM } from "./tiles";
 import {
   checkedDecoder,
   fetchManifest,
+  manifestTiles,
   TileCache,
   versionedTileFetcher,
   type Bounds,
@@ -247,7 +248,6 @@ export interface WalkManifestTile {
   y: number;
   nodes: number;
   edges: number;
-  bytes: number;
 }
 
 /** The walking manifest's tiles, keyed `"x/y"` (tiles not listed have no edges). */
@@ -259,25 +259,7 @@ export function parseWalkManifest(json: unknown): Map<string, WalkManifestTile> 
   if (record["format"] !== "SLW1" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
     throw new Error("walk manifest: unsupported format");
   }
-  const tiles = record["tiles"];
-  if (!Array.isArray(tiles)) {
-    throw new Error("walk manifest: tiles is not a list");
-  }
-  const entries = new Map<string, WalkManifestTile>();
-  for (const tile of tiles as unknown[]) {
-    if (typeof tile !== "object" || tile === null) {
-      throw new Error("walk manifest: tile is not an object");
-    }
-    const { x, y, nodes, edges, bytes } = tile as Record<string, unknown>;
-    if (typeof x !== "number" || typeof y !== "number") {
-      throw new Error("walk manifest: tile without x and y");
-    }
-    if (typeof nodes !== "number" || typeof edges !== "number" || typeof bytes !== "number") {
-      throw new Error("walk manifest: tile without nodes, edges, and bytes");
-    }
-    entries.set(`${x}/${y}`, { x, y, nodes, edges, bytes });
-  }
-  return entries;
+  return new Map(manifestTiles(json, ["x", "y", "nodes", "edges"]).map((tile) => [`${tile.x}/${tile.y}`, tile]));
 }
 
 /**

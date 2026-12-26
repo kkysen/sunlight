@@ -7,6 +7,7 @@ import {
   dropM,
   fetchManifest,
   intersects,
+  manifestExtents,
   offsetDegrees,
   sweep,
   TILE_CACHE_CAPACITY,
@@ -102,10 +103,9 @@ export function decodeTreeTile(data: Uint8Array): DecodedTreeTile {
   return { x, y, trees };
 }
 
-/** One tile of the tree manifest: its content bounds, tree count, and size. */
+/** One tile of the tree manifest: its content bounds and tree count. */
 export interface TreeManifestTile extends TileExtent {
   trees: number;
-  bytes: number;
 }
 
 /** The parts of the tree manifest the app uses. */
@@ -134,28 +134,10 @@ export function parseTreeManifest(json: unknown): TreeManifest {
   if (record["format"] !== "SLT2" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
     throw new Error("tree manifest: unsupported format");
   }
-  const tiles = record["tiles"];
-  if (!Array.isArray(tiles)) {
-    throw new Error("tree manifest: tiles is not a list");
-  }
   return {
     maxTopM: numberField(json, "maxTopM"),
     maxRadiusM: numberField(json, "maxRadiusM"),
-    tiles: tiles.map((tile: unknown): TreeManifestTile => {
-      if (typeof tile !== "object" || tile === null) {
-        throw new Error("tree manifest: tile is not an object");
-      }
-      return {
-        x: numberField(tile, "x"),
-        y: numberField(tile, "y"),
-        trees: numberField(tile, "trees"),
-        bytes: numberField(tile, "bytes"),
-        minX: numberField(tile, "minX"),
-        minY: numberField(tile, "minY"),
-        maxX: numberField(tile, "maxX"),
-        maxY: numberField(tile, "maxY"),
-      };
-    }),
+    tiles: manifestExtents(json, ["trees"]),
   };
 }
 

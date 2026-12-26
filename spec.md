@@ -196,12 +196,13 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   on its first request once its copy is an hour old (fetched with `no-cache`, and waited for),
   and a new version replaces the data and its decoded tiles at once,
   while a request already running finishes on the old copy.
-  Each tile is checked against its manifest entry (byte length, address, and tree or node and edge counts):
+  Each tile is checked against its manifest entry (address, building, tree, or node and edge counts,
+  and the buildings' content bounds), and must decode:
   a tile from another release, fetched under an old `?v=` before the recheck
   (GitHub Pages ignores the query, and the manifest's 3 s timeout can serve the cached one),
   is dropped like a failed tile, and the manifest is checked again within a minute.
   What remains: the service worker still stores such a tile under the old URL until it ages out
-  (unused, since it fails the same check), and a changed tile of exactly the same length and counts
+  (unused, since it fails the same check), and a changed tile of exactly the same counts and bounds
   (e.g. one building's height corrected) passes, so one tile of the newer release can show
   for up to an hour.
   Rolling `data-release` back to an earlier tag would bring back that tag's version key,
@@ -243,10 +244,10 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   Like routing, it reloads the file daily for a page left open and drops a copy over two weeks old,
   so the map shows the sheds that routes count;
   without it (none deployed, offline, or over two weeks old), the map just has no sheds.
-- **Local data:** `mkdir -p public/data && ln -s ../../.scratch/buildings/tiles public/data/buildings`
-  serves locally built tiles, and likewise `public/data/walk` for `.scratch/walk/tiles`
-  and `public/data/trees` for `.scratch/trees/tiles`
-  and `public/data/terrain` for `.scratch/terrain/tiles`
+- **Local data:** the app reads what `pipeline/merge_cities.py` writes from one or more cities' builds
+  (see [`pipeline/PHILLY.md`](pipeline/PHILLY.md)), not a build's own output:
+  `mkdir -p public/data && ln -s ../../<merged>/buildings public/data/buildings`,
+  and likewise `walk`, `trees`, `terrain`, and `decks`,
   and `public/data/sheds` for `.scratch/sheds/out`
   (`public/data/` is gitignored).
 
@@ -362,6 +363,8 @@ the cleaning rules, and the exact format.
 - **Tiles:** zoom-15 Web Mercator tiles (about 925 m across in NYC), `15/<x>/<y>.bin`,
   each building in the one tile holding its bounding-box center,
   plus `manifest.json` listing every tile, its content bounds, and the largest overhang.
+  It's served in columns, with the bounds rounded outward to 256 units (3.6 m),
+  as are the other layers' (35 KB gzipped for all four, of both cities).
 - **Format (`SLB2`):** varint-encoded in columns, footprints simplified to 0.1 m
   and quantized to about 5.7 cm.
 - **Size:** 1,063 tiles, 23.8 MB (17.7 MB gzipped), median tile 20 KB.
@@ -432,7 +435,7 @@ The app loads and decodes them (`src/terrainTiles.ts`), and the route and shadow
 - **Decoding** (`decodeTerrainTile`): checks the magic, zoom 15, 257 samples per side, the count of samples,
   varints of at most 10 bytes, and every elevation in an `int16`.
   It also keeps the lowest and highest sample of each 8 by 8 block of cells (32 by 32 blocks, sharing edges).
-  A tile is checked against the manifest's byte length, address, and `noData` count like the other tiles,
+  A tile is checked against the manifest's address, `minDm`, `maxDm`, and `noData` count like the other tiles,
   and loaded the same way (`loadTerrainData`: `?v=` hash, `TileCache`).
 - **Ground** (`TerrainField`): `groundAt(X, Y)` is the bilinear elevation in meters at a world grid point
   (the same on both sides of a shared tile edge where the data is valid;
@@ -547,7 +550,7 @@ Packages and scripts run with `bun`
   then for the config files, which run in Node (`tsconfig.node.json`).
 - `bun run test`: unit tests with `vitest`, only `src/**/*.test.ts` (`vitest.config.ts`).
   Tests on real data (`readLocalData` in `src/localTiles.ts`) read `$SUNLIGHT_DATA_DIR/<kind>/`
-  (CI sets it to the downloaded `public/data`) or else `.scratch/<kind>/tiles/`, and skip without it.
+  (CI sets it to the downloaded `public/data`) or else `public/data/<kind>/`, and skip without it.
 - `bun run perf`: shadow timings (`src/**/*.perf.ts`, `vitest.perf.config.ts`).
 
 ## Deployment

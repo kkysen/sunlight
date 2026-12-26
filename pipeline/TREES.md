@@ -126,10 +126,11 @@ which `merge_cities.py` re-encodes.
 ### Manifest
 
 `tiles/manifest.json`, like the buildings':
-`format` (`SLT1`), `tileZoom`, `coordZoom`, `source`, `trees` (the total),
+`format` (`SLT2`), `tileZoom`, `coordZoom`, `source`, `trees` (the total),
 `maxTopM` (the tallest treetop, which bounds how far a tree's shadow reaches),
 `maxRadiusM`, and `tiles[]`, each with `x`, `y`, `trees`, `bytes`,
 and content bounds (`minX`, `minY`, `maxX`, `maxY`, tile-local grid units) covering every crown, not just the trunks.
+It's served in columns (`README.md`, "Served manifest").
 
 ## Size
 

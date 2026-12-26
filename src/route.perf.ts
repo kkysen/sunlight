@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { loadDeckSource, type DeckSource } from "./decks";
-import { readLocal } from "./localTiles";
+import { readLocalData } from "./localTiles";
 import { emptyTimings, planRoute, type PlanTimings, type RoutePlan, type RoutePlanRequest } from "./routePlanner";
 import { loadShedData, type ShedData } from "./sheds";
 import { loadTerrainData, type TerrainData } from "./terrainTiles";
@@ -9,24 +9,12 @@ import { loadTreeData, type TreeData } from "./treeTiles";
 import { loadWalkData } from "./walkGraph";
 
 /**
- * Serve `buildings/...` from the local building tiles, and `walk/...`, `trees/...`, `terrain/...`, and `sheds/...`
- * from the local walking, tree, and terrain tiles and shed bands
- * (`.scratch/walk/tiles/`, `.scratch/trees/tiles/`, `.scratch/terrain/tiles/`, and `.scratch/sheds/out/`,
- * next to `.scratch/buildings/tiles/`), ignoring `?v=`.
+ * Serve `buildings/...`, `walk/...`, `trees/...`, `terrain/...`, `decks/...`, and `sheds/...` from the local data,
+ * ignoring `?v=`.
  */
 const localFetch: Fetch = async (url) => {
-  const path = url.replace(/\?.*$/, "");
-  const bytes = path.startsWith("walk/")
-    ? await readLocal(`../../walk/tiles/${path.slice("walk/".length)}`)
-    : path.startsWith("terrain/")
-    ? await readLocal(`../../terrain/tiles/${path.slice("terrain/".length)}`)
-    : path.startsWith("trees/")
-    ? await readLocal(`../../trees/tiles/${path.slice("trees/".length)}`)
-    : path.startsWith("decks/")
-    ? await readLocal(`../../decks/tiles/${path.slice("decks/".length)}`)
-    : path.startsWith("sheds/")
-    ? await readLocal(`../../sheds/out/${path.slice("sheds/".length)}`)
-    : await readLocal(path.slice("buildings/".length));
+  const [kind = "", ...path] = url.replace(/\?.*$/, "").split("/");
+  const bytes = await readLocalData(kind, path.join("/"));
   return bytes === null ? new Response(null, { status: 404 }) : new Response(Uint8Array.from(bytes));
 };
 
@@ -50,7 +38,7 @@ describe("route performance", () => {
     + "and a 2 km walk across Morningside Park on Oct 15 at 4 pm, on flat ground and on the terrain, "
     + "with tree and shed shade when their data is there (informational, skipped without local tiles)",
     async (context) => {
-      if (await readLocal("manifest.json") === null || await readLocal("../../walk/tiles/manifest.json") === null) {
+      if (await readLocalData("buildings", "manifest.json") === null || await readLocalData("walk", "manifest.json") === null) {
         context.skip();
         return;
       }

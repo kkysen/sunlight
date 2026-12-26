@@ -12,9 +12,9 @@ import numpy as np
 import tileformat as tf
 import treeformat as trf
 from build_tiles import oriented
+from served_manifest import Manifest
 from tree_build import content_bounds
 
-type Manifest = dict[str, object]
 type Entry = dict[str, int]
 # A tile's manifest entry and its bytes.
 type Upgraded = tuple[Entry, bytes]

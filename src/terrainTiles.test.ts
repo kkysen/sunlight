@@ -239,27 +239,29 @@ describe("parseTerrainManifest", () => {
     coordZoom: 31,
     cells: TERRAIN_CELLS,
     noData: TERRAIN_NODATA,
-    tiles: [{ x: TX, y: TY, bytes: 10, minDm: -5, maxDm: 700, noData: 0 }],
+    tiles: { x: [TX], y: [TY], minDm: [-5], maxDm: [700], noData: [0] },
   };
 
   it("reads the tiles", () => {
-    expect(parseTerrainManifest(manifest).tiles).toEqual(manifest.tiles);
+    expect(parseTerrainManifest(manifest).tiles).toEqual([{ x: TX, y: TY, minDm: -5, maxDm: 700, noData: 0 }]);
   });
 
   it("rejects other formats and malformed tiles", () => {
     expect(() => parseTerrainManifest({ ...manifest, format: "SLE2" })).toThrow(/unsupported/);
     expect(() => parseTerrainManifest({ ...manifest, cells: 128 })).toThrow(/unsupported/);
-    expect(() => parseTerrainManifest({ ...manifest, tiles: {} })).toThrow(/not a list/);
-    expect(() => parseTerrainManifest({ ...manifest, tiles: [{ x: 1 }] })).toThrow(/not a number/);
+    expect(() => parseTerrainManifest({ ...manifest, tiles: [] })).toThrow(/not columns/);
+    expect(() => parseTerrainManifest({ ...manifest, tiles: { x: [1] } })).toThrow(/y is not a column/);
     expect(() => parseTerrainManifest(null)).toThrow(/not an object/);
   });
 });
 
 describe("loadTerrainData", () => {
   const bytes = encodeTerrain(TX, TY, terrainGrid((r, c) => (r < 4 && c < 4 ? TERRAIN_NODATA : 100 + r)));
-  const entry = { x: TX, y: TY, bytes: bytes.length, minDm: 100, maxDm: 356, noData: 16 };
-  const manifest = (tile: object): string =>
-    JSON.stringify({ format: "SLE1", tileZoom: 15, coordZoom: 31, cells: 256, noData: TERRAIN_NODATA, tiles: [tile] });
+  const entry = { x: TX, y: TY, minDm: 100, maxDm: 356, noData: 16 };
+  const manifest = (tile: typeof entry): string => JSON.stringify({
+    format: "SLE1", tileZoom: 15, coordZoom: 31, cells: 256, noData: TERRAIN_NODATA,
+    tiles: Object.fromEntries(Object.entries(tile).map(([field, value]) => [field, [value]])),
+  });
   const serve = (json: string, tile: Uint8Array<ArrayBuffer>, urls: string[] = []) => (url: string): Promise<Response> => {
     urls.push(url);
     return Promise.resolve(url.includes("manifest.json") ? new Response(json) : new Response(tile));
@@ -273,8 +275,8 @@ describe("loadTerrainData", () => {
     expect(urls[1]).toBe(`/data/terrain/15/${TX}/${TY}.bin?v=${data.version}`);
   });
 
-  it("drops a tile whose size, address, or NODATA count differs, and says so", async () => {
-    for (const changed of [{ bytes: bytes.length + 1 }, { x: TX + 1 }, { noData: 15 }]) {
+  it("drops a tile whose address, ground, or NODATA count differs, and says so", async () => {
+    for (const changed of [{ minDm: 99 }, { maxDm: 357 }, { x: TX + 1 }, { noData: 15 }]) {
       let mismatches = 0;
       const data = await loadTerrainData("/data/terrain/", serve(manifest({ ...entry, ...changed }), bytes), 4, () => {
         mismatches += 1;
@@ -344,13 +346,10 @@ describe("real terrain tiles", () => {
     const manifest = parseTerrainManifest(JSON.parse(new TextDecoder().decode(manifestBytes)));
     for (const entry of manifest.tiles.filter((_, i) => i % 40 === 0)) {
       const bytes = await readLocalData("terrain", `15/${entry.x}/${entry.y}.bin`);
-      expect(bytes?.length).toBe(entry.bytes);
       const tile = decodeTerrainTile(bytes ?? new Uint8Array());
       expect(tile.noData).toBe(entry.noData);
       expect(Math.max(...tile.blockMax)).toBe(entry.maxDm);
-      if (entry.noData === 0) {
-        expect(Math.min(...tile.blockMin)).toBe(entry.minDm);
-      }
+      expect(Math.min(...tile.blockMin)).toBe(entry.minDm);
     }
   });
 });

@@ -4,7 +4,7 @@ import { DEFAULT_MAX_SHADOW_LENGTH_M, isSunUp, shadowOffset } from "./shadow";
 import type { StreetCover } from "./streetCover";
 import type { SunPosition } from "./sun";
 import type { DecodedTreeTile } from "./treeTiles";
-import { decodeTile, gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS, TILE_ZOOM, type DecodedTile } from "./tiles";
+import { decodeTile, gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS, TILE_ZOOM, type DecodedTile, type GridExtent } from "./tiles";
 
 /**
  * The building tiles' `manifest.json` (see `pipeline/README.md`, "Manifest"),
@@ -12,24 +12,19 @@ import { decodeTile, gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS, T
  */
 
 /** A tile's address and its content bounds in tile-local grid units (building and tree manifests alike). */
-export interface TileExtent {
+export interface TileExtent extends GridExtent {
   x: number;
   y: number;
-  minX: number;
-  minY: number;
-  maxX: number;
-  maxY: number;
 }
 
 /** One tile of the manifest, with its content bounds in tile-local grid units. */
 export interface ManifestTile extends TileExtent {
   buildings: number;
-  bytes: number;
 }
 
 /**
  * The parts of the manifest the app uses.
- * Not `maxOverhangM`: each tile's own content bounds are exact, so they're used instead.
+ * Not `maxOverhangM`: each tile's own content bounds are close, so they're used instead.
  */
 export interface Manifest {
   maxHeightM: number;
@@ -52,6 +47,58 @@ function numberField(record: object, key: string): number {
   return value;
 }
 
+/**
+ * A manifest's tiles, from its columns of numbers (`pipeline/README.md`, "Served manifest"):
+ * one object of `fields` per tile; throws if a column is missing, malformed, or of another length than the rest.
+ */
+export function manifestTiles<K extends string>(manifest: object, fields: readonly K[]): Array<Record<K, number>> {
+  const columns: unknown = "tiles" in manifest ? manifest.tiles : undefined;
+  if (typeof columns !== "object" || columns === null || Array.isArray(columns)) {
+    throw new Error("manifest: tiles is not columns");
+  }
+  const tiles: Array<Record<K, number>> = [];
+  fields.forEach((field, f) => {
+    const column = (columns as Record<string, unknown>)[field];
+    if (!Array.isArray(column) || (f > 0 && column.length !== tiles.length)) {
+      throw new Error(`manifest: ${field} is not a column of a number per tile`);
+    }
+    column.forEach((value: unknown, i) => {
+      if (typeof value !== "number" || !Number.isFinite(value)) {
+        throw new Error(`manifest: ${field} is not a number`);
+      }
+      const tile = tiles[i] ?? {} as Record<K, number>;
+      tile[field] = value;
+      tiles[i] = tile;
+    });
+  });
+  return tiles;
+}
+
+/** Tile-local grid units per step of a manifest's content bounds. */
+export const BOUNDS_UNITS = 256;
+
+/** A tile's content bounds in the steps a manifest has them in, which are never inside the content. */
+export function boundsSteps({ minX, minY, maxX, maxY }: GridExtent): GridExtent {
+  const step = (units: number): number => Math.floor(units / BOUNDS_UNITS);
+  // The upper ones are the step just past the content, so that content ending on a tile's last unit ends in that tile.
+  return { minX: step(minX), minY: step(minY), maxX: step(maxX) + 1, maxY: step(maxY) + 1 };
+}
+
+/** {@link manifestTiles} with their content bounds, read from steps into tile-local grid units, both ends inclusive. */
+export function manifestExtents<K extends string>(manifest: object, fields: readonly K[]): Array<Record<K, number> & TileExtent> {
+  if (numberField(manifest, "boundsUnits") !== BOUNDS_UNITS) {
+    throw new Error("manifest: unsupported bounds");
+  }
+  const columns: ReadonlyArray<K | keyof TileExtent> = ["x", "y", "minX", "minY", "maxX", "maxY", ...fields];
+  return manifestTiles(manifest, columns).map((tile) => ({
+    ...tile,
+    minX: tile.minX * BOUNDS_UNITS,
+    minY: tile.minY * BOUNDS_UNITS,
+    maxX: tile.maxX * BOUNDS_UNITS - 1,
+    maxY: tile.maxY * BOUNDS_UNITS - 1,
+  }));
+}
+
 /** Validate a parsed `manifest.json`; throws on anything this app can't read. */
 export function parseManifest(json: unknown): Manifest {
   if (typeof json !== "object" || json === null) {
@@ -61,28 +108,7 @@ export function parseManifest(json: unknown): Manifest {
   if (record["format"] !== "SLB2" || record["tileZoom"] !== TILE_ZOOM || record["coordZoom"] !== 31) {
     throw new Error("manifest: unsupported format");
   }
-  const tiles = record["tiles"];
-  if (!Array.isArray(tiles)) {
-    throw new Error("manifest: tiles is not a list");
-  }
-  return {
-    maxHeightM: numberField(json, "maxHeightM"),
-    tiles: tiles.map((tile: unknown): ManifestTile => {
-      if (typeof tile !== "object" || tile === null) {
-        throw new Error("manifest: tile is not an object");
-      }
-      return {
-        x: numberField(tile, "x"),
-        y: numberField(tile, "y"),
-        buildings: numberField(tile, "buildings"),
-        bytes: numberField(tile, "bytes"),
-        minX: numberField(tile, "minX"),
-        minY: numberField(tile, "minY"),
-        maxX: numberField(tile, "maxX"),
-        maxY: numberField(tile, "maxY"),
-      };
-    }),
-  };
+  return { maxHeightM: numberField(json, "maxHeightM"), tiles: manifestExtents(json, ["buildings"]) };
 }
 
 /**
@@ -388,17 +414,17 @@ export class TileMismatchError extends Error {
   override name = "TileMismatchError";
 }
 
-/** What every manifest lists per tile, and so what every tile is checked against. */
+/** What every manifest lists per tile. */
 export interface ManifestEntry {
   x: number;
   y: number;
-  bytes: number;
 }
 
 /**
  * Wrap a tile decoder to check each tile against its manifest entry:
- * its byte length, its own `x` and `y`, and `matches` (e.g. its tree count).
- * A tile that disagrees throws {@link TileMismatchError} after calling `onMismatch`.
+ * its own `x` and `y`, and `matches` (e.g. its tree count).
+ * A tile that disagrees, or can't be decoded (cut off, or of another release's format),
+ * throws {@link TileMismatchError} after calling `onMismatch`.
  *
  * This catches tiles of a newer release fetched under an older manifest's `?v=`:
  * GitHub Pages ignores the query and serves whatever is deployed.
@@ -413,19 +439,21 @@ export function checkedDecoder<T extends { x: number; y: number }, E extends Man
   onMismatch: () => void = () => undefined,
 ): (data: Uint8Array, x: number, y: number) => T {
   const byKey = new Map(entries.map((entry) => [`${entry.x}/${entry.y}`, entry]));
-  const mismatch = (x: number, y: number, what: string): TileMismatchError => {
+  const mismatch = (x: number, y: number, what: string, cause?: unknown): TileMismatchError => {
     onMismatch();
-    return new TileMismatchError(`tile ${x}/${y}: ${what} differs from the manifest`);
+    return new TileMismatchError(`tile ${x}/${y}: ${what} differs from the manifest`, { cause });
   };
   return (data, x, y) => {
     const entry = byKey.get(`${x}/${y}`);
     if (entry === undefined) {
       throw mismatch(x, y, "presence");
     }
-    if (data.length !== entry.bytes) {
-      throw mismatch(x, y, "byte length");
+    let tile: T;
+    try {
+      tile = decode(data);
+    } catch (error) {
+      throw mismatch(x, y, "format", error);
     }
-    const tile = decode(data);
     if (tile.x !== x || tile.y !== y) {
       throw mismatch(x, y, "address");
     }
@@ -434,6 +462,14 @@ export function checkedDecoder<T extends { x: number; y: number }, E extends Man
     }
     return tile;
   };
+}
+
+/** Whether a building tile has the count of buildings and the content bounds its manifest entry says. */
+function buildingTileMatches(tile: DecodedTile, entry: ManifestTile): boolean {
+  const own = boundsSteps(tile.extent);
+  const listed = boundsSteps(entry);
+  return tile.buildingCount === entry.buildings
+    && own.minX === listed.minX && own.minY === listed.minY && own.maxX === listed.maxX && own.maxY === listed.maxY;
 }
 
 /**
@@ -449,9 +485,7 @@ export async function loadBuildingData(
 ): Promise<BuildingData> {
   const { text, version } = await fetchManifest(dataUrl, fetchFn);
   const manifest = parseManifest(JSON.parse(text));
-  // The manifest counts buildings, but a decoded tile has one entry per polygon,
-  // so only the byte length and address are checked.
-  const decode = checkedDecoder(manifest.tiles, decodeTile, () => true, onMismatch);
+  const decode = checkedDecoder(manifest.tiles, decodeTile, buildingTileMatches, onMismatch);
   const tiles = new TileCache(versionedTileFetcher(dataUrl, version, fetchFn), capacity, decode);
   return { manifest, version, tiles };
 }
