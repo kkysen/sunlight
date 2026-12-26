@@ -82,6 +82,19 @@ describe("findRoute", () => {
     expect(route?.targetM).toBeCloseTo(SLICE_M + 10 + 100, 6);
     expect(new Set(slices)).toEqual(new Set([1]));
   });
+
+  it("reaches later slices sooner for a slower walker", () => {
+    const { graph, origin, e, toS } = twoWays(SLICE_M + 10);
+    const slices: number[] = [];
+    const shade: EdgeShade = Object.assign((edge: number, slice: number) => {
+      if (edge !== toS) {
+        slices.push(slice);
+      }
+      return 0;
+    }, { sliceM: SLICE_M / 2 });
+    findRoute(graph, origin, e, "sun", 4, shade);
+    expect(new Set(slices)).toEqual(new Set([2]));
+  });
 });
 
 describe("routeExposure", () => {

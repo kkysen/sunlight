@@ -35,6 +35,7 @@ export function isRouteRequest(value: unknown): value is RouteRequest {
   return isFiniteNumber(record["id"]) && isLngLat(record["from"]) && isLngLat(record["to"])
     && (record["mode"] === "sun" || record["mode"] === "shade")
     && isFiniteNumber(record["detour"]) && isFiniteNumber(record["departureMs"])
+    && (record["speedMps"] === undefined || (isFiniteNumber(record["speedMps"]) && record["speedMps"] > 0))
     // Any window that isn't negative: the planner clamps one longer than it plans.
     && (record["windowMs"] === undefined || (isFiniteNumber(record["windowMs"]) && record["windowMs"] >= 0));
 }

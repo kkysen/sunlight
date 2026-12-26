@@ -1,12 +1,13 @@
 import { formatClock } from "./departure";
-import { WALK_SPEED_MPS, type RouteMode } from "./route";
+import type { RouteMode } from "./route";
 import type { Walk } from "./routeMap";
+import { walkingSpeedMps } from "./walkingSpeed";
 
 export function walkStats(lengthM: number, targetM: number) {
   const meters = lengthM > 0 && lengthM < 10 ? Math.max(1, Math.round(lengthM)) : Math.round(lengthM / 10) * 10;
   return {
     distance: meters < 1000 ? `${meters} m` : `${(lengthM / 1000).toFixed(1)} km`,
-    minutes: Math.max(1, Math.round(lengthM / WALK_SPEED_MPS / 60)),
+    minutes: Math.max(1, Math.round(lengthM / walkingSpeedMps() / 60)),
     percent: lengthM === 0 ? 0 : Math.round((100 * targetM) / lengthM),
   };
 }

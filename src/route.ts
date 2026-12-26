@@ -10,7 +10,7 @@ import { ALWAYS_SHADED } from "./walkTiles";
  * with each edge's shade taken at the time the walk reaches it.
  */
 
-/** Assumed walking speed, in meters per second (about 4.7 km/h). */
+/** The usual walking speed, in meters per second (about 4.7 km/h), until the visitor's own is known (`src/walkingSpeed.ts`). */
 export const WALK_SPEED_MPS = 1.3;
 
 /**
@@ -19,7 +19,7 @@ export const WALK_SPEED_MPS = 1.3;
  */
 export const SLICE_S = 600;
 
-/** Meters walked in one time slice. */
+/** Meters walked in one time slice, at the usual speed. */
 export const SLICE_M = WALK_SPEED_MPS * SLICE_S;
 
 /** Largest shade weight tried; with it, a fully shaded meter costs 5 sunny ones in Sun mode. */
@@ -31,11 +31,15 @@ const WEIGHT_STEPS = 4;
 export type RouteMode = "sun" | "shade";
 
 /** Shade fraction (0 to 1) of an edge during a time slice. */
-export type EdgeShade = (edge: number, slice: number) => number;
+export interface EdgeShade {
+  (edge: number, slice: number): number;
+  /** Meters walked in one time slice: {@link SLICE_M} when absent. */
+  sliceM?: number;
+}
 
 /** The time slice in which a walk reaches a point `distanceM` meters along. */
-export function sliceAt(distanceM: number): number {
-  return Math.floor(distanceM / SLICE_M);
+export function sliceAt(distanceM: number, sliceM = SLICE_M): number {
+  return Math.floor(distanceM / sliceM);
 }
 
 /**
@@ -429,7 +433,7 @@ export function findRoute(
     }
     const nodeCost = cost[node] ?? 0;
     const nodeWalked = walked[node] ?? 0;
-    const slice = sliceAt(nodeWalked);
+    const slice = sliceAt(nodeWalked, shade.sliceM);
     for (const edge of graph.adjacency[node] ?? []) {
       const a = graph.edgeA[edge] ?? 0;
       const next = a === node ? (graph.edgeB[edge] ?? 0) : a;
@@ -483,7 +487,7 @@ function measure(
   let targetM = 0;
   for (const edge of edges) {
     const length = graph.edgeLengthM[edge] ?? 0;
-    targetM += length * (1 - penalty(mode, shade(edge, sliceAt(lengthM))));
+    targetM += length * (1 - penalty(mode, shade(edge, sliceAt(lengthM, shade.sliceM))));
     lengthM += length;
   }
   return { edges, fromNodes, lengthM, targetM };
@@ -590,7 +594,7 @@ export function routeExposure(graph: WalkGraph, route: Route, shade: EdgeShade):
   const result: number[] = [];
   let distanceM = 0;
   for (const edge of route.edges) {
-    const fraction = shade(edge, sliceAt(distanceM));
+    const fraction = shade(edge, sliceAt(distanceM, shade.sliceM));
     const points = (graph.edgeGeometry[edge]?.length ?? 0) / 2;
     for (let i = 1; i < points; i++) {
       result.push(fraction);

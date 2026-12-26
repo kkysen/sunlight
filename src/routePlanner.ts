@@ -8,6 +8,7 @@ import {
   SLICE_M,
   sliceAt,
   SLICE_S,
+  WALK_SPEED_MPS,
   type EdgeShade,
   type Route,
   type ShadeStats,
@@ -72,6 +73,8 @@ export interface RoutePlanRequest {
    * Absent or 0 for just `departureMs`; at most {@link MAX_WINDOW_MS}.
    */
   windowMs?: number;
+  /** The visitor's walking speed, in meters per second: the usual one when absent. */
+  speedMps?: number;
 }
 
 /** One departure tried in a window, and the share of its route in the mode's target (sun or shade). */
@@ -282,6 +285,7 @@ export async function planRoute(
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
   const { from, to, mode, detour, departureMs } = request;
+  const sliceM = (request.speedMps ?? WALK_SPEED_MPS) * SLICE_S;
   const windowMs = Math.min(Math.max(request.windowMs ?? 0, 0), MAX_WINDOW_MS);
   if (straightDistanceM(from, to) > MAX_WALK_M) {
     return { type: "none", reason: `Too far: routes go up to ${MAX_WALK_M / 1000} km` };
@@ -304,7 +308,7 @@ export async function planRoute(
       ? []
       : Array.from({ length: slices + Math.floor(windowMs / (SLICE_S * 1000)) }, (_, slice) => sunAt(slice));
   // The walk is at least as long as the straight line, so this many slices are needed at least.
-  const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + detour) * 1.1) / SLICE_M));
+  const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + detour) * 1.1) / sliceM));
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
@@ -385,7 +389,7 @@ export async function planRoute(
     };
   };
   // Enough slices for the longest route allowed, with some slack.
-  const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / SLICE_M));
+  const slices = Math.min(MAX_SLICES, Math.ceil((shortest.lengthM * (1 + detour) * 1.1) / sliceM));
   const suns = sunsFor(slices);
   const stepMs = SLICE_S * 1000;
   const departures = Math.floor(windowMs / stepMs) + 1;
@@ -411,7 +415,7 @@ export async function planRoute(
   const coverOf = (slice: number): StreetCover => {
     // The first departure has walked farthest by then; it stays in its last slice from then on.
     const include = (i: number): boolean =>
-      slice >= slices - 1 || sliceAt(usable.earliestM[i] as number) <= slice;
+      slice >= slices - 1 || sliceAt(usable.earliestM[i] as number, sliceM) <= slice;
     return new StreetCover(graph, usable.edges, include, sunAt(slice), projection);
   };
   /** The building and tree shadows of one slice, and the sheds. */
@@ -468,7 +472,10 @@ export async function planRoute(
   if (walkMemo.shade === null || !sameKey(walkMemo.shade.key, shadeKey)) {
     walkMemo.shade = { key: shadeKey, ...sliceShade(graph, stats, walkGround) };
   }
-  const { indexes, shade: indexedShade } = walkMemo.shade;
+  const { indexes, shade: memoShade } = walkMemo.shade;
+  // The memo's shade is per slice, whatever the speed.
+  const paced = (shade: EdgeShade): EdgeShade => Object.assign(shade, { sliceM });
+  const indexedShade = paced((edge, slice) => memoShade(edge, slice));
   if (await checkpoint()) {
     return null;
   }
@@ -498,7 +505,7 @@ export async function planRoute(
     t.searchMs = t.totalMs - graphMs - indexMs - t.shade.ms;
     const { choice } = result;
     const loadMs = graphMs + indexMs;
-    const shade: EdgeShade = (edge, slice) => indexedShade(edge, result.best + Math.min(slice, slices - 1));
+    const shade = paced((edge, slice) => indexedShade(edge, result.best + Math.min(slice, slices - 1)));
     return resultFor(choice.route, choice.shortest, result.sunDown ? "sunDown" : null, loadMs, shade, {
       departureMs: departureAt(result.best),
       departures: result.fractions.map((targetFraction, k) => ({ departureMs: departureAt(k), targetFraction })),
@@ -644,7 +651,10 @@ export async function chooseDeparture(
     }
     const sunDown = indexes.slice(offset, offset + slices).every((index) => index.allShade);
     // Past the last slice, keep its shade, as a single departure does.
-    const shade: EdgeShade = (edge, slice) => shared.shade(edge, offset + Math.min(slice, slices - 1));
+    const shade: EdgeShade = Object.assign(
+      (edge: number, slice: number) => shared.shade(edge, offset + Math.min(slice, slices - 1)),
+      { sliceM: shared.shade.sliceM ?? SLICE_M },
+    );
     const choice = await chooseRoute(graph, start, end, mode, sunDown ? 0 : detour, shade, checkpoint, bounds, shortest);
     if (choice === null) {
       return null;

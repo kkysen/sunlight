@@ -9,6 +9,7 @@ import { addRouteMap, fitWalk, type Point } from "./routeMap";
 import { isRouteResponse, type RouteCancel, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { routeResults } from "./routeResults";
 import { element, icon } from "./ui";
+import { walkingSpeedMps } from "./walkingSpeed";
 
 /** A new location this far from the last route's start, in meters, replans the route. */
 const REPLAN_MOVE_M = 50;
@@ -212,6 +213,7 @@ export function addRouting(map: maplibregl.Map) {
       mode,
       detour: detour.valueAsNumber / 100,
       departureMs,
+      speedMps: walkingSpeedMps(),
       ...(windowMs > 0 ? { windowMs } : {}),
     };
     results.reset(!moved, resetChoice);

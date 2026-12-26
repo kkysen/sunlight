@@ -6,6 +6,7 @@ import { CITIES, COVERAGE, isCovered, savedView, saveView } from "./cities";
 import { mapRequest } from "./firstView";
 import subwayUrl from "./subway.geojson?url";
 import { element, icon, notify } from "./ui";
+import { learnFromPosition } from "./walkingSpeed";
 
 // MapLibre loads its worker from `maplibre-gl-worker.mjs` next to its own module,
 // which bundling moves away from, so the map stayed blank ("Worker failed to load").
@@ -188,10 +189,12 @@ export function addLocation(
       return;
     }
     button.setAttribute("aria-busy", "true");
-    const id = navigator.geolocation.watchPosition(({ coords }) => {
+    const id = navigator.geolocation.watchPosition((position) => {
       if (watch !== id) {
         return;
       }
+      learnFromPosition(position);
+      const { coords } = position;
       const point: [number, number] = [coords.longitude, coords.latitude];
       if (!isCovered(point)) {
         stop();
