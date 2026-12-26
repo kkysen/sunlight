@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cloudCoverAt, describeClouds, isOvercast, OVERCAST_PERCENT } from "./clouds";
+import { cloudCoverAt, describeClouds, isOvercast, OVERCAST_PERCENT, overcastThroughout } from "./clouds";
 
 const HOUR_S = 3600;
 const START_S = Date.UTC(2026, 5, 1, 12) / 1000;
@@ -16,6 +16,22 @@ describe("cloudCoverAt", () => {
     expect(cloudCoverAt(response, (START_S - 1) * 1000)).toBeNull();
     expect(cloudCoverAt(response, (START_S + 3 * HOUR_S) * 1000)).toBeNull();
     expect(cloudCoverAt(response, (START_S + 2 * HOUR_S) * 1000)).toBeNull();
+  });
+});
+
+describe("overcastThroughout", () => {
+  const cloudy = (cover: Array<number | null>) => ({ hourly: { ...response.hourly, cloud_cover: cover } });
+  const from = START_S * 1000 + 30 * 60_000;
+
+  it("needs every hour that the window touches to be overcast", () => {
+    expect(overcastThroughout(cloudy([90, 85, 10]), from, from + 60 * 60_000)).toBe(true);
+    expect(overcastThroughout(cloudy([90, 85, 10]), from, from + 90 * 60_000)).toBe(false);
+    expect(overcastThroughout(cloudy([10, 85, 90]), from, from + 60 * 60_000)).toBe(false);
+  });
+
+  it("is false without a forecast", () => {
+    expect(overcastThroughout(cloudy([90, null, 90]), from, from + 60 * 60_000)).toBe(false);
+    expect(overcastThroughout(cloudy([90, 90, 90]), from, from + 5 * 60 * 60_000)).toBe(false);
   });
 });
 

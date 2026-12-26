@@ -210,6 +210,18 @@ describe("chooseDeparture", () => {
     expect(shade?.best).toBe(0);
   });
 
+  it("keeps the first departure unless a later one gains enough", async () => {
+    const { graph, start, end } = threeSlices();
+    const choose = (leastGain: number) =>
+      chooseDeparture(graph, start, end, "sun", 0.3, steps, slicesFrom(sunny).indexAt, never, undefined, null, null, leastGain);
+    // The second departure is in the sun for two thirds of its walk, and the first for one third.
+    expect((await choose(0.3))?.best).toBe(1);
+    const kept = await choose(0.4);
+    expect(kept?.best).toBe(0);
+    expect(kept?.fractions).toHaveLength(4);
+    expect(kept?.choice.route.targetM).toBeCloseTo(SLICE_M, 6);
+  });
+
   it("steps by several slices", async () => {
     const { graph, start, end } = threeSlices();
     const { built, indexAt } = slicesFrom((slice) => slice >= 4);

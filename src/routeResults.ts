@@ -28,6 +28,8 @@ export function routeResults(
     const clouds = cachedCloudCover(forecast[1], forecast[0], departure);
     const first = walk.window?.departures[0];
     const parts: string[] = [];
+    /** The status already says what overcast skies mean. */
+    let explained = false;
     const comparingShortest = shortest && !sameLine(walk.line, walk.shortestLine);
     const better = comparingShortest ? null : betterDeparture(walk);
     use.hidden = better === null;
@@ -40,13 +42,17 @@ export function routeResults(
       const share = Math.round(100 * first.targetFraction);
       parts.push(`Best at ${formatClock(departure)} · ${share}% ${request.mode} at ${formatClock(first.departureMs)}`);
     } else if (first && walk.lengthOnly === null) {
-      parts.push(`${formatClock(departure)} is the best time in this window`);
+      // The clouds kept a slightly better time from being chosen.
+      const passedOver = request.leastGain !== undefined && walk.window?.departures.some((d) => d.targetFraction > first.targetFraction);
+      parts.push(passedOver ? `It's overcast all through this window, so waiting won't help much. Leave at ${formatClock(departure)}.`
+        : `${formatClock(departure)} is the best time in this window`);
+      explained = passedOver === true;
     }
     if (walk.lengthOnly === "sunDown") {
       parts.push("Sun is down. Showing the shortest walk.");
     } else if (walk.lengthOnly === "noShadowData") {
       parts.push("No shadow data. Showing the shortest walk.");
-    } else if (clouds !== null && isOvercast(clouds)) {
+    } else if (!explained && clouds !== null && isOvercast(clouds)) {
       parts.push("Overcast skies may soften the difference.");
     }
     if (walk.failedTiles > 0) {

@@ -42,6 +42,17 @@ export function isOvercast(percent: number): boolean {
   return percent >= OVERCAST_PERCENT;
 }
 
+/** Whether it's forecast to be overcast in every hour from `startMs` to `endMs`; false if any hour's forecast is missing. */
+export function overcastThroughout(response: CloudResponse, startMs: number, endMs: number): boolean {
+  for (let ms = Math.floor(startMs / HOUR_MS) * HOUR_MS; ms <= endMs; ms += HOUR_MS) {
+    const percent = cloudCoverAt(response, ms);
+    if (percent === null || !isOvercast(percent)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** e.g. "Clouds 85%", with the note about sun and shade added when overcast. */
 export function describeClouds(percent: number): string {
   const text = `Clouds ${Math.round(percent)}%`;
@@ -120,4 +131,10 @@ export function cloudCover(lat: number, lng: number, ms: number, onLoad: () => v
 export function cachedCloudCover(lat: number, lng: number, ms: number): number | null {
   const entry = cache.get(cellKey(lat, lng));
   return entry?.response == null ? null : cloudCoverAt(entry.response, ms);
+}
+
+/** {@link overcastThroughout} by the cached forecast for the cell of this place; never fetches. */
+export function cachedOvercast(lat: number, lng: number, startMs: number, endMs: number): boolean {
+  const response = cache.get(cellKey(lat, lng))?.response;
+  return response != null && overcastThroughout(response, startMs, endMs);
 }

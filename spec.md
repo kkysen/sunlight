@@ -50,7 +50,8 @@ using MapLibre GL JS.
   If the departure is outside the forecast, or the app is offline or the fetch fails,
   no cloud line shows (a failure is logged once with `console.warn`, and retried after 5 minutes),
   and shadows and routing never wait on it.
-  Cloud cover doesn't change which route is chosen or the "Flexible by" comparison.
+  Cloud cover changes one choice: when every hour of a "Flexible by" window is forecast overcast,
+  a later departure is suggested only if its share in the sun or shade is at least 10 percentage points larger than the first's.
 - **Install:** `vite-plugin-pwa` provides the manifest (standalone, named `sunlight`),
   icons for Android and iOS (generated from `public/icon.svg` by `bun run generate-icons`,
   with a hash of each in its URL in the manifest and `index.html`, so installed apps and browser tabs get new ones;
@@ -154,7 +155,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   both ends included (13 departures for 2 h, up to 19 for 3 h),
   and the status reads "Comparing 13 times to leave…" while it works.
   Each departure is routed as above, and the best is the one whose route has the largest share in sun or shade,
-  ties going to the earliest.
+  ties going to the earliest, and small gains too when it's overcast throughout (see "Clouds").
   The cards compare the walks at that time, and the status compares it to the first departure.
   With the shortest alternative selected, the status names its departure without recommending it.
   A sun-down slice counts as shade, so in Shade mode the best can be after sunset.

@@ -155,8 +155,6 @@ Deferred from reviews; none breaks anything today.
   and so the last bits of each departure's score.
   This is deferred until the user decides whether changing the last bits of each departure's score is acceptable.
   A low sun's long building shadows, not the trees, were what made windows in November slow.
-- **Clouds in route choice:** under overcast skies, "Flexible by" could skip suggesting
-  a later departure that gains only a little sun.
 - **Sheds read twice:** the map (`src/shedLayer.ts`) and the route worker each fetch and parse
   the 1 MB `sheds.json`; the service worker serves the second fetch from its cache,
   so only parsing (10 to 20 ms) is repeated.

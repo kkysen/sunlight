@@ -73,6 +73,8 @@ export interface RoutePlanRequest {
    * Absent or 0 for just `departureMs`; at most {@link MAX_WINDOW_MS}.
    */
   windowMs?: number;
+  /** How much larger a later departure's share in the mode's target must be than the first's to be chosen, from 0 to 1: any larger when absent. */
+  leastGain?: number;
   /** The visitor's walking speed, in meters per second: the usual one when absent. */
   speedMps?: number;
 }
@@ -522,7 +524,7 @@ export async function planRoute(
     const graphMs = performance.now() - startMs;
     const result = await chooseDeparture(
       graph, ends.start, ends.end, mode, detour, { departures, stepSlices: 1, slices }, indexAt, checkpoint,
-      { indexes, shade: indexedShade }, bounds, shortest,
+      { indexes, shade: indexedShade }, bounds, shortest, request.leastGain,
     );
     if (result === null) {
       return null;
@@ -649,6 +651,7 @@ export interface DepartureChoice {
  * when it resolves true, this stops and returns null.
  * `shared`, when given, is the slices' shade made so far, which this adds to.
  * `bounds` and `shortest` are the walk's bounds and shortest path, when known already.
+ * The first departure is kept unless the best one's share is at least `leastGain` more.
  */
 export async function chooseDeparture(
   graph: WalkGraph,
@@ -662,10 +665,12 @@ export async function chooseDeparture(
   shared: SliceShade = sliceShade(graph),
   bounds: RouteBounds | null = null,
   shortest: Route | null = null,
+  leastGain = 0,
 ): Promise<DepartureChoice | null> {
   const { departures, stepSlices, slices } = steps;
   const { indexes } = shared;
   const fractions: number[] = [];
+  let first: DepartureChoice | null = null;
   let best: DepartureChoice | null = null;
   for (let k = 0; k < departures; k++) {
     if (k > 0 && await checkpoint()) {
@@ -690,6 +695,10 @@ export async function chooseDeparture(
     if (best === null || fraction > targetFraction(best.choice.route)) {
       best = { best: k, choice, fractions, sunDown };
     }
+    first ??= best;
+  }
+  if (first !== null && best !== null && targetFraction(best.choice.route) - targetFraction(first.choice.route) < leastGain) {
+    return first;
   }
   return best;
 }

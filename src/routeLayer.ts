@@ -1,4 +1,5 @@
 import * as maplibregl from "maplibre-gl";
+import { cachedOvercast } from "./clouds";
 import { ceilToInputStep, formatClock, getDepartureMs, onDepartureChange, toInputValue } from "./departure";
 import { includeFirstView } from "./firstView";
 import { addLocation, isResizing } from "./map";
@@ -13,6 +14,11 @@ import { walkingSpeedMps } from "./walkingSpeed";
 
 /** A new location this far from the last route's start, in meters, replans the route. */
 const REPLAN_MOVE_M = 50;
+/**
+ * Under skies that are overcast all through a window, how much larger a later departure's share in the sun or shade must be to suggest waiting for it:
+ * 10 percentage points.
+ */
+const OVERCAST_GAIN = 0.1;
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 /** Allow a second click or a zoom to cancel an unprompted destination tap. */
@@ -206,6 +212,8 @@ export function addRouting(map: maplibregl.Map) {
     }
     window.clearTimeout(timer);
     const resetChoice = moved || mode !== request?.mode;
+    const center = map.getCenter();
+    const overcast = windowMs > 0 && cachedOvercast(center.lat, center.lng, departureMs, departureMs + windowMs);
     request = {
       id: nextId++,
       from: origin(),
@@ -215,6 +223,7 @@ export function addRouting(map: maplibregl.Map) {
       departureMs,
       speedMps: walkingSpeedMps(),
       ...(windowMs > 0 ? { windowMs } : {}),
+      ...(overcast ? { leastGain: OVERCAST_GAIN } : {}),
     };
     results.reset(!moved, resetChoice);
     const keptWalk = element("routes").childElementCount > 0;
