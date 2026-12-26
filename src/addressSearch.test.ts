@@ -75,6 +75,11 @@ describe("parseAddress", () => {
     expect(parseAddress("1 new york plaza")?.street).toEqual(["new", "york", "plaza"]);
   });
 
+  it("takes streets named only with common words", () => {
+    expect(parseAddress("1 ct sq")?.street).toEqual(["court", "square"]);
+    expect(parseAddress("157-02 station rd")?.street).toEqual(["station", "road"]);
+  });
+
   it("leaves other searches alone", () => {
     for (const query of ["reading market", "30th street station", "350", "350 ", "7-eleven", "14 st", "8 av", "72nd st station", "72 st station", "1 train"]) {
       expect(parseAddress(query), query).toBeNull();

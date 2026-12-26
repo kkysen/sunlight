@@ -46,11 +46,23 @@ describe("searchStations", () => {
     expect(find("L train")[0]).toBe("6 Av (L)");
     expect(find("1 train 125")).toEqual(["125 St (1)"]);
     expect(find("path 33")).toEqual(["33rd Street (PATH)"]);
+    // Not the stations with East, North, South, or West in their names.
+    for (const line of ["E", "N", "S", "W"]) {
+      expect(find(`${line} train`).every((found) => new RegExp(`[( ]${line}[ )]`).test(found)), line).toBe(true);
+    }
+    // Also a street, so its line is tried only when no address is found.
+    expect(find("42 st e")).toEqual([]);
+    expect(searchStations(stations, "nyc", "42 st e", MIDTOWN, false).map(({ name }) => name)).toEqual(["42 St-Port Authority Bus Terminal"]);
+    expect(find("south ferry")[0]).toBe("South Ferry (1)");
+    expect(find("ace train")[0]).toBe("34 St-Penn Station (A C E)");
+    expect(find("times square shuttle")).toEqual(["Times Sq-42 St (N Q R W 1 2 3 7 S)"]);
     expect(find("7 broadway")).toEqual([]);
     for (const query of ["the el", "market frankford line", "l train"]) {
       expect(find(query, "philly")[0], query).toMatch(/^15th Street \(L/);
     }
     expect(find("broad street line", "philly")[0]).toBe("City Hall (B1 B2)");
+    // The street, not the line.
+    expect(find("broad street", "philly")).toEqual([]);
   });
 
   it("keeps to one city", () => {
@@ -60,6 +72,7 @@ describe("searchStations", () => {
 
   it("joins a station's platforms, but not two stations of one name", () => {
     expect(find("times sq")).toEqual(["Times Sq-42 St (N Q R W 1 2 3 7 S)"]);
+    expect(find("canal st")).toContain("Canal St (R W N Q J Z 6)");
     expect(find("34 st penn")).toEqual(["34 St-Penn Station (1 2 3)", "34 St-Penn Station (A C E)"]);
   });
 });
@@ -75,6 +88,10 @@ describe("withoutCopies", () => {
       place("Times Square", "attraction", near),
       place("Times Square", "station", MIDTOWN),
     ], times).map(({ kind, point }) => [kind, point === near])).toEqual([["attraction", true], ["station", false]]);
+    const woodside = searchStations(stations, "nyc", "woodside", MIDTOWN, false);
+    const lirr = place("Woodside", "rail:LIRR", woodside[0]?.point ?? MIDTOWN);
+    expect(withoutCopies([lirr], woodside)).toEqual([lirr]);
+    expect(rankPlaces([...woodside, lirr], "woodside")).toHaveLength(2);
     const thirtieth = searchStations(stations, "philly", "30th st", CITY_HALL, false);
     const amtrak = place("Philadelphia 30th Street Station", "station", thirtieth[0]?.point ?? CITY_HALL);
     expect(withoutCopies([amtrak], thirtieth)).toEqual([amtrak]);

@@ -1,6 +1,6 @@
 import { matchesStreet, MATCHES, streetWords } from "./addressSearch";
 import { nearestCity } from "./cities";
-import { isRecord } from "./placeSearch";
+import { isRecord, isStation, railwayOf, searchWords } from "./placeSearch";
 import type { Place } from "./places";
 import { createProjection } from "./projection";
 
@@ -13,14 +13,14 @@ import { createProjection } from "./projection";
 const SAME_STATION_M = 200;
 /** How near another source's copy of a station is to it, in meters. */
 const COPY_M = 300;
-/** What the map's tiles and OpenStreetMap call a station. */
-const STATION_KINDS = new Set(["railway", "station", "train_station", "railway_station"]);
 /** Words that say it's a station, not which. */
 const GENERIC = new Set(["station", "stop", "subway", "metro", "mta", "septa"]);
 /** Words that say a line's name comes before them. */
 const LINE_WORDS = new Set(["train", "trains", "line"]);
 /** Shortened only in stations' names, and what people call them. */
-const LONG = new Map(Object.entries({ wash: "washington", pk: "park", bway: "broadway", saint: "street" }));
+const LONG = new Map(Object.entries({ wash: "washington", pk: "park", bway: "broadway", jct: "junction", bklyn: "brooklyn", saint: "street" }));
+/** Lines whose names are spelled out as other words: the E train isn't the east train. */
+const LINE_LETTERS = new Map(Object.entries({ east: "e", north: "n", south: "s", west: "w", shuttle: "s" }));
 /** Names of Philadelphia's lines besides their letters, spelled out as {@link stationWords} does. */
 const LINE_NAMES = new Map(Object.entries({
   "el": "l", "mfl": "l", "market frankford": "l", "bsl": "b", "broad street": "b", "nhsl": "m", "norristown": "m", "trolley": "t",
@@ -33,8 +33,6 @@ export interface Station {
   city: string;
   point: [lng: number, lat: number];
 }
-
-export const isStation = (kind: string): boolean => STATION_KINDS.has(kind);
 
 /** A name's words, spelled out, as in "34 St-Penn Station": 34, street, penn. */
 export function stationWords(name: string): string[] {
@@ -62,7 +60,7 @@ export function parseStations(json: unknown): Station[] {
       throw new Error("not a station");
     }
     const { project } = createProjection(lng, lat);
-    const same = stations.find((s) => s.name === name && Math.hypot(...project(...s.point)) < SAME_STATION_M);
+    const same = stations.find((s) => s.name === name && s.points.some((p) => Math.hypot(...project(...p)) < SAME_STATION_M));
     if (same === undefined) {
       const point: [number, number] = [lng, lat];
       stations.push({ name, words: stationWords(name), routes: routes.split(" "), city: nearestCity(point).id, point, points: [point] });
@@ -81,7 +79,8 @@ export function parseStations(json: unknown): Station[] {
 }
 
 /** Whether a word is one of a station's lines: "b" is Philadelphia's B1 and B2 too. */
-function hasLine(station: Station, word: string): boolean {
+function hasLine(station: Station, typed: string): boolean {
+  const word = LINE_LETTERS.get(typed) ?? typed;
   return station.routes.some((route) => {
     const line = route.toLowerCase();
     return line === word || (station.city === "philly" && word.length === 1 && /^[a-z]\d$/.test(line) && line.startsWith(word));
@@ -97,9 +96,15 @@ export function searchStations(stations: readonly Station[], city: string, query
   const names = typed.filter((word) => !LINE_WORDS.has(word));
   // "el" also starts Ellsworth.
   const line = names.length < typed.length || (city === "philly" && names.join(" ") === "el");
-  const alias = city === "philly" ? LINE_NAMES.get(names.join(" ")) : undefined;
-  const lines = alias === undefined ? names : [alias];
   const here = stations.filter((station) => station.city === city);
+  // Broad Street and Market Street are also just streets, and "east" was typed as a letter, or isn't a line.
+  const alias = city === "philly" && (line || names.length === 1) ? LINE_NAMES.get(names.join(" ")) : undefined;
+  const spelledOut = searchWords(query).filter((word) => LINE_LETTERS.has(word) && word !== "shuttle");
+  const isLine = (station: Station, word: string): boolean => !spelledOut.includes(word) && hasLine(station, word);
+  const known = (word: string): boolean => here.some((station) => isLine(station, word));
+  // "ace train" and "456 train" are each of those lines.
+  const together = line && names.length === 1 && !known(names[0] ?? "") ? [...names[0] ?? ""] : names;
+  const lines = alias !== undefined ? [alias] : together.every(known) ? together : names;
   const named = (words: readonly string[]): Station[] => {
     for (const match of MATCHES) {
       const found = here.filter((station) => words.length > 0 && matchesStreet(words, station.words, match));
@@ -108,10 +113,10 @@ export function searchStations(stations: readonly Station[], city: string, query
     return [];
   };
   const onLine = (): Station[] => {
-    const all = here.filter((station) => lines.length > 0 && lines.every((word) => hasLine(station, word)));
+    const all = here.filter((station) => lines.length > 0 && lines.every((word) => isLine(station, word)));
     if (all.length > 0) return all;
     return here.filter((station) => {
-      const rest = names.filter((word) => !hasLine(station, word));
+      const rest = names.filter((word) => !isLine(station, word));
       return rest.length > 0 && rest.length < names.length && matchesStreet(rest, station.words, "start");
     });
   };
@@ -130,7 +135,8 @@ export function searchStations(stations: readonly Station[], city: string, query
  */
 export function withoutCopies(places: readonly Place[], subway: readonly Place[]): Place[] {
   return places.filter((place) => {
-    if (!isStation(place.kind)) return true;
+    // A railway's station can have the name of the subway's beside it: Woodside, or Forest Hills.
+    if (!isStation(place.kind) || railwayOf(place.kind) !== null) return true;
     const { project } = createProjection(...place.point);
     // Some list their lines, as in "Fulton Street (4,5)".
     const words = stationWords(place.name.replace(/\([^)]*\)/g, " "));

@@ -60,6 +60,22 @@ describe("placeIndex", () => {
     expect(asked).toHaveLength(2);
   });
 
+  it("finds stations without the word, and by their railways", async () => {
+    const { search } = served({
+      "/places/philly/manifest.json": { format: "places1", files: ["wo"] },
+      "/places/philly/wo.json": {
+        format: "places1", kinds: ["rail:LIRR", "rail:Metro-North Railroad", "bar", "station"],
+        places: [["Woodside", 0, 0, 0, 0], ["Woodlawn", 1, 0, 0, 0], ["Woodside Station Bar", 2, 0, 0, 0], ["61st Street Woodside", 3, 0, 0, 0]],
+      },
+    });
+    expect(await search("woodside station")).toEqual(["Woodside", "Woodside Station Bar", "61st Street Woodside"]);
+    expect(await search("wood septa")).toEqual(["Woodside Station Bar", "61st Street Woodside"]);
+    expect(await search("wood lirr")).toEqual(["Woodside", "Woodside Station Bar"]);
+    for (const query of ["metro-north wood", "metro north wood", "metronorth wood"]) {
+      expect(await search(query), query).toEqual(["Woodlawn", "Woodside Station Bar"]);
+    }
+  });
+
   it("downloads nothing for words no place has, or that say too little", async () => {
     const { asked, search } = served();
     expect(await search("the of a")).toEqual([]);

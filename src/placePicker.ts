@@ -2,9 +2,9 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import { addressIndex, parseAddress } from "./addressSearch";
 import { nearestCity } from "./cities";
 import { placesFrom, rankPlaces, searchPlaces, withAddresses, type Pin, type Place } from "./places";
-import { placeIndex } from "./placeSearch";
+import { isStation, placeIndex, railwayOf } from "./placeSearch";
 import type { Point } from "./routeMap";
-import { isStation, parseStations, searchStations, withoutCopies, type Station } from "./stationSearch";
+import { parseStations, searchStations, withoutCopies, type Station } from "./stationSearch";
 import subwayUrl from "./subway.geojson?url";
 import { element, icon } from "./ui";
 
@@ -55,8 +55,10 @@ export function addPlacePicker(
     const from = origin();
     const city = nearestCity(from);
     const address = parseAddress(query);
-    const subway = searchStations(await loadStations(), city.id, query, from, address !== null && address.street[0] !== "saint");
+    note.textContent = "Searching…";
+    const all = await loadStations();
     if (id !== latest) return;
+    let subway = searchStations(all, city.id, query, from, address !== null && address.street[0] !== "saint");
     const onScreen = [...subway, ...withoutCopies(searchPlaces(map, query, from), subway)];
     showPlaces(rankPlaces([...onScreen], query));
     note.textContent = onScreen.length === 0 ? "Searching…" : "";
@@ -66,8 +68,13 @@ export function addPlacePicker(
         address === null ? [] : searchAddresses(city.id, address),
       ]);
       if (id !== latest) return;
-      const found = withoutCopies(placesFrom(from, inCity.status === "fulfilled" ? inCity.value : []), subway);
       const located = addresses.status === "fulfilled" ? addresses.value : [];
+      if (address !== null && addresses.status === "fulfilled" && located.length + subway.length === 0) {
+        // "7 av q" isn't an address, so it's a station and its line.
+        subway = searchStations(all, city.id, query, from, false);
+        onScreen.push(...subway);
+      }
+      const found = withoutCopies(placesFrom(from, inCity.status === "fulfilled" ? inCity.value : []), subway);
       // Either is worth showing without the other.
       if (found.length + located.length === 0 && (inCity.status === "rejected" || addresses.status === "rejected")) {
         throw new Error("couldn't search the city");
@@ -99,7 +106,7 @@ export function addPlacePicker(
       const name = document.createElement("span");
       name.textContent = place.name;
       const hint = document.createElement("small");
-      const type = place.area ?? TYPES[kind] ?? kind.replaceAll("_", " ");
+      const type = place.area ?? railwayOf(kind) ?? TYPES[kind] ?? kind.replaceAll("_", " ");
       const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(1)} km`;
       hint.textContent = `${type} · ${distance}`;
       name.append(hint);
@@ -171,6 +178,7 @@ export function addPlacePicker(
     pickFirst = false;
     search();
     if (open) {
+      void loadStations();
       const focus = window.matchMedia("(pointer: coarse)").matches ? map.getCanvas() : input;
       focus.focus({ preventScroll: true });
     }

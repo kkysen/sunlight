@@ -2,10 +2,10 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Position } from "geojson";
 import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
-import { streetWords, type Address } from "./addressSearch";
-import { matchesWords, queryWords, searchWords, type IndexedPlace } from "./placeSearch";
+import { isWholeAddress, streetWords, type Address } from "./addressSearch";
+import { isStation, matchesWords, queryWords, railwayOf, searchWords, type IndexedPlace } from "./placeSearch";
 import type { Point } from "./routeMap";
-import { isStation, stationWords } from "./stationSearch";
+import { stationWords } from "./stationSearch";
 
 export interface Pin {
   point: Point;
@@ -110,7 +110,10 @@ export function rankPlaces(places: Place[], query: string): Place[] {
   for (const place of places.sort((a, b) => rank(a) - rank(b) || reach(a) - reach(b))) {
     const projection = createProjection(...place.point);
     const words = stationWords(place.name).join(" ");
+    // The subway's own are joined already where they're one, and a railway's is another beside it.
+    const separate = (p: Place): boolean => p.subway === true || railwayOf(p.kind) !== null;
     const duplicate = results.some((p) => isStation(p.kind) === isStation(place.kind)
+      && (!(separate(p) && separate(place)) || (p.kind === place.kind && !p.subway))
       && (p.name === place.name || (isStation(p.kind) && !p.subway && stationWords(p.name).join(" ") === words))
       && Math.hypot(...projection.project(...p.point)) < (isStation(place.kind) ? 120 : 60));
     if (!duplicate) results.push(place);
@@ -127,7 +130,7 @@ export function placesFrom(origin: Point, found: readonly IndexedPlace[]): Place
   }));
 }
 
-/** A search's results: `places`, already ranked, with addresses, the nearest first, before all but stations and those whose names start with the query. */
+/** A search's results: `places`, already ranked, with addresses, the nearest first, before all but stations, unless the address is whole, and those whose names start with the query. */
 export function withAddresses(places: readonly Place[], addresses: readonly Address[], query: string, origin: Point): Place[] {
   if (addresses.length === 0) return places.slice(0, MAX_RESULTS);
   const projection = createProjection(...origin);
@@ -135,7 +138,8 @@ export function withAddresses(places: readonly Place[], addresses: readonly Addr
     .map(({ name, area, point }): Place => ({ name, area, point, kind: "address", distanceM: Math.hypot(...projection.project(...point)) }))
     .sort((a, b) => a.distanceM - b.distanceM);
   const typed = queryWords(query).join(" ");
-  const named = places.filter((place) => place.subway || queryWords(place.name).join(" ").startsWith(typed));
+  const whole = isWholeAddress(query);
+  const named = places.filter((place) => (place.subway && !whole) || queryWords(place.name).join(" ").startsWith(typed));
   return [...named, ...found, ...places.filter((place) => !named.includes(place))].slice(0, MAX_RESULTS);
 }
 

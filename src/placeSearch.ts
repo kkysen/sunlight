@@ -15,6 +15,10 @@ const RAILWAYS = new Set(["lirr", "amtrak", "septa", "mta", "njt", "metronorth"]
 export const DEGREE_UNITS = 100_000;
 /** Words that no file is made for, as in `place_build.py`, and that a name needn't have: it's "High Line", not "the High Line". */
 const SKIPPED_WORDS = new Set(["the", "of", "and", "at", "in", "on", "for", "to"]);
+/** What the map's tiles and OpenStreetMap call a station. */
+const STATION_KINDS = new Set(["railway", "station", "train_station", "railway_station"]);
+/** Starts the kind of a railway's station, before the railway's name, as in `place_build.py`. */
+const RAIL = "rail:";
 /** Words shorter than this must be spelled right. */
 export const MIN_FORGIVING = 5;
 
@@ -31,6 +35,11 @@ export interface IndexedPlace {
 export function searchWords(text: string): string[] {
   return text.toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f'\u2019.]/g, "").split(/[^a-z0-9]+/).filter((word) => word !== "");
 }
+
+/** The railways of a commuter or intercity station, else null. */
+export const railwayOf = (kind: string): string | null => kind.startsWith(RAIL) ? kind.slice(RAIL.length) : null;
+
+export const isStation = (kind: string): boolean => STATION_KINDS.has(kind) || railwayOf(kind) !== null;
 
 /** The words of a query that a name must have. */
 export function queryWords(text: string): string[] {
@@ -50,8 +59,8 @@ export function nearlyStarts(typed: string, word: string): boolean {
     || (rest[0] === word[i + 1] && rest[1] === word[i] && word.startsWith(rest.slice(2), i + 2)));
 }
 
-/** Whether a word is the number typed, as itself or as "14th" for "14". */
-const isNumber = (typed: string, word: string): boolean => word.replace(/(?<=\d)(st|nd|rd|th)$/, "") === typed;
+/** Whether a word is the number typed: "14", or "14th" or "14a" for it. */
+const isNumber = (typed: string, word: string): boolean => word.replace(/(?<=\d)(st|nd|rd|th|[a-z])$/, "") === typed;
 
 /** Whether each word typed starts one of a name's, in any order, or is it, for a number; `forgiving` lets each longer word have one mistake. */
 export function matchesWords(typed: readonly string[], name: readonly string[], forgiving = false): boolean {
@@ -134,18 +143,28 @@ export function cityFiles<T>(
 export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: string, query: string) => Promise<IndexedPlace[]> {
   const load = cityFiles(dataUrl, FORMAT, parsePlaces, fetchFn);
   return async (city, query) => {
-    const all = queryWords(query);
+    const all = queryWords(query.replace(/\bmetro[- ]north\b/i, "metronorth").replace(/\bnj transit\b/i, "njt"));
     const telling = all.filter((part) => !RAILWAYS.has(part));
     const typed = telling.length > 0 ? telling : all;
+    const asked = all.filter((part) => RAILWAYS.has(part) && part !== "mta");
+    // Not the subway's "Jamaica Center" for "lirr jamaica", but SEPTA has trolleys and a subway too.
+    const isAskedFor = (kind: string): boolean => railwayOf(kind) === null
+      ? asked.includes("septa")
+      : asked.some((railway) => searchWords(kind).join("").includes(railway));
+    // Few stations have "station" in their names.
+    const place = typed.filter((part) => part !== "station");
+    const named = place.length > 0 ? place : typed;
     // The longest is likely the least common, and an abbreviation can be spelled out in the name.
-    const word = typed.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part))
+    const word = named.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part))
       .sort((a, b) => Number(LONG.has(a)) - Number(LONG.has(b)) || b.length - a.length)[0];
     if (word === undefined) {
       return [];
     }
     const places = await load(city, [word.slice(0, 2)]);
     const matching = (forgiving: boolean): IndexedPlace[] =>
-      places.filter(({ name, also }) => matchesWords(typed, [...searchWords(name), ...also.split(" ")], forgiving));
+      places.filter(({ name, also, kind }) =>
+        matchesWords(isStation(kind) ? named : typed, [...searchWords(name), ...also.split(" ")], forgiving)
+        && (asked.length === 0 || !isStation(kind) || isAskedFor(kind)));
     const exact = matching(false);
     return exact.length > 0 ? exact : matching(true);
   };

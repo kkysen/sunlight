@@ -22,6 +22,21 @@ class PlaceTest(unittest.TestCase):
         self.assertIsNone(place_of({"name": "Exit 2", "railway": "subway_entrance"}, 0, 0))
         self.assertIsNone(place_of({"amenity": "cafe"}, 0, 0))
 
+    def test_railways_are_named(self) -> None:
+        def kind(**tags: str) -> str | None:
+            place = place_of({"name": "Woodside", "railway": "station", **tags}, 0, 0)
+            return None if place is None else place.kind
+
+        self.assertEqual(kind(train="yes", network="LIRR"), "rail:LIRR")
+        self.assertEqual(kind(network="Amtrak;NJ Transit;LIRR"), "rail:Amtrak, NJ Transit, LIRR")
+        self.assertEqual(kind(station="light_rail", network="AirTrain JFK"), "rail:AirTrain JFK")
+        self.assertEqual(kind(station="subway", subway="yes", network="NYC Subway"), "station")
+        self.assertEqual(kind(station="light_rail", network="SEPTA"), "station")
+        self.assertEqual(kind(train="yes"), "station")
+        rail = Place("Woodside", "", "rail:LIRR", 0, 0, False)
+        subway = Place("Woodside", "", "station", 0, 0, False)
+        self.assertEqual(len(distinct([rail, rail, subway])), 2)
+
     def test_other_names_are_kept_once(self) -> None:
         place = place_of({"name": "Museum of Modern Art", "short_name": "MoMA", "alt_name": "The Modern Museum", "tourism": "museum"}, 0, 0)
         assert place is not None

@@ -30,7 +30,7 @@ Words like "the" and "of" have no files of their own.
 Each file has `kinds`, and `places` as rows of:
 
 1. its name,
-2. its kind, as an index into `kinds`,
+2. its kind, as an index into `kinds`: `rail:` and its railways for a commuter or intercity station, such as `rail:LIRR`,
 3. its longitude, and 4. its latitude, in hundred-thousandths of a degree (about a meter), each from the row before's,
 5. 1 if it has a page on Wikipedia or Wikidata, else 0, so that a landmark can come before a nearer deli named after it, and
 6. the words of its other names that aren't in its name, if there are any.

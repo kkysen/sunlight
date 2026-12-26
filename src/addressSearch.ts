@@ -20,10 +20,8 @@ const BOROUGHS = ["manhattan", "brooklyn", "queens", "bronx", "staten island"];
 const AFTER_STREET = [...BOROUGHS, "the bronx", "new york city", "new york", "philadelphia", "philly", "nyc", "ny", "pa", "usa"]
   .map((name) => name.split(" ")).sort((a, b) => b.length - a.length);
 
-/** What alone after a number isn't a street that people live on, as in "14 street station". */
-const NOT_STREETS = new Set([
-  ...Object.keys(streetWordTable.types), "street", "avenue", "station", "stop", "subway", "train", "line",
-]);
+/** What a station's name can end with, as in "14 street station". */
+const STATION_ENDS = new Set(["station", "stop", "subway", "train", "line"]);
 
 export interface AddressQuery {
   /** Without its hyphen, as people leave it out: "25-07" is "2507". */
@@ -88,8 +86,11 @@ export function parseAddress(query: string): AddressQuery | null {
     if (length === 0 || length >= typed.length) break;
     after.unshift(...typed.splice(-length));
   }
-  // "14 st" and "72 st station" are stations, and Court Street, all common words too, is spelled out by now.
-  if (typed.every((word) => NOT_STREETS.has(word))) return null;
+  // "14 st" and "72 st station" are stations, but not "1 ct sq" or "157-02 station rd".
+  const street = [...typed];
+  while (STATION_ENDS.has(street[street.length - 1] ?? "")) street.pop();
+  const [only = "street"] = street;
+  if (street.length === 0 || (street.length === 1 && (only === "street" || only === "avenue" || only in streetWordTable.types))) return null;
   const areaText = after.join(" ");
   return {
     number: plainNumber(number),
@@ -102,6 +103,12 @@ export function parseAddress(query: string): AddressQuery | null {
 /** How closely words must match, the strictest first: all of each, only their starts, or their starts with one mistake in each longer one. */
 export const MATCHES = ["whole", "start", "forgiving"] as const;
 type Match = (typeof MATCHES)[number];
+
+/** Whether a query is a whole address, such as "59 lexington ave", not "59 lexington", which can be a station. */
+export function isWholeAddress(query: string): boolean {
+  const street = parseAddress(query)?.street ?? [];
+  return street.length > 1 && COMMON.has(street[street.length - 1] ?? "") && street.some((word) => !COMMON.has(word));
+}
 
 /** Whether a street has every word typed, in any order. Numbers and single letters are always whole. */
 export function matchesStreet(typed: readonly string[], street: readonly string[], match: Match): boolean {

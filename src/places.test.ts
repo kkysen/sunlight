@@ -47,6 +47,14 @@ describe("local place results", () => {
     expect(found.map(({ name }) => name)).toEqual(["7-Eleven", "7 E 11th St", "7 11th St", "Pier 11 Slip 7"]);
   });
 
+  it("puts an address before a station only when its street is whole", () => {
+    const station = { ...place("Lexington Av/59 St", "station", 100), subway: true };
+    const address = { name: "59 Lexington Ave", area: "", point: point(0, 900) };
+    const first = (query: string) => withAddresses([station], [address], query, [-73.98, 40.75])[0]?.name;
+    expect(first("59 lexington ave")).toBe("59 Lexington Ave");
+    expect(first("59 lexington")).toBe("Lexington Av/59 St");
+  });
+
   it("puts a notable place before nearer ones, within reason", () => {
     const market = { ...place("Reading Terminal Market", "marketplace", 1500), notable: true };
     const near = place("The Reading Market Deli", "deli", 200);

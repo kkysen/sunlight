@@ -44,6 +44,8 @@ KEYS: dict[str, set[str]] = {
     "landuse": {"residential", "construction", "railway", "industrial", "commercial", "retail", "grass", "brownfield", "garages"},
     "building": {"ventilation_shaft"},
 }
+# Starts the kind of a railway's station, before the railway's name.
+RAIL = "rail:"
 # These alone don't say what a place is.
 VAGUE = {"yes", "no"}
 # So common in names that nobody finds a place by them alone.
@@ -72,7 +74,19 @@ def words(text: str) -> list[str]:
     return [word for word in re.split(r"[^a-z0-9]+", re.sub(r"['\u2019.]", "", plain)) if word]
 
 
+def railway_of(tags: dict[str, str]) -> str | None:
+    """The railways of a station that isn't the subway's, a trolley's, or a funicular's, such as "LIRR" or "Amtrak, NJ Transit, LIRR"."""
+    network = tags.get("network", "")
+    if tags.get("railway") not in ("station", "halt") or tags.get("subway") == "yes" or network == "":
+        return None
+    if "station" in tags and not network.startswith("AirTrain"):
+        return None
+    return ", ".join(name.strip() for name in network.split(";"))
+
+
 def kind_of(tags: dict[str, str]) -> str | None:
+    if (railway := railway_of(tags)) is not None:
+        return RAIL + railway
     if tags.get("railway") in KEYS["railway"] and "station" not in tags.get("public_transport", ""):
         return None
     for key, unwanted in KEYS.items():
@@ -125,7 +139,8 @@ def distinct(places: list[Place]) -> list[Place]:
     """Without the copies of one place, keeping the notable one, and in an order that puts neighbors together."""
     kept: dict[tuple[str, str], list[Place]] = defaultdict(list)
     for place in sorted(places, key=lambda p: (not p.notable, p.kind == "building", p.lng, p.lat, p.also)):
-        copies = kept[" ".join(words(place.name)), "station" if place.kind == "station" else ""]
+        # A railway's station can have the name of the subway's, or of another railway's, beside it.
+        copies = kept[" ".join(words(place.name)), place.kind if place.kind == "station" or place.kind.startswith(RAIL) else ""]
         if all(abs(place.lng - copy.lng) > SAME_DEG or abs(place.lat - copy.lat) > SAME_DEG for copy in copies):
             copies.append(place)
     return sorted((p for copies in kept.values() for p in copies), key=lambda p: (round(p.lng * 100), p.lat, p.lng, p.name))
