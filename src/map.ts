@@ -66,7 +66,11 @@ function markResizes(map: maplibregl.Map): void {
 
 export function createMap(container: HTMLElement): maplibregl.Map {
   const transit = element("transit");
-  const version = `sunlight v${__APP_VERSION__} (${[__APP_COMMIT__, __APP_COMMIT_TIME__].filter(Boolean).join(", ")})`;
+  // Unlike the sun's times, in the visitor's own time zone and format.
+  const commitTime = __APP_COMMIT_TIME__ === "" ? "" : new Date(__APP_COMMIT_TIME__).toLocaleString(undefined, {
+    dateStyle: "medium", timeStyle: "short",
+  });
+  const version = `sunlight v${__APP_VERSION__} (${[__APP_COMMIT__, commitTime].filter(Boolean).join(", ")})`;
   const map = new maplibregl.Map({
     container,
     style: STYLE_URL,

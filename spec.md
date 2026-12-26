@@ -153,7 +153,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   The button hides when the route is cleared, replanned, or fails.
 - **Credit:** the map's attribution is always expanded at the foot of the sun panel, which reaches the bottom of the screen,
   showing "© OpenStreetMap contributors" linked to its copyright page,
-  then the app's version, commit, and when it was committed (New York time), such as `sunlight v0.2.1 (8e2c48e, 2026-12-23 15:37)`
+  then the app's version, commit, and when it was committed (in the visitor's time zone and format), such as `sunlight v0.2.1 (8e2c48e, Dec 23, 2026, 3:37 PM)`
   (`version` in `package.json`, the short commit, and its time, all injected at build time by `define` in `vite.config.ts`;
   outside git the commit is `dev`, with no time).
 - **Speed** (desktop, tiles loaded, the fastest of 3 runs, in June with tree shade, from 1 pm to 6 pm, before the ground's own shadow was added):

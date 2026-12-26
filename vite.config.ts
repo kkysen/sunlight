@@ -22,16 +22,12 @@ function fullCommit(): string | undefined {
 const COMMIT = fullCommit();
 
 /**
- * When `HEAD` was committed, in New York, such as `2026-12-23 15:37`, or `undefined` (no git).
+ * When `HEAD` was committed, such as `2026-12-23T15:37:00-05:00`, or `undefined` (no git).
  * Not when it was built: the daily deploy for the sheds would then change the app, and offer a new version, every day.
  */
 function commitTime(): string | undefined {
   try {
-    return execSync('git show -s --format=%cd --date="format-local:%Y-%m-%d %H:%M" HEAD', {
-      encoding: "utf8",
-      env: { ...process.env, TZ: "America/New_York" },
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim();
+    return execSync("git show -s --format=%cI HEAD", { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return undefined;
   }
