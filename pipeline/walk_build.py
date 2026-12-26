@@ -573,8 +573,11 @@ def split_edges(g: Graph, cuts_of: dict[int, list[tuple[float, int]]], geoms: np
     take_out(g, cuts_of)
 
 
-def add_sidewalks(g: Graph, curbs: list[shapely.Polygon], lat: float, max_edge_m: float) -> float:
-    """Add the sidewalks that aren't mapped, from the curbs, and return their length in meters."""
+def add_sidewalks(g: Graph, curbs: list[shapely.Polygon], lat: float, max_edge_m: float, paved: list[shapely.Polygon] | None = None) -> float:
+    """Add the sidewalks that aren't mapped, from the curbs, and return their length in meters.
+
+    With the sidewalks the city has surveyed, `paved`, only where one is.
+    """
     kinds = np.array(g.kind_flags, dtype=np.int64)
     base = kinds & ws.KIND_MASK
     ground = kinds & (wf.FLAG_BIT["bridge"] | wf.FLAG_BIT["tunnel"] | wf.FLAG_BIT["indoor"]) == 0
@@ -585,7 +588,7 @@ def add_sidewalks(g: Graph, curbs: list[shapely.Polygon], lat: float, max_edge_m
     street_lines, mapped_lines = (ws.edge_lines(g.nodes, g.a, g.b, g.interior, edges) for edges in (streets, mapped))
     total = 0.0
     chains: list[list[np.ndarray]] = []
-    for line in ws.sidewalk_lines(curbs, street_lines, reach, mapped_lines, tf.meters_per_unit(lat)):
+    for line in ws.sidewalk_lines(curbs, street_lines, reach, mapped_lines, tf.meters_per_unit(lat), paved):
         length = polyline_m(line)
         # At least two pieces for one that ends where it starts.
         chains.append(split_polyline(line, max(1 + int(np.array_equal(line[0], line[-1])), math.ceil(length / max_edge_m))))
@@ -1004,6 +1007,7 @@ def main() -> None:
     parser.add_argument("debug_dir", type=Path, help="directory for files only `walk_check.py` uses")
     parser.add_argument("--max-edge-m", type=float, default=50.0)
     parser.add_argument("--curbs", type=Path, help="the city's curbs, to make the sidewalks that aren't mapped from")
+    parser.add_argument("--sidewalks", type=Path, help="the sidewalks the city has surveyed, to only make those")
     parser.add_argument("--force", action="store_true", help="rebuild even if nothing changed")
     add_city_argument(parser)
     args = parser.parse_args()
@@ -1018,6 +1022,7 @@ def main() -> None:
         "maxEdgeM": args.max_edge_m,
         "city": args.city,
         "curbs": None if args.curbs is None else file_hash(sorted(args.curbs.glob("page-*.csv"))),
+        "sidewalks": None if args.sidewalks is None else file_hash(sorted(args.sidewalks.glob("page-*.csv"))),
     }
     stamp_file = args.debug_dir / "build-stamp.json"
     if (
@@ -1052,7 +1057,8 @@ def main() -> None:
     degree_before = street_degree(g)
     curb_m = 0.0
     if args.curbs is not None:
-        curb_m = add_sidewalks(g, ws.read_curbs(args.curbs), (city.bbox[1] + city.bbox[3]) / 2, args.max_edge_m)
+        paved = None if args.sidewalks is None else ws.read_curbs(args.sidewalks)
+        curb_m = add_sidewalks(g, ws.read_curbs(args.curbs), (city.bbox[1] + city.bbox[3]) / 2, args.max_edge_m, paved)
         print(f"added {curb_m / 1000:.0f} km of sidewalks from the curbs, {time.time() - t0:.0f} s", flush=True)
     # They only go back once the sidewalks are joined up.
     doubled_all = doubled_streets(g)

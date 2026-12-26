@@ -28,6 +28,8 @@ REACH_M = {"residential": 15.0, "living_street": 15.0, "unclassified": 15.0, "ro
 REACH_BUSY_M = 25.0
 # A mapped walk this close to the line and along it is the same sidewalk.
 MAPPED_M = 5.0
+# The line is on a sidewalk of the city's survey if it's within this of one.
+PAVED_M = 1.0
 # Directions agree to within about 30 degrees.
 PARALLEL_COS = 0.85
 STEP_M = 4.0
@@ -44,12 +46,14 @@ KIND_MASK = (1 << wf.KIND_BITS) - 1
 
 
 def read_curbs(folder: Path) -> list[shapely.Polygon]:
-    """The land inside the curbs, in world units, from CSV pages with `the_geom` as WKT in degrees."""
+    """The land inside the curbs, or the surveyed sidewalks, in world units, from CSV pages with `the_geom` as WKT in degrees."""
     csv.field_size_limit(1 << 30)
     found: list[shapely.Polygon] = []
     for page in sorted(folder.glob("page-*.csv")):
         with page.open(newline="", encoding="utf-8") as f:
-            shapes = shapely.from_wkt([row["the_geom"] for row in csv.DictReader(f) if row["the_geom"]])
+            texts = [row["the_geom"] for row in csv.DictReader(f) if row["the_geom"]]
+        # As objects, since an array of text gives each the room of the longest.
+        shapes = shapely.force_2d(shapely.from_wkt(np.array(texts, dtype=object)))
         units = shapely.transform(shapes, lambda c: np.column_stack(tf.lonlat_to_units(c[:, 0], c[:, 1])))
         found.extend(p for p in shapely.get_parts(shapely.make_valid(units)) if p.geom_type == "Polygon")
     return found
@@ -119,8 +123,19 @@ def runs(wanted: np.ndarray, blocked: np.ndarray, step_m: float) -> list[tuple[i
     return [(p - n, q - n) if p >= n else (p, q) for p, q in kept]
 
 
-def sidewalk_lines(curbs: list[shapely.Polygon], streets: np.ndarray, reach: np.ndarray, mapped: np.ndarray, unit_m: float) -> list[np.ndarray]:
-    """Where the missing sidewalks run, given the streets that need them and the walks mapped already."""
+def sidewalk_lines(
+    curbs: list[shapely.Polygon],
+    streets: np.ndarray,
+    reach: np.ndarray,
+    mapped: np.ndarray,
+    unit_m: float,
+    paved: list[shapely.Polygon] | None = None,
+) -> list[np.ndarray]:
+    """Where the missing sidewalks run, given the streets that need them and the walks mapped already.
+
+    With the sidewalks the city has surveyed, `paved`, only where one is.
+    """
+    paved_tree = None if paved is None else shapely.STRtree(paved)
     street_tree = shapely.STRtree(streets)
     mapped_tree = shapely.STRtree(mapped)
     shapes = np.array(curbs, dtype=object)
@@ -140,6 +155,10 @@ def sidewalk_lines(curbs: list[shapely.Polygon], streets: np.ndarray, reach: np.
                 heading = directions(rings, at, 1.0 / unit_m)
                 blocked = beside(points, heading, mapped, mapped_tree, np.full(len(mapped), MAPPED_M), unit_m)
                 wanted = beside(points, heading, streets, street_tree, reach, unit_m) & ~blocked
+                if paved_tree is not None:
+                    on = np.zeros(count, bool)
+                    on[paved_tree.query(shapely.points(points), predicate="dwithin", distance=PAVED_M / unit_m)[0]] = True
+                    wanted &= on
                 twice = shapely.LineString(np.vstack([shapely.get_coordinates(ring), shapely.get_coordinates(ring)[1:]]))
                 for first, end in runs(wanted, blocked, ring.length * unit_m / count):
                     # A whole ring closes; any other run ends at its last point.

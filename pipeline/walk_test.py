@@ -7,6 +7,7 @@ import numpy as np
 
 import shapely
 
+import nyc_curbs
 import tileformat as tf
 import walk_build as wb
 import walk_sidewalks as ws
@@ -277,6 +278,23 @@ class CurbSidewalkTest(unittest.TestCase):
         self.assertEqual(len(pieces(g)), 3)
         wb.add_corner_links(g, wb.loose_ends(g))
         self.assertEqual(len(pieces(g)), 1)
+
+    def test_only_where_the_city_surveyed_one(self) -> None:
+        g = wb.build_graph([way(STREET, *self.EAST), way(STREET, *self.NORTH)], 50.0)
+        # The north side of the street east of the crossing.
+        strip = block(5, 5, 95, 8)
+        self.assertAlmostEqual(wb.add_sidewalks(g, self.BLOCKS, LAT, 50.0, [strip]), 88, delta=10)
+        for i in self.flagged(g, "sidewalk"):
+            self.assertGreater(float(self.meters(g, i)[:, 0].min()), 0)
+            self.assertLess(float(self.meters(g, i)[:, 1].max()), 0)
+
+    def test_the_land_between_roads_is_the_blocks(self) -> None:
+        # A ring road, in two parts with a sliver between them.
+        halves = [shapely.box(0, 0, 100, 100).difference(shapely.box(10, 10, 90, 90)).intersection(half)
+                  for half in (shapely.box(0, 0, 50, 100), shapely.box(50.2, 0, 100, 100))]
+        inside, outside = sorted(nyc_curbs.blocks(np.array(halves, dtype=object)), key=lambda shape: shape.area)
+        self.assertAlmostEqual(inside.area, 6400, delta=10)
+        self.assertGreater(outside.area, 100_000)
 
     def test_a_median_has_no_sidewalk(self) -> None:
         g = wb.build_graph([way(STREET, *self.EAST)], 50.0)

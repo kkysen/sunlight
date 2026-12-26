@@ -35,6 +35,7 @@ uv run python measure.py $S/tiles                                          # raw
 and `build-stamp.json`.
 The build takes about 90 seconds;
 sampled while it was building the graph, it was using about 1.4 GB of memory.
+With New York's sidewalks ([below](#sidewalks-from-the-curbs)), it takes about 10 minutes.
 
 ### Caching
 
@@ -184,6 +185,23 @@ and whole pieces apart from the main network, are linked like corners to what's 
 
 In Philadelphia (2026-12-26), that adds 4,498 km of sidewalks,
 and takes the streets walked along their centerline, alleys aside, from 2,943 km to 425 km.
+
+New York has no such layer, so `nyc_curbs.py` makes one from the city's planimetric survey:
+the land left between its roads' outlines, which run along the curbs.
+Many streets there have no sidewalk, or only one,
+so with `--sidewalks`, a line is only kept within 1 m of a sidewalk the city surveyed.
+
+```sh
+S=../.scratch/nyc
+uv run python nyc_curbs.py $S/raw
+uv run python walk_build.py $S/osm/new-york-latest.osm.pbf $S/walk $S/debug --curbs $S/raw/curbs --sidewalks $S/raw/sidewalks
+```
+
+In New York (2026-12-26), that adds 1,300 km of sidewalks,
+and takes the streets walked along their centerline, alleys aside, from 2,011 km to 1,193 km.
+In a sample of what's left, about 5% has a surveyed sidewalk that the graph lacks;
+most of the rest has none on one side or both.
+The numbers in the rest of this document are from the 2026-11-28 build, before these sidewalks.
 
 ### Corner links
 
