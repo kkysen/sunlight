@@ -18,11 +18,11 @@ const LAND: Record<string, string> = {
   water: WATER,
 };
 
-/** The MTA's lines and stations (`pipeline/SUBWAY.md`), since OpenFreeMap has no tracks below zoom 14, and no line colors. */
+/** The lines and stations of New York's subway and PATH, and of SEPTA Metro and PATCO (`pipeline/SUBWAY.md`), since OpenFreeMap has no tracks below zoom 14, and no line colors. */
 export const SUBWAY = "subway";
 const RAIL = "#5b59aa";
 const STATION_COLOR = "#2b3440";
-/** Stations of other railways. The MTA's data has the subway's. */
+/** Stations of other railways. The `SUBWAY` source has its own. */
 const RAIL_STATION: FilterSpecification = [
   "all", ["==", ["get", "class"], "railway"], ["==", ["get", "subclass"], "station"],
 ];
@@ -245,7 +245,7 @@ export function walkingStyle(style: StyleSpecification, transit: boolean, subway
   const subway: GeoJSONSourceSpecification = {
     type: "geojson",
     data: subwayUrl,
-    attribution: '<a href="https://data.ny.gov/d/s692-irgq" target="_blank">Subway: MTA</a>',
+    attribution: '<a href="https://data.ny.gov/d/s692-irgq" target="_blank">NYC subway: MTA</a>',
   };
   return { ...style, sources: { ...style.sources, [SUBWAY]: subway }, layers };
 }

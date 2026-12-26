@@ -1,4 +1,4 @@
-"""Build the subway map (`src/subway.geojson`) from the MTA's open data, and OpenStreetMap's for PATH.
+"""Build the subway map (`src/subway.geojson`) from the MTA's open data, and OpenStreetMap's for PATH, SEPTA Metro, and PATCO.
 
 Lines of one color become one line, and colors that share a corridor share its path,
 each with a `slot` that the app turns into a sideways offset, so they're drawn side by side.
@@ -28,6 +28,13 @@ PATH_URL = "https://overpass-api.de/api/interpreter?" + urllib.parse.urlencode({
     "node[railway=station][network=PATH](40.6,-74.3,40.9,-73.9););out geom;",
 })
 
+# SEPTA's subways, trolleys, and Norristown line, and PATCO, with the stops they serve.
+PHILADELPHIA_URL = "https://overpass-api.de/api/interpreter?" + urllib.parse.urlencode({
+    "data": "[out:json][timeout:120];"
+    'relation[route~"^(subway|light_rail|tram)$"][network~"^(SEPTA|PATCO)$"](39.86,-75.29,40.14,-74.95)->.r;'
+    ".r out geom;node(r.r:stop);out;",
+})
+
 # "MTA Colors", https://data.ny.gov/d/3uhz-sej2, in the order that colors sharing a corridor are drawn.
 COLORS = {
     "ACE": "#0062CF",
@@ -44,7 +51,17 @@ COLORS = {
 STATEN_ISLAND = "#08179C"
 # One color for all of PATH, unlike any subway line's.
 PATH = "#4A6FA5"
-ORDER = [*dict.fromkeys(COLORS.values()), STATEN_ISLAND, PATH]
+# SEPTA Metro's lines by their letter, and PATCO, in the colors on their maps, as OpenStreetMap has them.
+PHILADELPHIA = {
+    "L": "#0097D6",
+    "B": "#F58220",
+    "T": "#6EA516",
+    "G": "#FFD700",
+    "D": "#DC2E6B",
+    "M": "#5F249F",
+    "PATCO": "#DB5450",
+}
+ORDER = [*dict.fromkeys(COLORS.values()), STATEN_ISLAND, PATH, *PHILADELPHIA.values()]
 
 # In meters.
 STEP = 10.0
@@ -52,6 +69,8 @@ SAME_CORRIDOR = 30.0
 MIN_SHARED = 300.0
 MIN_APART = 150.0
 TOLERANCE = 4.0
+# Platforms of one name this near each other are one station.
+SAME_STATION = 250.0
 
 type Coordinates = list[tuple[float, float]]
 
@@ -211,13 +230,15 @@ class Position(TypedDict):
 class Member(TypedDict):
     type: str
     role: str
+    ref: int
     geometry: NotRequired[list[Position]]
 
 
 class Element(TypedDict):
-    """A PATH station (a node) or service (a relation) from Overpass."""
+    """A station (a node) or service (a relation) from Overpass."""
 
     type: Literal["node", "relation"]
+    id: int
     tags: dict[str, str]
     lon: NotRequired[float]
     lat: NotRequired[float]
@@ -236,6 +257,57 @@ def download(url: str, path: Path) -> str:
 def fetch(url: str, path: Path) -> list[dict[str, object]]:
     features: list[dict[str, object]] = json.loads(download(url, path))["features"]
     return features
+
+
+def tracks_of(element: Element, to_meters: Transformer) -> list[LineString]:
+    """A service's tracks, joined end to end."""
+    # Platforms have a role, and tracks don't.
+    ways = [
+        LineString([to_meters.transform(p["lon"], p["lat"]) for p in member["geometry"]])
+        for member in element.get("members", [])
+        if member["type"] == "way" and member["role"] == "" and "geometry" in member
+    ]
+    if not ways:
+        return []
+    merged = linemerge(ways)
+    return list(getattr(merged, "geoms", [merged]))
+
+
+def stations_of(services: list[Element], stops: dict[int, Element], to_meters: Transformer) -> list[Feature]:
+    """One station for all the platforms of a name, with every service that stops there.
+
+    Leaves out the trolleys' stops on the street, which are on every other corner.
+    """
+    found: list[tuple[str, list[Element], set[str]]] = []
+    for service in services:
+        for member in service.get("members", []):
+            stop = stops.get(member["ref"]) if member["type"] == "node" and member["role"] == "stop" else None
+            if stop is None or "name" not in stop["tags"] or stop["tags"].get("railway") == "tram_stop":
+                continue
+            name = stop["tags"]["name"]
+            at = Point(to_meters.transform(stop["lon"], stop["lat"]))
+            for other, platforms, routes in found:
+                first = Point(to_meters.transform(platforms[0]["lon"], platforms[0]["lat"]))
+                if other.lower() == name.lower() and first.distance(at) < SAME_STATION:
+                    platforms.append(stop)
+                    routes.add(service["tags"]["ref"])
+                    break
+            else:
+                found.append((name, [stop], {service["tags"]["ref"]}))
+    return [
+        {
+            "type": "Feature",
+            "properties": {"name": name, "routes": " ".join(sorted(routes))},
+            "geometry": {
+                "type": "Point",
+                "coordinates": rounded((
+                    sum(stop["lon"] for stop in platforms) / len(platforms),
+                    sum(stop["lat"] for stop in platforms) / len(platforms),
+                )),
+            },
+        }
+        for name, platforms, routes in found
+    ]
 
 
 def main() -> None:
@@ -258,15 +330,17 @@ def main() -> None:
             tracks.append((color_of(str(properties["service"])), line))
     path_elements: list[Element] = json.loads(download(PATH_URL, args.raw / "path.json"))["elements"]
     for element in path_elements:
-        # Platforms have a role, and tracks don't.
-        ways = [
-            LineString([to_meters.transform(p["lon"], p["lat"]) for p in member["geometry"]])
-            for member in element.get("members", [])
-            if member["type"] == "way" and member["role"] == "" and "geometry" in member
-        ]
-        if ways:
-            merged = linemerge(ways)
-            tracks += [(PATH, line) for line in getattr(merged, "geoms", [merged])]
+        tracks += [(PATH, line) for line in tracks_of(element, to_meters)]
+    philadelphia: list[Element] = json.loads(download(PHILADELPHIA_URL, args.raw / "philadelphia.json"))["elements"]
+    services = [
+        element for element in philadelphia
+        # Detours that trolleys take when their tunnel is closed.
+        if element["type"] == "relation" and "diverted" not in element["tags"]["name"]
+    ]
+    for service in services:
+        ref = service["tags"]["ref"]
+        color = PHILADELPHIA[ref if ref == "PATCO" else ref[0]]
+        tracks += [(color, line) for line in tracks_of(service, to_meters)]
     # The longest first, so corridors are split as little as possible.
     tracks.sort(key=lambda track: (ORDER.index(track[0]), -track[1].length))
     edges: list[Edge] = []
@@ -293,6 +367,9 @@ def main() -> None:
                 "properties": {"name": element["tags"]["name"], "routes": "PATH"},
                 "geometry": {"type": "Point", "coordinates": rounded((element["lon"], element["lat"]))},
             })
+
+    stops = {element["id"]: element for element in philadelphia if element["type"] == "node"}
+    stations += stations_of(services, stops, to_meters)
 
     features = lines + stations
     body = ",\n".join(json.dumps(feature, separators=(",", ":"), ensure_ascii=False) for feature in features)

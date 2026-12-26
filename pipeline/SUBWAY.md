@@ -1,6 +1,6 @@
 # Subway map pipeline
 
-Turns the MTA's subway lines and stations, and PATH's, into `src/subway.geojson` (about 120 kB, 20 kB compressed),
+Turns the MTA's subway lines and stations, PATH's, SEPTA Metro's, and PATCO's, into `src/subway.geojson` (about 160 kB, 25 kB compressed),
 which the app draws when "Transit" is on, at every zoom.
 OpenFreeMap's tiles have no subway tracks below zoom 14, and no line colors at any zoom.
 The file is committed, since the subway rarely changes, and the service worker precaches it.
@@ -13,7 +13,7 @@ uv run python subway_build.py ../.scratch/subway ../src/subway.geojson   # about
 uv run python -m unittest subway_test
 ```
 
-Delete `lines.json`, `stations.json`, and `path.json` in `../.scratch/subway` first to download newer data.
+Delete `lines.json`, `stations.json`, `path.json`, and `philadelphia.json` in `../.scratch/subway` first to download newer data.
 
 ## Source
 
@@ -25,6 +25,11 @@ New York State Open Data, published by the MTA:
 
 PATH isn't in the MTA's data, so its tracks and stations come from OpenStreetMap, through the Overpass API.
 All its services are drawn in one color.
+
+Philadelphia's come from there too: SEPTA Metro's subways, trolleys, and Norristown line, and PATCO,
+in the colors OpenStreetMap gives them, one per letter.
+Trolleys' stops on the street are left out, as they're on every other corner,
+and so are the detours for when their tunnel is closed. Regional Rail isn't drawn, as New York's commuter rail isn't.
 
 The app already credits OpenStreetMap, and credits the MTA in the map's attribution while the layer is on.
 
