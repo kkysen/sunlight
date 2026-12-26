@@ -148,13 +148,6 @@ Deferred from reviews; none breaks anything today.
   For a single departure it's mostly reading the ground along each edge once and finding each building's and tree's own ground;
   for a window, it's following rays for the ground's own shadow when the sun is lower than ordinary slopes.
   Measure any fix with `perf stat -e instructions:u`, since wall time varies about 30% between runs, and more on a busy machine.
-- **Slower windows with trees:** a "Flexible by" window builds a tree index for every 10-minute slice,
-  so trees add about 190 ms to a 2-hour window in June (650 to 800 ms in all), most of it indexing.
-  Indexing the trees once per walk and only moving their shadows per slice
-  would change the order tree shade multiplies in along a segment,
-  and so the last bits of each departure's score.
-  This is deferred until the user decides whether changing the last bits of each departure's score is acceptable.
-  A low sun's long building shadows, not the trees, were what made windows in November slow.
 - **Sheds read twice:** the map (`src/shedLayer.ts`) and the route worker each fetch and parse
   the 1 MB `sheds.json`; the service worker serves the second fetch from its cache,
   so only parsing (10 to 20 ms) is repeated.

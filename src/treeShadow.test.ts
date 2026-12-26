@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { createProjection } from "./projection";
 import { TileCache } from "./tileSource";
-import { makePiece } from "./shadow";
+import { makePiece, shadowDirection } from "./shadow";
 import { treeShadowPiece, treeShadows } from "./treeShadow";
 import { decodeTreeTile, treesForArea, type Tree, type TreeData } from "./treeTiles";
 import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
@@ -85,15 +85,24 @@ describe("treeShadows", () => {
     }
   });
 
-  it("boxes each shadow, before making its polygon, as the polygon boxes", () => {
+  it("places each shadow in the frame along the shadows, as its polygon is", () => {
     const projection = createProjection(-73.98, 40.75);
     const tree: Tree = { lng: -73.9801, lat: 40.7502, radiusM: 5, baseM: 1, topM: 30, evergreen: true };
     for (const sun of [{ azimuthDeg: 180, altitudeDeg: 45 }, { azimuthDeg: 250, altitudeDeg: 3 }, { azimuthDeg: 95, altitudeDeg: 70 }]) {
       const [shadow] = treeShadows([tree], projection, sun, new Date("2026-06-15T17:00:00Z"), 100);
-      const box = shadow === undefined ? [] : [shadow.minX, shadow.minY, shadow.maxX, shadow.maxY];
-      const piece = shadow?.piece;
-      expect(box).toStrictEqual([piece?.minX, piece?.minY, piece?.maxX, piece?.maxY]);
-      expect(shadow?.piece).toBe(piece);
+      expect(shadow).toBeDefined();
+      if (shadow === undefined) {
+        continue;
+      }
+      const [ux, uy] = shadowDirection(sun);
+      const ring = shadow.piece.rings[0] ?? [];
+      const u = ring.map(([x, y]) => x * ux + y * uy);
+      const v = ring.map(([x, y]) => y * ux - x * uy);
+      expect(Math.min(...u)).toBeCloseTo(shadow.u - shadow.along, 9);
+      expect(Math.max(...u)).toBeCloseTo(shadow.u + shadow.along, 9);
+      expect(Math.min(...v)).toBeCloseTo(shadow.v - shadow.across, 9);
+      expect(Math.max(...v)).toBeCloseTo(shadow.v + shadow.across, 9);
+      expect(shadow.piece).toBe(shadow.piece);
     }
   });
 });

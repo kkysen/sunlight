@@ -1,6 +1,8 @@
 /**
  * `shadedFraction` as it was before it was sped up, kept to check the faster one against:
- * every result must be the same to the last bit, since routes are chosen by comparing sums of them.
+ * without trees every result must be the same to the last bit, since routes are chosen by comparing sums of them,
+ * and with trees the same but for rounding, since they are clipped another way.
+ * It tests every tree's polygon, without the index's grid of them, so it also checks that the grid's boxes leave none out.
  * Test-only.
  */
 import type { MetricPoint } from "./projection";
@@ -239,7 +241,7 @@ export function previousShadedFraction(segment: Segment, index: ShadowIndex): nu
     return 1;
   }
   const tree = index.tree;
-  if (tree === null && index.treeTree === null) {
+  if (tree === null && index.treeGrid === null) {
     return 0;
   }
   const a = index.projection.project(segment.from[0], segment.from[1]);
@@ -287,17 +289,14 @@ export function previousShadedFraction(segment: Segment, index: ShadowIndex): nu
       }
     }
   }
-  // In the order of `treeShadows`, not the R-tree's, so the product of their light comes out the same,
+  // In the order of `treeShadows`, so the product of their light comes out the same,
   // to the last bit, from an index over just some of the same trees in the same order
   // (as a route's slice indexes only the trees near the walks it allows).
-  const treeHits = index.treeTree === null
-    ? []
-    : index.treeTree.search(minX, minY, maxX, maxY).sort((p, q) => p - q);
   const treeIntervals: TreeInterval[] = [];
   let light = 1;
-  for (const hit of treeHits) {
-    const shadow = index.treeShadows[hit];
-    if (shadow === undefined) {
+  for (const shadow of index.treeShadows) {
+    const { piece } = shadow;
+    if (piece.maxX < minX || piece.minX > maxX || piece.maxY < minY || piece.minY > maxY) {
       continue;
     }
     if (degenerate) {

@@ -290,6 +290,21 @@ describe("tree crowns on terrain", () => {
     expect(shadeOf(index, above, above, towardSun)).toBe(0);
   });
 
+  it("finds a crown's shadow past where it would end on flat ground, on a slope falling away from the sun", () => {
+    const west = sun(270, 20);
+    const t = Math.tan((20 * Math.PI) / 180);
+    const tree = treeAt(0, 0);
+    // Falling 0.2 m per m along the shadows, so the crown's middle, 6 m up, lands 6 / (t - 0.2) m away.
+    const falling = new FormulaGround([[-100, 30], [100, -10]]);
+    const index = createShadowIndex([], west, {
+      reference: REF, trees: { trees: [tree], date: summer }, terrain: { ground: falling, floorM: -10 },
+    });
+    const under: MetricPoint = [6 / (t - 0.2), 0];
+    expect(under[0]).toBeGreaterThan(6 / t + Math.hypot(3, 3 / t) + 5);
+    expect(pointUnderCrown(under, falling.at(...under), crownOn(tree, falling), west, DEFAULT_MAX_SHADOW_LENGTH_M)).toBe(true);
+    expect(shadeOf(index, under, under, falling)).toBe(index.treeShadows[0]?.opacity);
+  });
+
   it("tests a tree on level ground by its flat shadow polygon, to the bit", () => {
     const next = random(2718);
     const trees = Array.from({ length: 12 }, () => treeAt((next() - 0.5) * 60, (next() - 0.5) * 60));

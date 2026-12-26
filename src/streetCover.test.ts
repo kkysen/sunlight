@@ -4,7 +4,7 @@ import { createProjection } from "./projection";
 import { edgeShadeFromIndexes, findRoute, routeBounds, sliceAt, type EdgeShade } from "./route";
 import { createShadowIndex } from "./shadowIndex";
 import { random } from "./shadowReference";
-import { StreetCover, usableEdges } from "./streetCover";
+import { projectEdges, StreetCover, usableEdges } from "./streetCover";
 import { addEdge, addNode, latToGrid, lngToGrid, metersPerUnit, type WalkGraph } from "./walkGraph";
 
 const projection = createProjection(-73.98, 40.75);
@@ -64,13 +64,14 @@ describe("StreetCover and usableEdges", () => {
     const bounds = routeBounds(graph, start, end, (shortest?.lengthM ?? 0) * 1.3);
     const usable = usableEdges(graph, bounds);
     expect(usable.edges.length).toBeLessThan(0.7 * graph.edgeA.length);
+    const points = projectEdges(graph, usable.edges, projection);
     const buildings = Array.from({ length: 300 }, () => randomBuilding(next));
     const reference = { lng: projection.refLng, lat: projection.refLat };
     for (const azimuthDeg of [35, 90, 170, 250, 331]) {
       const sun = { azimuthDeg, altitudeDeg: 20 };
       for (const slice of [0, 1]) {
         const during = (i: number): boolean => sliceAt(usable.earliestM[i] ?? 0) <= slice;
-        const cover = new StreetCover(graph, usable.edges, during, sun, projection);
+        const cover = new StreetCover(points, during, sun, projection);
         const kept = buildings.filter(({ box, building }) => cover.reaches(...box, building.heightM / Math.tan((20 * Math.PI) / 180)));
         expect(kept.length).toBeLessThan(0.8 * buildings.length);
         const all = createShadowIndex(buildings.map((b) => b.building), sun, { reference });

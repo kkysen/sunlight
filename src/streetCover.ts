@@ -47,6 +47,32 @@ export function usableEdges(graph: WalkGraph, bounds: RouteBounds): UsableEdges 
   return usable;
 }
 
+/** Edges' geometry in local meters, worked out once for the covers of every slice. */
+export interface EdgePoints {
+  /** `x, y` of every point, edge after edge. */
+  points: Float64Array;
+  /** Where each edge's points start in `points`, and where the last one's end. */
+  starts: Uint32Array;
+}
+
+export function projectEdges(graph: WalkGraph, edges: readonly number[], projection: LocalProjection): EdgePoints {
+  const starts = new Uint32Array(edges.length + 1);
+  edges.forEach((edge, i) => {
+    starts[i + 1] = (starts[i] as number) + (graph.edgeGeometry[edge]?.length ?? 0);
+  });
+  const points = new Float64Array(starts[edges.length] as number);
+  edges.forEach((edge, i) => {
+    const geometry = graph.edgeGeometry[edge] ?? [];
+    const start = starts[i] as number;
+    for (let p = 0; p + 1 < geometry.length; p += 2) {
+      const [x, y] = projection.project(gridToLng(geometry[p] as number), gridToLat(geometry[p + 1] as number));
+      points[start + p] = x;
+      points[start + p + 1] = y;
+    }
+  });
+  return { points, starts };
+}
+
 /**
  * The streets as seen along one sun's shadows: strips {@link STRIP_M} wide running along them,
  * each with how far along it the streets in it begin and end.
@@ -60,12 +86,12 @@ export class StreetCover {
   private readonly minU: Float64Array;
   private readonly maxU: Float64Array;
 
-  /** Covers those of `edges` that `include` (given the position in `edges`) keeps. */
+  /** Covers those of the edges that `include` (given the position in the list `projectEdges` was given) keeps. */
   constructor(
-    graph: WalkGraph,
-    edges: readonly number[],
+    { points, starts }: EdgePoints,
     include: (i: number) => boolean,
     sun: SunPosition,
+    /** The one the edges were projected with. */
     private readonly projection: LocalProjection,
   ) {
     [this.ux, this.uy] = shadowDirection(sun);
@@ -73,18 +99,20 @@ export class StreetCover {
     const spans: number[] = [];
     let minV = Infinity;
     let maxV = -Infinity;
-    for (let i = 0; i < edges.length; i++) {
+    for (let i = 0; i + 1 < starts.length; i++) {
       if (!include(i)) {
         continue;
       }
-      const geometry = graph.edgeGeometry[edges[i] as number] ?? [];
+      const start = starts[i] as number;
+      const end = starts[i + 1] as number;
       let previousU = NaN;
       let previousV = NaN;
-      for (let p = 0; p + 1 < geometry.length; p += 2) {
-        const [x, y] = projection.project(gridToLng(geometry[p] as number), gridToLat(geometry[p + 1] as number));
+      for (let p = start; p + 1 < end; p += 2) {
+        const x = points[p] as number;
+        const y = points[p + 1] as number;
         const u = x * this.ux + y * this.uy;
         const v = y * this.ux - x * this.uy;
-        if (p > 0) {
+        if (p > start) {
           spans.push(Math.min(u, previousU), Math.max(u, previousU), Math.min(v, previousV), Math.max(v, previousV));
         }
         minV = Math.min(minV, v);

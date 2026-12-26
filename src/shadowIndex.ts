@@ -1,4 +1,5 @@
 import Flatbush from "flatbush";
+import { BoxGrid } from "./boxGrid";
 import type { Building } from "./buildings";
 import { deckOutline, type Deck } from "./decks";
 import { buildingBaseReader, PROFILE_TOLERANCE_M } from "./ground";
@@ -25,7 +26,7 @@ import type { ShedPolygon } from "./sheds";
 import type { SunPosition } from "./sun";
 import { TerrainShadow } from "./terrainShadow";
 import type { Ground, GridBox, TerrainField } from "./terrainTiles";
-import { crownFound, crownInterval, treeShadows, type Crown, type TreeShadow } from "./treeShadow";
+import { crownFound, crownInterval, treeShadowInterval, treeShadows, type Crown, type TreeShadow } from "./treeShadow";
 import type { Tree } from "./treeTiles";
 import { latToGrid, lngToGrid } from "./walkGraph";
 
@@ -44,7 +45,7 @@ export interface ShadowIndex {
   readonly allShade: boolean;
   readonly projection: LocalProjection;
   readonly shadows: readonly BuildingShadow[];
-  /** Unit vector along the shadows, away from the sun: the first axis of the frame `tree` uses. */
+  /** Unit vector along the shadows, away from the sun: the first axis of the frame `tree` and `treeGrid` use. */
   readonly along: readonly [x: number, y: number];
   /**
    * Static R-tree over the shadows' bounding boxes in a frame turned to `along` (see `frameIndex`);
@@ -53,8 +54,8 @@ export interface ShadowIndex {
   readonly tree: Flatbush | null;
   /** Tree shadows, which block only part of the sun. */
   readonly treeShadows: readonly TreeShadow[];
-  /** Static R-tree over the tree shadows' bounding boxes; absent when there are none. */
-  readonly treeTree: Flatbush | null;
+  /** Grid over the tree shadows' bounding boxes in the same frame; absent when there are none. */
+  readonly treeGrid: BoxGrid | null;
   /** What queries with heights need, for an index made with `terrain` (see {@link ShadowIndexOptions}); else null. */
   readonly relief: Relief | null;
 }
@@ -156,16 +157,31 @@ function frameIndex(shadows: readonly BuildingShadow[], along: readonly [number,
   return index;
 }
 
-function boxIndex(boxes: ReadonlyArray<{ minX: number; minY: number; maxX: number; maxY: number }>): Flatbush | null {
-  if (boxes.length === 0) {
+/**
+ * Grid over the tree shadows' bounding boxes in the frame turned along the shadows:
+ * their flat polygons', or with `terrain`, everything the trees' `crowns` (in the same order) can shade.
+ */
+function treeIndex(
+  trees: readonly TreeShadow[],
+  along: readonly [number, number],
+  relief: { crowns: ReadonlyArray<Crown | null>; floorM: number; tanAltitude: number; maxShadowLengthM: number } | null,
+): BoxGrid | null {
+  if (trees.length === 0) {
     return null;
   }
-  const index = new Flatbush(boxes.length);
-  for (const box of boxes) {
-    index.add(box.minX, box.minY, box.maxX, box.maxY);
+  const boxes = new Float64Array(4 * trees.length);
+  for (let i = 0; i < trees.length; i++) {
+    const tree = trees[i] as TreeShadow;
+    boxes[4 * i] = tree.u - tree.along;
+    boxes[4 * i + 1] = tree.v - tree.across;
+    boxes[4 * i + 2] = tree.u + tree.along;
+    boxes[4 * i + 3] = tree.v + tree.across;
+    const crown = relief?.crowns[i] ?? null;
+    if (relief !== null && crown !== null) {
+      widenToCrown(boxes, 4 * i, crown, relief.floorM, along, relief.tanAltitude, relief.maxShadowLengthM);
+    }
   }
-  index.finish();
-  return index;
+  return new BoxGrid(boxes);
 }
 
 /** Index the shadows cast by `buildings` (and trees) for the given sun, for use with {@link shadedFraction}. */
@@ -179,7 +195,7 @@ export function createShadowIndex(
     ? createProjection(firstTree.lng, firstTree.lat)
     : projectionFor(buildings, options);
   if (!isSunUp(sun)) {
-    return { allShade: true, projection, shadows: [], along: [0, 1], tree: null, treeShadows: [], treeTree: null, relief: null };
+    return { allShade: true, projection, shadows: [], along: [0, 1], tree: null, treeShadows: [], treeGrid: null, relief: null };
   }
   const along = shadowDirection(sun);
   const terrain = options.terrain;
@@ -207,8 +223,7 @@ export function createShadowIndex(
       along,
       tree: frameIndex(shadows, along),
       treeShadows: trees,
-      // By the shadows' own boxes, so that no tree's polygon is made until a query reaches it.
-      treeTree: boxIndex(trees),
+      treeGrid: treeIndex(trees, along, null),
       relief: null,
     };
   }
@@ -221,10 +236,6 @@ export function createShadowIndex(
     }
     return crown;
   });
-  const crownBoxes = trees.map((shadow, i) => {
-    const crown = crowns[i] ?? null;
-    return crown === null ? shadow : crownBox(crown, shadow, terrain.floorM, along, tanAltitude, maxShadowLengthM);
-  });
   return {
     allShade: false,
     projection,
@@ -232,7 +243,7 @@ export function createShadowIndex(
     along,
     tree: frameIndex(shadows, along),
     treeShadows: trees,
-    treeTree: boxIndex(crownBoxes),
+    treeGrid: treeIndex(trees, along, { crowns, floorM: terrain.floorM, tanAltitude, maxShadowLengthM }),
     relief: {
       tanAltitude,
       maxShadowLengthM,
@@ -334,29 +345,29 @@ function crownOf(tree: Tree, ground: Ground, projection: LocalProjection): Crown
 }
 
 /**
- * A box around everything a crown can shade: its radius around the trunk swept along the shadows
- * as far as the top's ray falls to `floorM`, joined with the flat shadow's box.
+ * Widen the box at `at` in `boxes`, in the frame turned along the shadows, to everything a crown can shade:
+ * its radius around the trunk swept along the shadows as far as the top's ray falls to `floorM`.
  * Unlike a building's, it doesn't look for higher ground under the shadow to shorten it:
  * a route has several times more trees than buildings, and a crown's shadow is narrow,
  * so the lookups cost more than the extra queries the longer box lets through.
  */
-function crownBox(
+function widenToCrown(
+  boxes: Float64Array,
+  at: number,
   crown: Crown,
-  flat: TreeShadow,
   floorM: number,
-  [dx, dy]: readonly [number, number],
+  [ux, uy]: readonly [number, number],
   tanAltitude: number,
   maxShadowLengthM: number,
-): { minX: number; minY: number; maxX: number; maxY: number } {
+): void {
   const { x, y, radiusM } = crown;
-  const trunk = { minX: x - radiusM, minY: y - radiusM, maxX: x + radiusM, maxY: y + radiusM };
+  const u = x * ux + y * uy;
+  const v = y * ux - x * uy;
   const lengthM = Math.max(0, Math.min(maxShadowLengthM, (crown.topM - floorM) / tanAltitude));
-  return {
-    minX: Math.min(flat.minX, trunk.minX + Math.min(0, lengthM * dx)),
-    minY: Math.min(flat.minY, trunk.minY + Math.min(0, lengthM * dy)),
-    maxX: Math.max(flat.maxX, trunk.maxX + Math.max(0, lengthM * dx)),
-    maxY: Math.max(flat.maxY, trunk.maxY + Math.max(0, lengthM * dy)),
-  };
+  boxes[at] = Math.min(boxes[at] as number, u - radiusM);
+  boxes[at + 1] = Math.min(boxes[at + 1] as number, v - radiusM);
+  boxes[at + 2] = Math.max(boxes[at + 2] as number, u + radiusM + lengthM);
+  boxes[at + 3] = Math.max(boxes[at + 3] as number, v + radiusM);
 }
 
 /** Smallest gap between consecutive crossings that is worth testing, as a segment fraction. */
@@ -874,7 +885,7 @@ function shadowOf(index: ShadowIndex, footprint: ShadowPiece): BuildingShadow | 
 
 /** Whether an index has no shadow of any kind, so every stretch is in the sun. */
 export function castsNothing(index: ShadowIndex): boolean {
-  return index.tree === null && index.treeTree === null && (index.relief?.ground ?? null) === null;
+  return index.tree === null && index.treeGrid === null && (index.relief?.ground ?? null) === null;
 }
 
 /** Whether the intervals, which it merges, cover all of `[0, 1]`. */
@@ -994,7 +1005,7 @@ export function shadedFraction(segment: Segment, index: ShadowIndex, zFrom = NaN
  * buildings and trees on known ground then shade it in 3D (see {@link wallIntervals} and `crownInterval`),
  * and so does the terrain itself, with a `caster` (see {@link TerrainShadow}).
  * Without them (or `NaN`), every shadow is flat, as is any of a building or tree whose own ground isn't known.
- * A tree whose ground is exactly that of both ends is tested by its flat shadow polygon too,
+ * A tree whose ground is exactly that of both ends is tested by its flat shadow polygon too (see `treeShadowInterval`),
  * so on level ground the result is the same as on an index without terrain.
  * `blocker`, when given, is tried before anything else, and set to the building that completes the segment's shade:
  * it only saves time, never changes the result.
@@ -1070,15 +1081,22 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
       return 1;
     }
   }
-  // In the order of `treeShadows`, not the R-tree's, so the product of their light comes out the same,
+  // In the order of `treeShadows`, not the grid's cells', so the product of their light comes out the same,
   // to the last bit, from an index over just some of the same trees in the same order
   // (as a route's slice indexes only the trees near the walks it allows).
-  hitCount = 0;
-  index.treeTree?.search(minX, minY, maxX, maxY, collectHit);
-  const treeHits = hitBuffer.subarray(0, hitCount).sort();
+  const { treeGrid } = index;
+  const treeCount = treeGrid === null ? 0 : treeGrid.search(
+    Math.min(au, bu) - CLEARANCE_M,
+    Math.min(av, bv) - CLEARANCE_M,
+    Math.max(au, bu) + CLEARANCE_M,
+    Math.max(av, bv) + CLEARANCE_M,
+  );
+  // Read after the search, which may replace it.
+  const treeHits = treeGrid?.hits;
   treeFound.count = 0;
   let light = 1;
-  for (const hit of treeHits) {
+  for (let h = 0; h < treeCount; h++) {
+    const hit = treeHits?.[h] as number;
     const shadow = index.treeShadows[hit];
     if (shadow === undefined) {
       continue;
@@ -1086,27 +1104,17 @@ export function shadedFractionBetween(a: MetricPoint, b: MetricPoint, index: Sha
     const crown = relief === null ? null : relief.crowns[hit] ?? null;
     // A point has one ground: `zA`.
     const zEnd = degenerate ? zA : zB;
-    if (relief !== null && crown !== null && !(zA === crown.groundM && zEnd === crown.groundM)) {
-      if (crownInterval(ax, ay, bx, by, zA, zEnd, crown, ux, uy, relief.tanAltitude, relief.maxShadowLengthM)) {
-        if (degenerate) {
-          light *= 1 - shadow.opacity;
-        } else if (crownFound.hi - crownFound.lo > MIN_PARAMETER_GAP) {
-          treeFound.opacities[treeFound.count] = shadow.opacity;
-          addInterval(treeFound, crownFound.lo, crownFound.hi);
-        }
-      }
+    const found = relief !== null && crown !== null && !(zA === crown.groundM && zEnd === crown.groundM)
+      ? crownInterval(ax, ay, bx, by, zA, zEnd, crown, ux, uy, relief.tanAltitude, relief.maxShadowLengthM)
+      : treeShadowInterval(au, av, bu, bv, shadow);
+    if (!found) {
       continue;
     }
     if (degenerate) {
-      if (insideRings(ax, ay, shadow.piece.rings)) {
-        light *= 1 - shadow.opacity;
-      }
-    } else {
-      const first = treeFound.count;
-      pieceIntervals(ax, ay, bx, by, shadow.piece, treeFound);
-      for (let i = first; i < treeFound.count; i++) {
-        treeFound.opacities[i] = shadow.opacity;
-      }
+      light *= 1 - shadow.opacity;
+    } else if (crownFound.hi - crownFound.lo > MIN_PARAMETER_GAP) {
+      treeFound.opacities[treeFound.count] = shadow.opacity;
+      addInterval(treeFound, crownFound.lo, crownFound.hi);
     }
   }
   if (degenerate) {

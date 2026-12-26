@@ -40,6 +40,37 @@ function expectSame(index: ShadowIndex, segments: ReadonlyArray<[MetricPoint, Me
   }
 }
 
+/** The largest difference rounding makes in a segment's shade. */
+const ROUNDING = 1e-9;
+
+/**
+ * Expect `shadedFraction` to match the previous one but for rounding on every segment, for an index with trees.
+ * Along a polygon's edge, or at a point on it, rounding decides whether the segment is inside,
+ * so there the shade must be within what the previous one gives for the segment moved a hair to each side.
+ * Returns how many segments matched without that.
+ */
+function expectClose(index: ShadowIndex, segments: ReadonlyArray<[MetricPoint, MetricPoint]>, name: string): number {
+  let matched = 0;
+  for (const [a, b] of segments) {
+    const got = shadedFraction(segment(a, b), index);
+    const want = previousShadedFraction(segment(a, b), index);
+    if (Math.abs(got - want) <= ROUNDING) {
+      matched++;
+      continue;
+    }
+    const moved = [0, 1, 2, 3, 4, 5, 6, 7].map((i) => {
+      const dx = 1e-5 * Math.cos((i * Math.PI) / 4 + 0.1);
+      const dy = 1e-5 * Math.sin((i * Math.PI) / 4 + 0.1);
+      return previousShadedFraction(segment([a[0] + dx, a[1] + dy], [b[0] + dx, b[1] + dy]), index);
+    });
+    // Moving the segment 1e-5 m moves where it crosses each edge a little too.
+    const slack = 1e-4;
+    expect(got, `${name}: ${JSON.stringify([a, b])}`).toBeGreaterThanOrEqual(Math.min(want, ...moved) - slack);
+    expect(got, `${name}: ${JSON.stringify([a, b])}`).toBeLessThanOrEqual(Math.max(want, ...moved) + slack);
+  }
+  return matched;
+}
+
 /** Segments between pairs of the points, and from each point to itself. */
 function segmentsBetween(points: readonly MetricPoint[], next: () => number, count: number): Array<[MetricPoint, MetricPoint]> {
   const pick = (): MetricPoint => points[Math.floor(next() * points.length)] ?? [0, 0];
@@ -56,7 +87,7 @@ const treeAt = ([x, y]: MetricPoint, evergreen: boolean): Tree => {
   return { lng, lat, radiusM: 3, baseM: 2, topM: 8, evergreen };
 };
 
-describe("shadedFraction matches its previous implementation to the bit", () => {
+describe("shadedFraction matches its previous implementation, to the bit without trees", () => {
   const summer = new Date("2026-07-01T12:00:00-04:00");
   const winter = new Date("2026-12-15T12:00:00-05:00");
   // Partly in leaf, so evergreen and deciduous trees block shares whose products depend on their order.
@@ -109,16 +140,49 @@ describe("shadedFraction matches its previous implementation to the bit", () => 
     for (const date of [summer, winter, spring]) {
       for (const sun of SUNS) {
         const index = createShadowIndex(buildings, sun, { reference: REF, trees: { trees, date } });
-        expectSame(index, [[[-10, 5], [170, 5]], [[-10, 0], [170, 0]], [[50, 30], [50, 30]], [[40, 20], [60, 40]], [[40, 35], [170, 35]]], "rows");
-        expectSame(index, segmentsBetween(piecePoints(index), next, 300), `trees ${JSON.stringify(sun)}`);
+        expectClose(index, [[[-10, 5], [170, 5]], [[-10, 0], [170, 0]], [[50, 30], [50, 30]], [[40, 20], [60, 40]], [[40, 35], [170, 35]]], "rows");
+        expectClose(index, segmentsBetween(piecePoints(index), next, 300), `trees ${JSON.stringify(sun)}`);
         const coordinate = (): number => (next() - 0.3) * 200;
-        expectSame(
+        const matched = expectClose(
           index,
           Array.from({ length: 200 }, (): [MetricPoint, MetricPoint] => [[coordinate(), coordinate() / 4], [coordinate(), coordinate() / 4]]),
           `trees random ${JSON.stringify(sun)}`,
         );
+        expect(matched).toBe(200);
       }
     }
+  });
+
+  it("on random segments under random trees and suns, down to the horizon", () => {
+    const next = random(662607);
+    let partial = 0;
+    for (let round = 0; round < 60; round++) {
+      const sun = { azimuthDeg: next() * 360, altitudeDeg: round % 3 === 0 ? 0.2 + next() * 5 : 5 + next() * 70 };
+      const trees = Array.from({ length: 150 }, (): Tree => {
+        const [lng, lat] = projection.unproject((next() - 0.5) * 400, (next() - 0.5) * 400);
+        const baseM = next() * 6;
+        // Some with crowns of no width or no height.
+        const radiusM = next() < 0.05 ? 0 : 0.5 + next() * 9;
+        return { lng, lat, radiusM, baseM, topM: baseM + (next() < 0.05 ? 0 : next() * 25) + 0.1, evergreen: next() < 0.3 };
+      });
+      const buildings = [rectangle(-40, -40, -20, -10, 25), rectangle(30, 10, 60, 30, 60)];
+      const index = createShadowIndex(buildings, sun, {
+        reference: REF, maxShadowLengthM: 1000, trees: { trees, date: [summer, winter, spring][round % 3] ?? summer },
+      });
+      const coordinate = (): number => (next() - 0.5) * 500;
+      const segments = Array.from({ length: 300 }, (_, k): [MetricPoint, MetricPoint] => {
+        const a: MetricPoint = [coordinate(), coordinate()];
+        // Points, stretches as short as a street's, and long ones.
+        const lengthM = k % 5 === 0 ? 0 : k % 5 === 1 ? 400 : 30;
+        return [a, [a[0] + (next() - 0.5) * lengthM, a[1] + (next() - 0.5) * lengthM]];
+      });
+      expect(expectClose(index, segments, JSON.stringify(sun))).toBe(segments.length);
+      partial += segments.filter(([a, b]) => {
+        const shade = shadedFractionBetween(a, b, index);
+        return shade > 0 && shade < 1;
+      }).length;
+    }
+    expect(partial).toBeGreaterThan(3000);
   });
 
   it("with only trees, only buildings, and the sun down", () => {
@@ -131,7 +195,12 @@ describe("shadedFraction matches its previous implementation to the bit", () => 
         { reference: REF },
       ]) {
         const index = createShadowIndex(options.trees === undefined ? [cube] : [], sun, options);
-        expectSame(index, segmentsBetween(piecePoints(index).concat([[0, 0], [20, 20]]), next, 200), "sparse");
+        const segments = segmentsBetween(piecePoints(index).concat([[0, 0], [20, 20]]), next, 200);
+        if (options.trees === undefined) {
+          expectSame(index, segments, "sparse");
+        } else {
+          expectClose(index, segments, "sparse");
+        }
       }
     }
   });

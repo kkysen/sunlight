@@ -4,6 +4,7 @@ import {
   convexWinding,
   DEFAULT_MAX_SHADOW_LENGTH_M,
   isSunUp,
+  makePiece,
   shadowDirection,
   type MetricRing,
   type ShadowPiece,
@@ -36,14 +37,20 @@ export const EQUAL_AREA = Math.sqrt((2 * Math.PI) / (SIDES * Math.sin((2 * Math.
 const COS = Array.from({ length: SIDES }, (_, i) => Math.cos((2 * Math.PI * i) / SIDES));
 const SIN = Array.from({ length: SIDES }, (_, i) => Math.sin((2 * Math.PI * i) / SIDES));
 
-/** A tree's shadow and the share of direct sun it blocks, with the shadow's box. */
+/**
+ * A tree's shadow and the share of direct sun it blocks.
+ * The polygon's place is given in the frame turned along the shadows:
+ * `u` meters along them (away from the sun) and `v` across, a quarter turn left.
+ */
 export interface TreeShadow {
   readonly piece: ShadowPiece;
   readonly opacity: number;
-  readonly minX: number;
-  readonly minY: number;
-  readonly maxX: number;
-  readonly maxY: number;
+  /** The polygon's center in that frame. */
+  readonly u: number;
+  readonly v: number;
+  /** The polygon's half-axes. It has a corner at each end of both, so its box in that frame is exactly this far from the center. */
+  readonly along: number;
+  readonly across: number;
 }
 
 /**
@@ -91,14 +98,11 @@ function castTreeShadow(tree: Tree, projection: LocalProjection, sun: TreeSun, m
 
 /**
  * A tree's shadow whose polygon is made only once its piece is first asked for:
- * a route plan's segments come near well under half the trees of most of its slices.
- * Its box is worked out from the same corners the polygon has, so it comes out the same to the bit.
+ * routing never needs it (see {@link treeShadowInterval}), only drawing does.
  */
 class CastTreeShadow implements TreeShadow {
-  readonly minX: number;
-  readonly minY: number;
-  readonly maxX: number;
-  readonly maxY: number;
+  readonly u: number;
+  readonly v: number;
   /** The polygon, once made. */
   private made: ShadowPiece | null = null;
 
@@ -110,56 +114,86 @@ class CastTreeShadow implements TreeShadow {
     /** Unit vector along the shadows. */
     private readonly ux: number,
     private readonly uy: number,
-    /** Half-axes of the polygon, along and across the shadows. */
-    private readonly along: number,
-    private readonly across: number,
+    readonly along: number,
+    readonly across: number,
   ) {
-    let minX = Infinity;
-    let minY = Infinity;
-    let maxX = -Infinity;
-    let maxY = -Infinity;
-    for (let i = 0; i < SIDES; i++) {
-      const px = cornerX(cx, ux, uy, along, across, i);
-      const py = cornerY(cy, ux, uy, along, across, i);
-      minX = Math.min(minX, px);
-      minY = Math.min(minY, py);
-      maxX = Math.max(maxX, px);
-      maxY = Math.max(maxY, py);
-    }
-    this.minX = minX;
-    this.minY = minY;
-    this.maxX = maxX;
-    this.maxY = maxY;
+    this.u = cx * ux + cy * uy;
+    this.v = cy * ux - cx * uy;
   }
 
-  /** The polygon, counterclockwise, boxed as `makePiece` boxes it. */
+  /** The polygon, counterclockwise: its corners run along the shadows, then across them rotated a quarter turn left. */
   get piece(): ShadowPiece {
     if (this.made === null) {
       const { cx, cy, ux, uy, along, across } = this;
       const ring: MetricRing = [];
       for (let i = 0; i < SIDES; i++) {
-        ring.push([cornerX(cx, ux, uy, along, across, i), cornerY(cy, ux, uy, along, across, i)]);
+        const du = along * (COS[i] ?? 0);
+        const dv = across * (SIN[i] ?? 0);
+        ring.push([cx + du * ux - dv * uy, cy + du * uy + dv * ux]);
       }
-      const rings = [ring];
-      const { minX, minY, maxX, maxY } = this;
       // Counterclockwise, with an area of three times `along * across`.
-      const convex = convexWinding(3 * along * across);
-      this.made = convex === undefined ? { rings, minX, minY, maxX, maxY } : { rings, minX, minY, maxX, maxY, convex };
+      this.made = makePiece([ring], convexWinding(3 * along * across));
     }
     return this.made;
   }
 }
 
 /**
- * The polygon's `i`th corner, east and north: counterclockwise, along the shadows,
- * then across them rotated a quarter turn left.
+ * Unit normals of the regular polygon's sides, one of each opposite pair, as `x, y` after `x, y`,
+ * those across the shadows first: a low sun's shadow is long, so a stretch that misses it mostly passes beside it.
  */
-function cornerX(cx: number, ux: number, uy: number, along: number, across: number, i: number): number {
-  return cx + along * (COS[i] ?? 0) * ux - across * (SIN[i] ?? 0) * uy;
-}
+const NORMALS = Float64Array.from([2, 3, 1, 4, 0, 5].flatMap((i) => {
+  const angle = (2 * Math.PI * (i + 0.5)) / SIDES;
+  return [Math.cos(angle), Math.sin(angle)];
+}));
+/** Distance from the center of the regular polygon, with corners at distance 1, to its sides. */
+const APOTHEM = Math.cos(Math.PI / SIDES);
 
-function cornerY(cy: number, ux: number, uy: number, along: number, across: number, i: number): number {
-  return cy + along * (COS[i] ?? 0) * uy + across * (SIN[i] ?? 0) * ux;
+/**
+ * Whether the stretch from `(au, av)` to `(bu, bv)`, in the frame of {@link TreeShadow}, is in a tree's shadow polygon, and where:
+ * the part of it, as fractions `[lo, hi]` of its length, into {@link crownFound}. A point gets all of `[0, 1]`.
+ * Scaled by its half-axes, the polygon is the same regular one for every tree and sun:
+ * the points within {@link APOTHEM} of the center along each of its sides' normals.
+ * So the stretch is clipped to one band per pair of opposite sides, without making the polygon.
+ */
+export function treeShadowInterval(au: number, av: number, bu: number, bv: number, shadow: TreeShadow): boolean {
+  const { along, across } = shadow;
+  // A crown of no width casts no shadow.
+  if (!(across > 0)) {
+    return false;
+  }
+  const ax = (au - shadow.u) / along;
+  const ay = (av - shadow.v) / across;
+  const bx = (bu - shadow.u) / along;
+  const by = (bv - shadow.v) / across;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < NORMALS.length; i += 2) {
+    const nx = NORMALS[i] as number;
+    const ny = NORMALS[i + 1] as number;
+    const a = ax * nx + ay * ny;
+    const b = bx * nx + by * ny;
+    if ((a > APOTHEM && b > APOTHEM) || (a < -APOTHEM && b < -APOTHEM)) {
+      return false;
+    }
+    // An end outside the band leaves it through the side it is beyond; the other end is not beyond that side, so `a !== b`.
+    if (a > APOTHEM) {
+      lo = Math.max(lo, (a - APOTHEM) / (a - b));
+    } else if (a < -APOTHEM) {
+      lo = Math.max(lo, (a + APOTHEM) / (a - b));
+    }
+    if (b > APOTHEM) {
+      hi = Math.min(hi, (a - APOTHEM) / (a - b));
+    } else if (b < -APOTHEM) {
+      hi = Math.min(hi, (a + APOTHEM) / (a - b));
+    }
+    if (lo > hi) {
+      return false;
+    }
+  }
+  crownFound.lo = lo;
+  crownFound.hi = hi;
+  return true;
 }
 
 /** Every tree's shadow with its opacity on `date`, or an empty list with the sun down. */
@@ -259,7 +293,7 @@ function convexNonpositive(q2: number, q1: number, q0: number, out: { lo: number
 /** Scratch space for {@link crownInterval}. */
 const root = { lo: 0, hi: 0 };
 
-/** The interval {@link crownInterval} found, when it returns true. */
+/** The interval {@link crownInterval} or {@link treeShadowInterval} found, when it returns true. */
 export const crownFound = { lo: 0, hi: 0 };
 
 /**

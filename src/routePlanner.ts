@@ -21,7 +21,7 @@ import { bridgeChainNodes, buildingBases, treeBases, walkGroundFor, type WalkGro
 import { isSunUp, type FootprintCache } from "./shadow";
 import { createShadowIndex, type IndexTerrain, type ShadowIndex } from "./shadowIndex";
 import { MAX_DRAWN_SHADOW_M } from "./shadowProtocol";
-import { StreetCover, usableEdges } from "./streetCover";
+import { projectEdges, StreetCover, usableEdges } from "./streetCover";
 import { sunPosition, type SunPosition } from "./sun";
 import { GROUND_FLOOR_M, TerrainField, type DecodedTerrainTile, type TerrainData } from "./terrainTiles";
 import {
@@ -432,6 +432,7 @@ export async function planRoute(
   // Only the streets that a route within the detour can use need shade.
   const bounds = routeBounds(graph, ends.start, ends.end, shortest.lengthM * (1 + detour));
   const usable = usableEdges(graph, bounds);
+  const usablePoints = projectEdges(graph, usable.edges, projection);
   const shadeArea = edgeArea(graph, usable.edges) ?? area;
   // The next plan tries these again. If they load, its decks are another object, so it uses nothing kept from this plan.
   failedTiles += foundDecks?.failedTiles ?? 0;
@@ -441,7 +442,7 @@ export async function planRoute(
     // The first departure has walked farthest by then; it stays in its last slice from then on.
     const include = (i: number): boolean =>
       slice >= slices - 1 || sliceAt(usable.earliestM[i] as number, sliceM) <= slice;
-    return new StreetCover(graph, usable.edges, include, sunAt(slice), projection);
+    return new StreetCover(usablePoints, include, sunAt(slice), projection);
   };
   /** The building and tree shadows of one slice, and the sheds. */
   const shadowIndex = async (data: BuildingSource, slice: number): Promise<ShadowIndex> => {

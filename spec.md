@@ -128,7 +128,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
   with one shadow index per 10 minutes of walking (at most 12).
   Each index has every building whose shadow (up to 1000 m) may reach an edge that a route within the detour can have got to by then
-  (`StreetCover` and `usableEdges` in `src/streetCover.ts`, by strips 16 m wide along the shadows),
+  (`StreetCover` and `usableEdges` in `src/streetCover.ts`, by strips 16 m wide along the shadows, from edges projected once per plan),
   and likewise every tree (from `data/trees/`, when it loads).
   A stretch in a building's shadow counts as fully shaded;
   elsewhere, a stretch under trees counts as the share of sun they block together on that date,
@@ -306,8 +306,10 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   boxed in a frame turned along the shadows, so a low sun's long shadows on a diagonal stay narrow,
   and `shadedFraction(segment, index)` gives the exact fraction of a segment in shadow.
   A segment inside a building footprint counts as shaded (arcades, passages), unless the path is known to pass over the roof (see `HEADROOM_M` under "Decks").
-  With trees, the index also holds each tree's shadow and opacity in a second `flatbush`,
+  With trees, the index also holds each tree's shadow and opacity, with their boxes in the same frame in a grid (`BoxGrid` in `src/boxGrid.ts`),
   and tree-shaded stretches outside building shadows count by their opacity.
+  A segment is clipped to a tree's flat shadow without making its 12-sided polygon:
+  scaled by its half-axes, that is the same regular polygon for every tree and sun, so six pairs of parallel sides are enough (`treeShadowInterval`).
 - **Blockers** (`Blocker` in `src/shadowIndex.ts`): a building that shaded all of an edge is tried first the next time that edge is asked for,
   since the sun moves only about 2.5 degrees in 10 minutes, and first for the next edge, which is usually beside it.
   When it still shades the whole stretch, the shade is 1 without a search.
