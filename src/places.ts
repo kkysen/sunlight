@@ -1,6 +1,6 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Position } from "geojson";
-import { STREET_NAMES } from "./basemap";
+import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import type { Point } from "./routeMap";
 
@@ -48,6 +48,10 @@ export function nearbyName(map: MapLibreMap, point: Point, fallback: string): st
   }
   const { x, y } = map.project(point);
   const labels = map.queryRenderedFeatures([[x - 5, y - 5], [x + 5, y + 5]]);
+  const station = labels.find((f) => f.source === SUBWAY && nameOf(f.properties));
+  if (station) {
+    return nameOf(station.properties);
+  }
   for (const source of ["poi", "park", "place"]) {
     const label = labels.find((f) => f.sourceLayer === source && nameOf(f.properties));
     if (label) {

@@ -1,0 +1,64 @@
+"""Tests of merging subway lines: `uv run python -m unittest subway_test`."""
+
+import unittest
+
+from shapely.geometry import LineString
+
+from subway_build import Coordinates, Edge, add_line, color_of, line_features, near, resample
+
+BLUE = color_of("A")
+ORANGE = color_of("F")
+GREEN = color_of("4")
+
+
+def line(*points: tuple[float, float]) -> Coordinates:
+    return resample(LineString(points))
+
+
+def network(*lines: tuple[Coordinates, str]) -> list[Edge]:
+    edges: list[Edge] = []
+    for points, color in lines:
+        edges = add_line(edges, points, color)
+    return edges
+
+
+class AddLineTest(unittest.TestCase):
+    def assert_drawn(self, edges: list[Edge], points: Coordinates, color: str) -> None:
+        self.assertTrue(all(near(points, [edge.points for edge in edges if color in edge.colors])))
+
+    def test_services_of_one_color_are_drawn_once(self) -> None:
+        edges = network((line((0, 0), (0, 5000)), BLUE), (line((10, 0), (10, 5000)), BLUE))
+        self.assertEqual([edge.colors for edge in edges], [{BLUE}])
+
+    def test_colors_share_a_corridor_and_split_where_they_part(self) -> None:
+        trunk = line((0, 0), (0, 4000))
+        branch = line((10, 0), (10, 2000), (2000, 2000))
+        edges = network((trunk, BLUE), (branch, ORANGE))
+        self.assertEqual(sorted(len(edge.colors) for edge in edges), [1, 1, 2])
+        self.assert_drawn(edges, trunk, BLUE)
+        self.assert_drawn(edges, branch, ORANGE)
+
+    def test_a_crossing_isnt_shared(self) -> None:
+        edges = network((line((0, -2000), (0, 2000)), BLUE), (line((-2000, 0), (2000, 0)), ORANGE))
+        self.assertEqual([edge.colors for edge in edges], [{BLUE}, {ORANGE}])
+
+    def test_following_two_corridors_briefly_leaves_no_gap(self) -> None:
+        along = line((0, 0), (0, 400))
+        edges = network(
+            (line((-2000, 0), (0, 0), (0, 200), (-2000, 200)), BLUE),
+            (line((2000, 210), (0, 210), (0, 400), (2000, 400)), ORANGE),
+            (along, GREEN),
+        )
+        self.assert_drawn(edges, along, GREEN)
+
+
+class LineFeaturesTest(unittest.TestCase):
+    def test_colors_keep_their_sides_whichever_way_the_path_was_drawn(self) -> None:
+        for points in ([(0.0, 0.0), (0.0, 1000.0)], [(0.0, 1000.0), (0.0, 0.0)]):
+            features = line_features([Edge(points, {ORANGE, BLUE})], lambda x, y: (x, y))
+            self.assertEqual([f["properties"] for f in features], [{"color": BLUE, "slot": -0.5}, {"color": ORANGE, "slot": 0.5}])
+            self.assertEqual(features[0]["geometry"]["coordinates"], [(0, 0), (0, 1000)])
+
+
+if __name__ == "__main__":
+    unittest.main()

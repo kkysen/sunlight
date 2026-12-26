@@ -1,4 +1,6 @@
-import type { FilterSpecification, LayerSpecification, StyleSpecification } from "maplibre-gl";
+import type {
+  ExpressionSpecification, FilterSpecification, GeoJSONSourceSpecification, LayerSpecification, StyleSpecification, SymbolLayerSpecification,
+} from "maplibre-gl";
 
 /** Keep the street surface light enough to read the cast shadows, even in Midtown. */
 const WATER = "#a8d9e9";
@@ -16,39 +18,70 @@ const LAND: Record<string, string> = {
   water: WATER,
 };
 
-/** The subway in OpenFreeMap is physical track, with no service IDs or line colors. */
+/** The MTA's lines and stations (`pipeline/SUBWAY.md`), since OpenFreeMap has no tracks below zoom 14, and no line colors. */
+export const SUBWAY = "subway";
 const RAIL = "#5b59aa";
-const STATION: FilterSpecification = [
-  "all", ["==", ["get", "class"], "railway"], ["in", ["get", "subclass"], ["literal", ["subway", "station"]]],
+const STATION_COLOR = "#2b3440";
+/** Stations of other railways. The MTA's data has the subway's. */
+const RAIL_STATION: FilterSpecification = [
+  "all", ["==", ["get", "class"], "railway"], ["==", ["get", "subclass"], "station"],
 ];
 const POI = { source: "openmaptiles", "source-layer": "poi" };
+const STATION_NAMES = {
+  "text-font": ["Noto Sans Bold"],
+  "text-size": ["interpolate", ["linear"], ["zoom"], 13, 10, 16, 12],
+  "text-max-width": 10,
+  // Several platforms at an interchange can share a name. Let nearby copies collide.
+  "text-anchor": "bottom",
+  "text-offset": [0, -0.78],
+  "text-padding": 6,
+} satisfies SymbolLayerSpecification["layout"];
+
+/** Colors that share a corridor run side by side, each `slot` one line's width from the next. */
+const LINE_WIDTHS: Array<[zoom: number, width: number]> = [[9, 1.3], [12, 2.4], [14, 3], [17, 4], [20, 6]];
 
 const transitLayers: LayerSpecification[] = [
   {
-    id: "subway-track",
+    id: "subway-line",
     type: "line",
-    source: "openmaptiles",
-    "source-layer": "transportation",
-    minzoom: 14,
-    filter: ["all", ["==", ["get", "subclass"], "subway"], ["!", ["has", "service"]]],
+    source: SUBWAY,
+    filter: ["has", "color"],
     layout: { "line-join": "round", "line-cap": "round" },
     paint: {
-      "line-color": RAIL,
-      "line-width": ["interpolate", ["linear"], ["zoom"], 14, 2, 17, 3, 20, 5],
-      "line-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0.5, 16, 0.35, 19, 0.22],
+      "line-color": ["get", "color"],
+      "line-width": ["interpolate", ["linear"], ["zoom"], ...LINE_WIDTHS.flat()] as ExpressionSpecification,
+      "line-offset": [
+        "interpolate", ["linear"], ["zoom"],
+        ...LINE_WIDTHS.flatMap(([zoom, width]) => [zoom, ["*", ["get", "slot"], width]]),
+      ] as ExpressionSpecification,
+      // Fade at walking scale, where the shadows and the walk's own colors matter more.
+      "line-opacity": ["interpolate", ["linear"], ["zoom"], 13, 0.9, 15, 0.5, 17, 0.35],
     },
   },
   {
-    id: "station-dot",
+    id: "rail-station-dot",
     type: "circle",
     ...POI,
     minzoom: 12,
-    filter: STATION,
+    filter: RAIL_STATION,
     paint: {
       "circle-color": "#fff",
       "circle-stroke-color": RAIL,
       "circle-stroke-width": 2,
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 12, 1, 14, 3, 17, 5],
+    },
+  },
+  {
+    id: "station-dot",
+    type: "circle",
+    source: SUBWAY,
+    minzoom: 10.5,
+    filter: ["has", "routes"],
+    paint: {
+      "circle-color": "#fff",
+      "circle-stroke-color": STATION_COLOR,
+      "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 10.5, 0.6, 14, 1.8],
+      "circle-radius": ["interpolate", ["linear"], ["zoom"], 10.5, 0.8, 12, 1.6, 14, 3, 17, 5],
     },
   },
   {
@@ -68,22 +101,25 @@ const transitLayers: LayerSpecification[] = [
     layout: { "icon-image": "bus", "icon-size": 0.75, "icon-padding": 6 },
   },
   {
-    id: "station-name",
+    id: "rail-station-name",
     type: "symbol",
     ...POI,
     minzoom: 13,
-    filter: STATION,
-    layout: {
-      "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]],
-      "text-font": ["Noto Sans Bold"],
-      "text-size": ["interpolate", ["linear"], ["zoom"], 13, 10, 16, 12],
-      "text-max-width": 10,
-      // Several platforms at an interchange can share a name. Let nearby copies collide.
-      "text-anchor": "bottom",
-      "text-offset": [0, -0.78],
-      "text-padding": 6,
-    },
+    filter: RAIL_STATION,
+    layout: { ...STATION_NAMES, "text-field": ["coalesce", ["get", "name_en"], ["get", "name"]] },
     paint: { "text-color": "#423f8b", "text-halo-width": 1.8, "text-halo-color": "#ffffff" },
+  },
+  {
+    id: "station-name",
+    type: "symbol",
+    source: SUBWAY,
+    minzoom: 13,
+    filter: ["has", "routes"],
+    layout: {
+      ...STATION_NAMES,
+      "text-field": ["format", ["get", "name"], {}, "\n", {}, ["get", "routes"], { "font-scale": 0.9 }],
+    },
+    paint: { "text-color": STATION_COLOR, "text-halo-width": 1.8, "text-halo-color": "#ffffff" },
   },
 ];
 
@@ -180,9 +216,9 @@ function walkingLayer(layer: LayerSpecification): LayerSpecification | null {
 }
 
 /** Adapt Liberty before MapLibre builds any tiles, retaining its current source, sprites, fonts, and attribution. */
-export function walkingStyle(style: StyleSpecification, transit: boolean): StyleSpecification {
+export function walkingStyle(style: StyleSpecification, transit: boolean, subwayUrl: string): StyleSpecification {
   // WebGL restoration passes the already styled map back through this transform.
-  if (style.sources["openmaptiles"] === undefined || style.layers.some(({ id }) => id === "subway-track")) {
+  if (style.sources["openmaptiles"] === undefined || style.layers.some(({ id }) => id === "subway-line")) {
     return style;
   }
   const layers = style.layers.map(walkingLayer).filter((layer) => layer !== null);
@@ -196,7 +232,7 @@ export function walkingStyle(style: StyleSpecification, transit: boolean): Style
     filter: ["has", "name"],
     paint: { "line-opacity": 0 },
   });
-  // Tunnel tracks would disappear under the streets. Keep tracks below labels, and station names above street names.
+  // Keep subway lines above the streets but below labels, and station names above street names.
   let firstLabel = layers.findIndex((layer) => layer.type === "symbol");
   for (const layer of transitLayers) {
     const visible = transit ? layer : { ...layer, layout: { ...layer.layout, visibility: "none" as const } };
@@ -206,5 +242,10 @@ export function walkingStyle(style: StyleSpecification, transit: boolean): Style
       layers.splice(firstLabel++, 0, visible);
     }
   }
-  return { ...style, layers };
+  const subway: GeoJSONSourceSpecification = {
+    type: "geojson",
+    data: subwayUrl,
+    attribution: '<a href="https://data.ny.gov/d/s692-irgq" target="_blank">Subway: MTA</a>',
+  };
+  return { ...style, sources: { ...style.sources, [SUBWAY]: subway }, layers };
 }

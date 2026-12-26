@@ -12,9 +12,11 @@ using MapLibre GL JS.
   "NYC" fits all five boroughs.
   The free OpenFreeMap "liberty" base style keeps its sources and attribution,
   with flatter roofs, light streets, and fewer vehicle symbols so shadows stand out.
-  "Transit" shows stations from zoom 12, station names from 13, subway tracks from 14,
-  bus stops from 16, and entrances from 17.
-  The tracks show physical infrastructure, with no service IDs in these tiles.
+  "Transit" shows subway lines in the MTA's colors at every zoom (`src/subway.geojson`, from `pipeline/SUBWAY.md`), and PATH's in blue-gray,
+  with colors that share a corridor side by side,
+  stations from zoom 10.5, their names and routes from 13, bus stops from 16, and entrances from 17.
+  The lines fade at walking scale, so the shadows and the walk stand out.
+  Other railways' tracks and stations come from the base map.
   Pitch is fixed at 0 (flat).
   MapLibre's worker is bundled by Vite and set with `setWorkerUrl`.
   Map controls stay clear of the notch and home indicator (safe-area insets).

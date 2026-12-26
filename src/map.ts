@@ -3,6 +3,7 @@ import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { TRANSIT_IDS, walkingStyle } from "./basemap";
 import { mapRequest } from "./firstView";
+import subwayUrl from "./subway.geojson?url";
 import { element, icon, notify } from "./ui";
 
 // MapLibre loads its worker from `maplibre-gl-worker.mjs` next to its own module,
@@ -69,7 +70,9 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     container,
     style: STYLE_URL,
     transformRequest: mapRequest,
-    transformStyle: (_previous, style) => walkingStyle(style, transit.getAttribute("aria-pressed") === "true"),
+    transformStyle: (_previous, style) => walkingStyle(
+      style, transit.getAttribute("aria-pressed") === "true", new URL(subwayUrl, document.baseURI).href,
+    ),
     ...WALK_VIEW,
     minZoom: 8,
     maxZoom: 20,
@@ -100,9 +103,6 @@ export function createMap(container: HTMLElement): maplibregl.Map {
       if (map.getLayer(id)) {
         map.setLayoutProperty(id, "visibility", enabled ? "visible" : "none");
       }
-    }
-    if (enabled && map.getZoom() < 14) {
-      notify("Zoom in for stations and subway tracks");
     }
   });
   map.on("error", (event) => {

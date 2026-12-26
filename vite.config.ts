@@ -128,7 +128,7 @@ export default defineConfig({
         // tile by tile, as the map needs it.
         // `version.json` isn't matched, and no runtime route below matches it either,
         // so its fetches always reach the server.
-        globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2,webmanifest}"],
+        globPatterns: ["**/*.{js,css,html,svg,png,ico,woff2,webmanifest,geojson}"],
         globIgnores: ["data/**"],
         // The precache has the plain icon filenames. The page and manifest use versioned URLs.
         // Data tiles are runtime-cached separately, with their full versioned URLs.

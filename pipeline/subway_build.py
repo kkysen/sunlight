@@ -1,0 +1,304 @@
+"""Build the subway map (`src/subway.geojson`) from the MTA's open data, and OpenStreetMap's for PATH.
+
+Lines of one color become one line, and colors that share a corridor share its path,
+each with a `slot` that the app turns into a sideways offset, so they're drawn side by side.
+See `SUBWAY.md`.
+"""
+
+import argparse
+import json
+import math
+import urllib.parse
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal, NotRequired, TypedDict
+
+from pyproj import Transformer
+from shapely import STRtree
+from shapely.geometry import LineString, MultiLineString, Point, shape
+from shapely.ops import linemerge
+
+LINES_URL = "https://data.ny.gov/resource/s692-irgq.geojson?$limit=5000&$order=objectid"
+STATIONS_URL = "https://data.ny.gov/resource/39hk-dx4f.geojson?$limit=5000&$order=gtfs_stop_id"
+PATH_URL = "https://overpass-api.de/api/interpreter?" + urllib.parse.urlencode({
+    "data": "[out:json][timeout:60];"
+    "(relation[route=subway][network=PATH](40.6,-74.3,40.9,-73.9);"
+    "node[railway=station][network=PATH](40.6,-74.3,40.9,-73.9););out geom;",
+})
+
+# "MTA Colors", https://data.ny.gov/d/3uhz-sej2, in the order that colors sharing a corridor are drawn.
+COLORS = {
+    "ACE": "#0062CF",
+    "BDFM": "#EB6800",
+    "NQRW": "#F6BC26",
+    "123": "#D82233",
+    "456": "#009952",
+    "7": "#9A38A1",
+    "G": "#799534",
+    "JZ": "#8E5C33",
+    "L": "#7C858C",
+    "S": "#7C858C",
+}
+STATEN_ISLAND = "#08179C"
+# One color for all of PATH, unlike any subway line's.
+PATH = "#4A6FA5"
+ORDER = [*dict.fromkeys(COLORS.values()), STATEN_ISLAND, PATH]
+
+# In meters.
+STEP = 10.0
+SAME_CORRIDOR = 30.0
+MIN_SHARED = 300.0
+MIN_APART = 150.0
+TOLERANCE = 4.0
+
+type Coordinates = list[tuple[float, float]]
+
+
+class Geometry(TypedDict):
+    type: Literal["LineString", "Point"]
+    coordinates: Coordinates | tuple[float, float]
+
+
+class LineProperties(TypedDict):
+    color: str
+    slot: float
+
+
+class StationProperties(TypedDict):
+    name: str
+    routes: str
+
+
+class Feature(TypedDict):
+    type: Literal["Feature"]
+    properties: LineProperties | StationProperties
+    geometry: Geometry
+
+
+@dataclass
+class Edge:
+    """A stretch of track, and the colors that run along it."""
+
+    points: Coordinates
+    colors: set[str]
+
+
+def color_of(service: str) -> str:
+    """The color of a service such as `A`, `5 Peak`, `SF` (a shuttle), or `SIR`."""
+    if service == "SIR":
+        return STATEN_ISLAND
+    for routes, color in COLORS.items():
+        if service[0] in routes:
+            return color
+    raise ValueError(f"unknown service {service!r}")
+
+
+def resample(line: LineString) -> Coordinates:
+    count = max(1, math.ceil(line.length / STEP))
+    return [(p.x, p.y) for p in (line.interpolate(i / count, normalized=True) for i in range(count + 1))]
+
+
+def runs(mask: list[bool]) -> list[tuple[bool, int, int]]:
+    """The stretches of equal values, as `(value, start, end)` with `end` excluded."""
+    out: list[tuple[bool, int, int]] = []
+    start = 0
+    for i in range(1, len(mask) + 1):
+        if i == len(mask) or mask[i] != mask[start]:
+            out.append((mask[start], start, i))
+            start = i
+    return out
+
+
+def smooth(mask: list[bool]) -> list[bool]:
+    """Ignore brief separations within a shared corridor, then brief contacts such as crossings."""
+    mask = list(mask)
+    for value, shortest in ((False, MIN_APART), (True, MIN_SHARED)):
+        for run, start, end in runs(mask):
+            if run == value and (end - start) * STEP < shortest and end - start < len(mask):
+                mask[start:end] = [not value] * (end - start)
+    return mask
+
+
+def near(points: Coordinates, lines: list[Coordinates]) -> list[bool]:
+    tree = STRtree([LineString(line) for line in lines])
+    close = set(tree.query([Point(p) for p in points], predicate="dwithin", distance=SAME_CORRIDOR)[0].tolist())
+    return [i in close for i in range(len(points))]
+
+
+def nearest(point: tuple[float, float], lines: list[Coordinates]) -> tuple[float, float]:
+    target = Point(point)
+    line = min((LineString(line) for line in lines), key=target.distance)
+    found = line.interpolate(line.project(target))
+    return (found.x, found.y)
+
+
+def add_line(edges: list[Edge], points: Coordinates, color: str) -> list[Edge]:
+    """Add a color's track, reusing the path of any corridor that's already there."""
+    if not edges:
+        return [Edge(points, {color})]
+    paths = [edge.points for edge in edges]
+    added: list[Edge] = []
+    shared: list[Coordinates] = []
+    for along, start, end in runs(smooth(near(points, paths))):
+        if along:
+            shared.append(points[start:end])
+            continue
+        # Reach the corridor that this branch leaves or joins.
+        branch = points[start:end]
+        if start > 0:
+            branch = [nearest(points[start - 1], paths), *branch]
+        if end < len(points):
+            branch = [*branch, nearest(points[end], paths)]
+        if len(branch) > 1:
+            added.append(Edge(branch, {color}))
+    shared = [path for path in shared if len(path) > 1]
+    out: list[Edge] = []
+    for edge in edges:
+        if not shared or color in edge.colors:
+            out.append(edge)
+            continue
+        for along, start, end in runs(smooth(near(edge.points, shared))):
+            # Neighboring stretches meet at a point.
+            piece = edge.points[start : end + 1]
+            if len(piece) > 1:
+                out.append(Edge(piece, edge.colors | {color} if along else set(edge.colors)))
+    out += added
+    # A color can follow several corridors, each too briefly to share. Give it its own path there.
+    for path in shared:
+        drawn = [edge.points for edge in out if color in edge.colors]
+        for covered, start, end in runs(near(path, drawn) if drawn else [False] * len(path)):
+            if not covered:
+                gap = path[max(0, start - 1) : end + 1]
+                if start > 0:
+                    gap = [nearest(gap[0], drawn), *gap]
+                if end < len(path):
+                    gap = [*gap, nearest(gap[-1], drawn)]
+                if len(gap) > 1:
+                    out.append(Edge(gap, {color}))
+    return out
+
+
+def line_features(edges: list[Edge], to_degrees: Callable[[float, float], tuple[float, float]]) -> list[Feature]:
+    features: list[Feature] = []
+    for edge in edges:
+        points = edge.points
+        # Point every path northeast, so that colors keep their sides from one stretch to the next.
+        if points[-1][0] + points[-1][1] < points[0][0] + points[0][1]:
+            points = points[::-1]
+        simple = LineString(points).simplify(TOLERANCE)
+        coordinates = [rounded(to_degrees(x, y)) for x, y in simple.coords]
+        colors = sorted(edge.colors, key=ORDER.index)
+        for i, color in enumerate(colors):
+            features.append({
+                "type": "Feature",
+                "properties": {"color": color, "slot": i - (len(colors) - 1) / 2},
+                "geometry": {"type": "LineString", "coordinates": coordinates},
+            })
+    return features
+
+
+def rounded(point: tuple[float, float]) -> tuple[float, float]:
+    return (round(point[0], 5), round(point[1], 5))
+
+
+class Position(TypedDict):
+    lon: float
+    lat: float
+
+
+class Member(TypedDict):
+    type: str
+    role: str
+    geometry: NotRequired[list[Position]]
+
+
+class Element(TypedDict):
+    """A PATH station (a node) or service (a relation) from Overpass."""
+
+    type: Literal["node", "relation"]
+    tags: dict[str, str]
+    lon: NotRequired[float]
+    lat: NotRequired[float]
+    members: NotRequired[list[Member]]
+
+
+def download(url: str, path: Path) -> str:
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        request = urllib.request.Request(url, headers={"User-Agent": "subway-map-build/1.0"})
+        with urllib.request.urlopen(request, timeout=300) as response:
+            path.write_bytes(response.read())
+    return path.read_text(encoding="utf-8")
+
+
+def fetch(url: str, path: Path) -> list[dict[str, object]]:
+    features: list[dict[str, object]] = json.loads(download(url, path))["features"]
+    return features
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("raw", type=Path, help="directory for the downloads, reused if they're there")
+    parser.add_argument("output", type=Path)
+    args = parser.parse_args()
+
+    to_meters = Transformer.from_crs("EPSG:4326", "EPSG:32618", always_xy=True)
+    to_degrees = Transformer.from_crs("EPSG:32618", "EPSG:4326", always_xy=True)
+
+    tracks: list[tuple[str, LineString]] = []
+    for feature in fetch(LINES_URL, args.raw / "lines.json"):
+        properties = feature["properties"]
+        assert isinstance(properties, dict)
+        geometry = shape(feature["geometry"])
+        assert isinstance(geometry, MultiLineString)
+        for part in geometry.geoms:
+            line = LineString([to_meters.transform(x, y) for x, y, *_ in part.coords])
+            tracks.append((color_of(str(properties["service"])), line))
+    path_elements: list[Element] = json.loads(download(PATH_URL, args.raw / "path.json"))["elements"]
+    for element in path_elements:
+        # Platforms have a role, and tracks don't.
+        ways = [
+            LineString([to_meters.transform(p["lon"], p["lat"]) for p in member["geometry"]])
+            for member in element.get("members", [])
+            if member["type"] == "way" and member["role"] == "" and "geometry" in member
+        ]
+        if ways:
+            merged = linemerge(ways)
+            tracks += [(PATH, line) for line in getattr(merged, "geoms", [merged])]
+    # The longest first, so corridors are split as little as possible.
+    tracks.sort(key=lambda track: (ORDER.index(track[0]), -track[1].length))
+    edges: list[Edge] = []
+    for color, line in tracks:
+        if line.length >= STEP:
+            edges = add_line(edges, resample(line), color)
+    lines = line_features(edges, to_degrees.transform)
+
+    stations: list[Feature] = []
+    for feature in fetch(STATIONS_URL, args.raw / "stations.json"):
+        properties = feature["properties"]
+        assert isinstance(properties, dict)
+        point = shape(feature["geometry"])
+        assert isinstance(point, Point)
+        stations.append({
+            "type": "Feature",
+            "properties": {"name": str(properties["stop_name"]), "routes": str(properties["daytime_routes"])},
+            "geometry": {"type": "Point", "coordinates": rounded((point.x, point.y))},
+        })
+    for element in path_elements:
+        if element["type"] == "node" and "lon" in element and "lat" in element:
+            stations.append({
+                "type": "Feature",
+                "properties": {"name": element["tags"]["name"], "routes": "PATH"},
+                "geometry": {"type": "Point", "coordinates": rounded((element["lon"], element["lat"]))},
+            })
+
+    features = lines + stations
+    body = ",\n".join(json.dumps(feature, separators=(",", ":"), ensure_ascii=False) for feature in features)
+    args.output.write_text(f'{{"type":"FeatureCollection","features":[\n{body}\n]}}\n', encoding="utf-8")
+    print(f"{len(lines)} lines, {len(stations)} stations, {args.output.stat().st_size / 1000:.0f} kB")
+
+
+if __name__ == "__main__":
+    main()

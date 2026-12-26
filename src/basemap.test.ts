@@ -15,12 +15,13 @@ const style: StyleSpecification = {
 
 describe("walking map", () => {
   it("retains attribution, draws flat roofs, and puts rail labels above streets and tracks below", () => {
-    const adapted = walkingStyle(style, true);
+    const adapted = walkingStyle(style, true, "subway.geojson");
     const ids = adapted.layers.map(({ id }) => id);
-    expect(adapted.sources).toBe(style.sources);
+    expect(adapted.sources).toMatchObject(style.sources);
+    expect(adapted.layers.find(({ id }) => id === "subway-line")?.minzoom).toBeUndefined();
     expect(ids).not.toContain("building-3d");
     expect(adapted.layers.find(({ id }) => id === "building")?.maxzoom).toBe(24);
-    expect(ids.indexOf("subway-track")).toBeLessThan(ids.indexOf("street"));
+    expect(ids.indexOf("subway-line")).toBeLessThan(ids.indexOf("street"));
     expect(ids.indexOf("station-name")).toBeGreaterThan(ids.indexOf("street"));
     expect(style.layers).toHaveLength(4);
     expect(style.layers[1]?.maxzoom).toBe(14);
@@ -28,8 +29,8 @@ describe("walking map", () => {
 
   it("restores a saved style after context loss without duplicating transit layers", () => {
     for (const visible of [true, false]) {
-      const saved = walkingStyle(style, visible);
-      const restored = walkingStyle(saved, visible);
+      const saved = walkingStyle(style, visible, "subway.geojson");
+      const restored = walkingStyle(saved, visible, "subway.geojson");
       expect(restored).toEqual(saved);
       for (const id of TRANSIT_IDS) {
         const matches = restored.layers.filter((layer) => layer.id === id);
@@ -41,6 +42,6 @@ describe("walking map", () => {
 
   it("passes through a style without the expected source unchanged", () => {
     const unknown: StyleSpecification = { version: 8, sources: {}, layers: [] };
-    expect(walkingStyle(unknown, true)).toBe(unknown);
+    expect(walkingStyle(unknown, true, "subway.geojson")).toBe(unknown);
   });
 });
