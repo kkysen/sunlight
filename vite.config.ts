@@ -251,6 +251,26 @@ export default defineConfig({
             },
           },
           {
+            // The lists of places searched before, versioned like the building tiles.
+            urlPattern: /\/data\/places\/\w+\/\w+\.json\?v=/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sunlight-places",
+              expiration: { maxEntries: 200, maxAgeSeconds: 90 * 24 * 60 * 60, purgeOnQuotaError: true },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
+            urlPattern: /\/data\/places\/\w+\/manifest\.json$/,
+            handler: "NetworkFirst",
+            options: {
+              cacheName: "sunlight-places-manifest",
+              networkTimeoutSeconds: 3,
+              expiration: { maxEntries: 4 },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // Sidewalk sheds, rebuilt daily: the newest copy, or the last one offline
             // (which the app ignores once it's two weeks old).
             urlPattern: /\/data\/sheds\/sheds\.json$/,

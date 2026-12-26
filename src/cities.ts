@@ -7,18 +7,20 @@ import type { Bounds } from "./tileSource";
  */
 export interface City extends Bounds {
   name: string;
+  /** Its name in the pipeline (`pipeline/cities.py`), and its directory of places. */
+  id: string;
   /** Somewhere in the middle of it to start from, with both street shadows and trees. */
   center: [lng: number, lat: number];
 }
 
 /** New York is first: where a first visit starts, without a location. */
 const NEW_YORK: City = {
-  name: "NYC", west: -74.26, south: 40.49, east: -73.7, north: 40.92,
+  name: "NYC", id: "nyc", west: -74.26, south: 40.49, east: -73.7, north: 40.92,
   // Near Columbus Circle.
   center: [-73.9815, 40.7681],
 };
 const PHILADELPHIA: City = {
-  name: "Philadelphia", west: -75.281, south: 39.867, east: -74.955, north: 40.138,
+  name: "Philadelphia", id: "philly", west: -75.281, south: 39.867, east: -74.955, north: 40.138,
   // Rittenhouse Square.
   center: [-75.1719, 39.9495],
 };

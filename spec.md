@@ -72,8 +72,11 @@ using MapLibre GL JS.
 Tap the map to set a destination, drag either marker, or pick an endpoint in the planner.
 With an endpoint selected, `Enter` places it at the map center and `Escape` cancels.
 Pin names come from nearby labels or a named street within 30 m.
-Selecting an endpoint also opens a search of the current view's places, including transit stops.
-The query and pin coordinates stay on the device.
+Selecting an endpoint also opens a search of the whole city's places by name, including transit stops (`src/placeSearch.ts`,
+from [`pipeline/PLACES.md`](pipeline/PLACES.md)): the words in any order, partly typed, and with a mistake in a longer one if nothing matches as it's spelled.
+The city is the one nearest the start or the map's center. What's on screen shows at once, and is all there is offline until the city's list is cached.
+It doesn't have streets or addresses.
+The query and pin coordinates stay on the device; searching downloads the list for one word's first two letters.
 Suggestions show straight-line distances from the start for destinations, or from the map center for starts.
 The start follows the map center until the first destination is chosen, or your location when tracking.
 A move over 50 m replans the walk.
@@ -547,8 +550,8 @@ Packages and scripts run with `bun`
 `.github/workflows/pages.yml` installs with `bun` (caching its package downloads, keyed on `bun.lock`), then typechecks, tests, builds, and deploys to GitHub Pages
 on every push to `main`, served under `/sunlight/`.
 Before building, it downloads the data release named in `data-release`
-(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, `tree-tiles.tar.gz`, `terrain-tiles.tar.gz`, and `decks.tar.gz`)
-into `public/data/buildings/`, `public/data/walk/`, `public/data/trees/`, `public/data/terrain/`, and `public/data/decks/`, cached in CI by that tag.
+(`buildings-tiles.tar.gz`, `walk-tiles.tar.gz`, `tree-tiles.tar.gz`, `terrain-tiles.tar.gz`, `decks.tar.gz`, and `places.tar.gz`)
+into `public/data/buildings/`, `public/data/walk/`, `public/data/trees/`, `public/data/terrain/`, `public/data/decks/`, and `public/data/places/`, cached in CI by that tag.
 Then it builds `public/data/sheds/sheds.json` from that day's shed permits (`pipeline/shed_build.py`, with `uv`);
 on `main`, once typecheck, tests, and the build pass, a separate job (the only one that can write to the release)
 uploads that `sheds.json` to the data release, replacing the last one without a gap.

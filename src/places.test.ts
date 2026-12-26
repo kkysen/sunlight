@@ -35,7 +35,14 @@ describe("local place results", () => {
     const prefix = place("Park Cafe", "cafe", 400);
     const near = place("City Park", "park", 30);
     const far = place("Green Park", "park", 60);
-    const last = place("Upper Park", "park", 90);
-    expect(rankPlaces([last, far, prefix, near, exact], "park")).toEqual([exact, prefix, near, far]);
+    const rest = [70, 80, 90].map((distance) => place(`Park ${distance}`.split(" ").reverse().join(" "), "park", distance));
+    expect(rankPlaces([...rest, far, prefix, near, exact], "park")).toEqual([exact, prefix, near, far, ...rest.slice(0, 2)]);
+  });
+
+  it("puts a notable place before nearer ones, within reason", () => {
+    const market = { ...place("Reading Terminal Market", "marketplace", 1500), notable: true };
+    const near = place("The Reading Market Deli", "deli", 200);
+    const nearer = place("Old Reading Market", "deli", 400);
+    expect(rankPlaces([nearer, near, market], "reading market")).toEqual([near, market, nearer]);
   });
 });

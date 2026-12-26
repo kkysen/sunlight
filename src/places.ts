@@ -2,6 +2,7 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Position } from "geojson";
 import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
+import { matchesWords, searchWords, type IndexedPlace } from "./placeSearch";
 import type { Point } from "./routeMap";
 
 export interface Pin {
@@ -9,10 +10,18 @@ export interface Pin {
   name: string;
 }
 
-interface Place extends Pin {
+export interface Place extends Pin {
   kind: string;
   distanceM: number;
+  /** Known well enough to be meant from farther away. */
+  notable?: boolean;
 }
+
+/** How many times as far away a notable place can be and still come first. */
+const NOTABLE_REACH = 5;
+const MAX_RESULTS = 6;
+/** What the map's tiles and OpenStreetMap call a station. */
+const isStation = (kind: string): boolean => kind === "railway" || kind === "station";
 
 function nameOf(properties: Record<string, unknown> | null): string {
   const name = properties?.name_en ?? properties?.name;
@@ -77,37 +86,48 @@ export function nearbyName(map: MapLibreMap, point: Point, fallback: string): st
   return name;
 }
 
-/** Prefer exact or prefix matches and stations, then nearby places. Combine duplicate labels at a stop. */
+/** Prefer exact or prefix matches and stations, then nearby or notable places. Combine duplicate labels at a stop. */
 export function rankPlaces(places: Place[], query: string): Place[] {
+  const typed = searchWords(query).join(" ");
   const rank = (place: Place): number => {
-    const name = place.name.toLowerCase();
-    if (name === query) return 0;
-    if (place.kind === "railway") return 1;
-    if (name.startsWith(query)) return 2;
+    const name = searchWords(place.name).join(" ");
+    if (name === typed) return 0;
+    if (isStation(place.kind)) return 1;
+    if (name.startsWith(typed)) return 2;
     return 3;
   };
+  const reach = (place: Place): number => place.distanceM / (place.notable ? NOTABLE_REACH : 1);
   const results: Place[] = [];
-  for (const place of places.sort((a, b) => rank(a) - rank(b) || a.distanceM - b.distanceM)) {
+  for (const place of places.sort((a, b) => rank(a) - rank(b) || reach(a) - reach(b))) {
     const projection = createProjection(...place.point);
-    const duplicate = results.some((p) => p.name === place.name && p.kind === place.kind
-      && Math.hypot(...projection.project(...p.point)) < (place.kind === "railway" ? 120 : 25));
+    const duplicate = results.some((p) => p.name === place.name && isStation(p.kind) === isStation(place.kind)
+      && Math.hypot(...projection.project(...p.point)) < (isStation(place.kind) ? 120 : 60));
     if (!duplicate) results.push(place);
-    if (results.length === 4) break;
+    if (results.length === MAX_RESULTS) break;
   }
   return results;
 }
 
-/** Filter inside the vector tiles before converting matching features to geographic coordinates. */
+/** The whole city's matches (`src/placeSearch.ts`), with how far each is from `origin`. */
+export function placesFrom(origin: Point, found: readonly IndexedPlace[]): Place[] {
+  const projection = createProjection(...origin);
+  return found.map(({ name, kind, point, notable }) => ({
+    name, kind, point, notable, distanceM: Math.hypot(...projection.project(...point)),
+  }));
+}
+
+/** Matches among the labels on screen, which need no download. */
 export function searchPlaces(map: MapLibreMap, query: string, origin: Point): Place[] {
   if (!map.getSource("openmaptiles")) return [];
-  const features = map.querySourceFeatures("openmaptiles", {
-    sourceLayer: "poi",
-    filter: ["in", query, ["downcase", ["coalesce", ["get", "name_en"], ["get", "name"], ""]]],
-  });
+  const typed = searchWords(query);
+  const features = map.querySourceFeatures("openmaptiles", { sourceLayer: "poi" });
   const projection = createProjection(...origin);
   const { clientWidth, clientHeight } = map.getContainer();
   const places: Place[] = [];
-  for (const { properties, geometry } of features) {
+  for (const feature of features) {
+    // Its place is worked out when asked for, so only for the matches.
+    if (!matchesWords(typed, searchWords(nameOf(feature.properties)))) continue;
+    const { properties, geometry } = feature;
     if (geometry.type !== "Point") continue;
     const [lng, lat] = geometry.coordinates;
     if (lng === undefined || lat === undefined) continue;
@@ -120,5 +140,5 @@ export function searchPlaces(map: MapLibreMap, query: string, origin: Point): Pl
       places.push({ point, name, kind, distanceM: Math.hypot(...projection.project(...point)) });
     }
   }
-  return rankPlaces(places, query);
+  return places;
 }

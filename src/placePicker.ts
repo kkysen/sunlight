@@ -1,13 +1,17 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
-import { searchPlaces, type Pin } from "./places";
+import { nearestCity } from "./cities";
+import { placesFrom, rankPlaces, searchPlaces, type Pin, type Place } from "./places";
+import { placeIndex } from "./placeSearch";
 import type { Point } from "./routeMap";
 import { element, icon } from "./ui";
+
+const searchCity = placeIndex(`${import.meta.env.BASE_URL}data/places/`);
 
 const TYPES: Record<string, string> = {
   railway: "Station", bus: "Bus stop", bicycle_rental: "Bike station", atm: "ATM", fast_food: "Food",
 };
 
-/** Search is local to the current viewport. Panning refreshes an open search after tiles arrive. */
+/** Searches the labels on screen at once, then the whole city around them. Panning refreshes an open search after tiles arrive. */
 export function addPlacePicker(
   map: MapLibreMap,
   origin: () => Point,
@@ -20,10 +24,41 @@ export function addPlacePicker(
   const note = element("place-note");
   let timer: number | undefined;
   let waitingForMap = false;
+  /** Only the newest search shows its results. */
+  let latest = 0;
+  /** `Enter` came before the results did. */
+  let pickFirst = false;
 
-  function showMatches(query: string): void {
-    const matches = searchPlaces(map, query, origin());
-    for (const place of matches) {
+  async function showMatches(query: string): Promise<void> {
+    latest += 1;
+    const id = latest;
+    const from = origin();
+    const onScreen = searchPlaces(map, query, from);
+    showPlaces(rankPlaces([...onScreen], query));
+    note.textContent = onScreen.length === 0 ? "Searching…" : "";
+    const city = nearestCity(from);
+    try {
+      const found = placesFrom(from, await searchCity(city.id, query));
+      if (id !== latest) return;
+      // The city's first, since they know which are notable.
+      const matches = rankPlaces([...found, ...onScreen], query);
+      showPlaces(matches);
+      note.textContent = matches.length > 0 ? "" : waitingForMap ? "Loading places…" : `No places found in ${city.name}. Check the spelling, or tap the map.`;
+    } catch {
+      if (id !== latest) return;
+      note.textContent = onScreen.length > 0 ? "" : "Couldn't search the city. Check your connection, or tap the map.";
+    }
+    if (pickFirst) {
+      pickFirst = false;
+      list.querySelector("button")?.click();
+    }
+  }
+
+  function showPlaces(places: readonly Place[]): void {
+    // Keep the keyboard's place in the list while the rest of the results arrive.
+    const focused = [...list.children].indexOf(document.activeElement ?? list);
+    list.replaceChildren();
+    for (const place of places) {
       const { kind, distanceM } = place;
       const button = document.createElement("button");
       const name = document.createElement("span");
@@ -33,26 +68,28 @@ export function addPlacePicker(
       const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(1)} km`;
       hint.textContent = `${type} · ${distance}`;
       name.append(hint);
-      button.append(icon(kind === "railway" ? "train" : "pin"), name);
+      button.append(icon(kind === "railway" || kind === "station" ? "train" : "pin"), name);
       button.addEventListener("click", () => pick(place));
       list.append(button);
     }
-    if (matches.length === 0) {
-      note.textContent = waitingForMap ? "Loading places…" : "No matches in view. Pan or zoom in to search another area.";
+    if (focused >= 0) {
+      list.querySelectorAll("button")[focused]?.focus();
     }
   }
 
   function search(immediate = false): void {
     window.clearTimeout(timer);
+    latest += 1;
+    pickFirst = immediate;
     list.replaceChildren();
     note.textContent = "";
     const query = input.value.trim().toLowerCase();
     waitingForMap = !picker.hidden && query.length >= 2 && (!map.loaded() || map.isMoving());
     if (picker.hidden || query.length < 2 || map.isMoving()) return;
     if (immediate) {
-      showMatches(query);
+      void showMatches(query);
     } else {
-      timer = window.setTimeout(() => showMatches(query), 120);
+      timer = window.setTimeout(() => void showMatches(query), 120);
     }
   }
 
@@ -60,8 +97,9 @@ export function addPlacePicker(
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.isComposing && input.value.trim() !== "") {
       event.preventDefault();
-      if (!list.firstChild) search(true);
-      list.querySelector("button")?.click();
+      const first = list.querySelector("button");
+      if (first) first.click();
+      else search(true);
     }
   });
   picker.addEventListener("keydown", (event) => {
