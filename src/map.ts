@@ -6,6 +6,7 @@ import { CITIES, COVERAGE, isCovered, savedView, saveView } from "./cities";
 import { mapRequest } from "./firstView";
 import subwayUrl from "./subway.geojson?url";
 import { element, icon, notify } from "./ui";
+import { allowPedometer, startPedometer, stopPedometer } from "./pedometer";
 import { learnFromPosition } from "./walkingSpeed";
 
 // MapLibre loads its worker from `maplibre-gl-worker.mjs` next to its own module,
@@ -170,6 +171,7 @@ export function addLocation(
   function stop(): void {
     if (watch !== undefined) {
       navigator.geolocation.clearWatch(watch);
+      stopPedometer();
       watch = undefined;
     }
     requesting = false;
@@ -231,6 +233,7 @@ export function addLocation(
         : "Couldn't get your location. Tap the location button to try again.");
     }, { enableHighAccuracy: true, maximumAge: 20_000, timeout: 15_000 });
     watch = id;
+    startPedometer();
   }
 
   function update(point: [number, number]): void {
@@ -255,6 +258,7 @@ export function addLocation(
     if (following) {
       stop();
     } else {
+      allowPedometer();
       track();
     }
   });

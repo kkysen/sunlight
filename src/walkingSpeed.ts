@@ -1,10 +1,13 @@
 /**
- * The visitor's own walking speed, learned from their location while the app is open and following it.
+ * The visitor's own walking speed, learned from their location while the app is open and following it,
+ * and only while the phone's accelerometer feels them walk (`src/pedometer.ts`), where it has one to ask.
  * Only two totals are kept, on this device: no places or times.
  */
+import { pedometer } from "./pedometer";
 import { WALK_SPEED_MPS } from "./route";
 
-const SPEED_KEY = "sunlight-walking-speed";
+/** Not `sunlight-walking-speed`, whose totals had some standing in them. */
+const SPEED_KEY = "sunlight-walked";
 
 /** Until there's a few minutes of walking, the usual speed counts as this many seconds of it. */
 const PRIOR_S = 300;
@@ -16,8 +19,10 @@ const STRETCH_S = 30;
 const MAX_GAP_S = 15;
 /** Fixes less exact than this, in meters, aren't used. */
 const MAX_ACCURACY_M = 25;
-/** Slower is standing around, and faster is running or riding. */
-const MIN_MPS = 0.6;
+/** Slower is standing around or strolling, and faster is running or riding. */
+const MIN_MPS = 0.8;
+/** One fix this slow means a stop, such as at a light, however fast the rest of the stretch is. */
+const STOP_MPS = 0.4;
 const MAX_MPS = 2.2;
 /** One fix this fast means a ride, however slow the rest of the stretch is. */
 const RIDE_MPS = 3.5;
@@ -47,13 +52,16 @@ function distanceM(p: Fix, q: Fix): number {
   return Math.hypot((q.lng - p.lng) * metersPerDegree * Math.cos((p.lat * Math.PI) / 180), (q.lat - p.lat) * metersPerDegree);
 }
 
-/** Returns a function to call with each fix, which gives the new totals after each stretch that was a walk, else `null`. */
-export function speedLearner(walked: Walked): (fix: Fix) => Walked | null {
+/**
+ * Returns a function to call with each fix, which gives the new totals after each stretch that was a walk, else `null`.
+ * `onFoot` is whether the time between two moments was all spent walking, or `null` if that isn't known.
+ */
+export function speedLearner(walked: Walked, onFoot: (fromMs: number, toMs: number) => boolean | null): (fix: Fix) => Walked | null {
   let total = walked;
   let first: Fix | null = null;
   let last: Fix | null = null;
   return (fix) => {
-    if (fix.accuracyM > MAX_ACCURACY_M || (fix.speedMps ?? 0) > RIDE_MPS) {
+    if (fix.accuracyM > MAX_ACCURACY_M || (fix.speedMps !== null && (fix.speedMps > RIDE_MPS || fix.speedMps < STOP_MPS))) {
       first = last = null;
       return null;
     }
@@ -71,8 +79,9 @@ export function speedLearner(walked: Walked): (fix: Fix) => Walked | null {
       return null;
     }
     const meters = distanceM(first, fix);
+    const walking = onFoot(first.timeMs, fix.timeMs) ?? true;
     first = fix;
-    if (meters < MIN_MPS * seconds || meters > MAX_MPS * seconds) {
+    if (!walking || meters < MIN_MPS * seconds || meters > MAX_MPS * seconds) {
       return null;
     }
     const kept = Math.min(1, MEMORY_S / (total.seconds + seconds));
@@ -117,7 +126,7 @@ export function walkingSpeedMps(): number {
 
 export function learnFromPosition({ coords, timestamp }: GeolocationPosition): void {
   current ??= savedWalked();
-  learn ??= speedLearner(current);
+  learn ??= speedLearner(current, pedometer.walked);
   const learned = learn({
     lng: coords.longitude, lat: coords.latitude, accuracyM: coords.accuracy, speedMps: coords.speed, timeMs: timestamp,
   });
