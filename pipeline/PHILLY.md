@@ -87,10 +87,9 @@ is drawn from OpenStreetMap's lines at a width guessed from their lanes.
 
 Neither has heights, so those come from the LiDAR:
 in each 8 m square of an outline, the most common height among the returns labeled as a bridge's deck (class 17),
-or among all of them where few are,
+or, where few are, among all of them if enough are at one height, unlike a tree's,
 then the middle one of the squares within 14 m, so that a train doesn't make a step.
 An outline on the ground is left out.
 Where bridges cross, both take the height of what the LiDAR sees, the upper one.
 
-They aren't in the published data yet: the returns first read from the LiDAR lacked that class, so towers and cars set some heights.
-`philly_lidar.py --decks-only`, into a directory of its own, reads just the bridges' returns again.
+To read just the bridges' returns again, 3.5 GB of the point cloud, run `philly_lidar.py --decks-only` into a directory of its own.
