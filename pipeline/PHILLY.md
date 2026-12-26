@@ -28,15 +28,26 @@ uv run python philly_terrain.py $S/dem $S/terrain-raw \
   $S/data/buildings/manifest.json $S/data/walk/manifest.json $S/street-trees/manifest.json
 uv run python terrain_build.py $S/terrain-raw $S/data/terrain $S/debug/terrain --city philly
 
-# Until the LiDAR's trees and decks are built, the street trees alone, and no decks
-ln -s ../street-trees $S/data/trees
-mkdir $S/data/decks && jq -c '.decks = []' $S/nyc/decks/decks.json > $S/data/decks/decks.json
+# LiDAR: canopy, and the returns off bridges. Downloads 17 GB first, then takes minutes, at 750 MB of memory a worker
+uv run python philly_lidar.py $S/raw $S/lc/cover.tif $S/lidar --download-only
+uv run python philly_lidar.py $S/raw $S/lc/cover.tif $S/lidar --workers 6
+uv run python canopy_crowns.py $S/lidar/canopy $S/lidar/cover $S/lidar/crowns --city philly
+uv run python canopy_merge.py $S/street-trees $S/lidar/crowns $S/data/buildings $S/data/trees $S/debug/trees --city philly
+uv run python philly_decks.py $S/raw $S/lidar $S/data/terrain $S/data/decks
 
 # Both cities; $S/nyc has New York's `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`
 uv run python merge_cities.py $S/merged $S/nyc $S/data
 ```
 
 Each directory in `$S/merged` is one tarball of the data release (`README.md`).
+
+The land cover is an Esri raster geodatabase, which `rasterio`'s wheels can't read.
+A full GDAL (from conda-forge) resamples it once to the LiDAR tiles' cells:
+
+```sh
+gdalwarp -r near -tr 1.5625 1.5625 -te 2645000 185000 2755000 310000 \
+  -co COMPRESS=LZW -co TILED=YES -co BIGTIFF=YES PPR_LandCover_2018.gdb cover.tif
+```
 
 ## Sources
 
@@ -51,7 +62,35 @@ Each directory in `$S/merged` is one tarball of the data release (`README.md`).
 - **Sidewalks** that OpenStreetMap doesn't have: from the city's `Curbs_No_Cartways`, 17,355 polygons (`WALK.md`).
 - **Terrain:** the city's [2025 LiDAR elevation model](https://www.pasda.psu.edu/uci/DataSummary.aspx?dataset=7161),
   3 ft pixels, in feet above NAVD88.
+- **Point cloud:** the city's 2022 LiDAR, in [NOAA's copy](https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/laz/geoid18/9848/index.html).
+  Cloud-optimized files can be read thinned and in part.
+  The city's 2025 flight labels vegetation, but is 390 GB, uncompressed.
+- **Land cover:** the city's [2018 raster](https://www.pasda.psu.edu/uci/DataSummary.aspx?dataset=1587), 6 in pixels,
+  whose class 1 is tree canopy.
 
 There's no source like New York's for sidewalk sheds.
 
-The trees in parks and yards, and the decks of bridges and the Market-Frankford Line, are still to come.
+## Trees from LiDAR
+
+As in `TREES.md`, but from about 8 returns per m² instead of 35, flown in March, before the leaves.
+On two tiles, a park and a block of row houses, reading 2 to 3 times as many changed the crowns' total area by 1%.
+A tree must be in both the 2018 land cover and the 2022 returns,
+so one cut down between them is left out, and so is one planted, unless the inventory has it.
+
+## Decks
+
+As in `DECKS.md`, except for two things.
+
+The survey is from 2015, and covers 85% to 89% of elevated track and highway bridges in OpenStreetMap.
+The rest, mostly rebuilt parts of I-95 and newer footbridges,
+is drawn from OpenStreetMap's lines at a width guessed from their lanes.
+
+Neither has heights, so those come from the LiDAR:
+in each 8 m square of an outline, the most common height among the returns labeled as a bridge's deck (class 17),
+or among all of them where few are,
+then the middle one of the squares within 14 m, so that a train doesn't make a step.
+An outline on the ground is left out.
+Where bridges cross, both take the height of what the LiDAR sees, the upper one.
+
+They aren't in the published data yet: the returns first read from the LiDAR lacked that class, so towers and cars set some heights.
+`philly_lidar.py --decks-only`, into a directory of its own, reads just the bridges' returns again.
