@@ -81,6 +81,12 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     attributionControl: { compact: false, customAttribution: [OSM_CREDIT, version] },
   });
 
+  // Along the bottom of the map, the credits kept the sun panel off the edge of the screen.
+  const credits = map.getContainer().querySelector(".maplibregl-ctrl-attrib");
+  if (credits) {
+    element("daylight").append(credits);
+  }
+
   markResizes(map);
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }));
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 95, unit: "metric" }));

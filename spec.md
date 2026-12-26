@@ -140,7 +140,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   which replans that one departure.
   The map's shadows and the sun panel keep following "Leave", so only that button moves them.
   The button hides when the route is cleared, replanned, or fails.
-- **Credit:** the map's attribution is always expanded,
+- **Credit:** the map's attribution is always expanded at the foot of the sun panel, which reaches the bottom of the screen,
   showing "© OpenStreetMap contributors" linked to its copyright page,
   then the app's version, commit, and when it was committed (New York time), such as `sunlight v0.2.1 (8e2c48e, 2026-12-23 15:37)`
   (`version` in `package.json`, the short commit, and its time, all injected at build time by `define` in `vite.config.ts`;
