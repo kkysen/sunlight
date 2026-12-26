@@ -12,6 +12,8 @@ const STEP_MPS2 = 0.7;
 const MIN_STEP_S = 0.25;
 /** The accelerometer has gone quiet after this long, in seconds, such as while the screen is off. */
 const QUIET_S = 2;
+/** The location's clock can be this far ahead of the accelerometer's, in seconds. */
+const MAX_LEAD_S = 10;
 /** Walking is this many steps a second, with no pause longer than `MAX_PAUSE_S`. */
 const MIN_CADENCE = 1.2;
 const MAX_CADENCE = 2.6;
@@ -59,12 +61,15 @@ export function createPedometer(): Pedometer {
       }
     },
     walked(fromMs, toMs) {
-      if (gravity === null || sinceMs > fromMs || toMs - lastMs > QUIET_S * 1000) {
+      const lead = Math.max(0, toMs - lastMs);
+      const start = fromMs - lead;
+      const end = toMs - lead;
+      if (gravity === null || sinceMs > start || lead > MAX_LEAD_S * 1000) {
         return null;
       }
-      const taken = steps.filter((step) => step >= fromMs && step <= toMs);
-      const cadence = taken.length / ((toMs - fromMs) / 1000);
-      const steady = [...taken, toMs].every((step, i) => step - (taken[i - 1] ?? fromMs) <= MAX_PAUSE_S * 1000);
+      const taken = steps.filter((step) => step >= start && step <= end);
+      const cadence = taken.length / ((end - start) / 1000);
+      const steady = [...taken, end].every((step, i) => step - (taken[i - 1] ?? start) <= MAX_PAUSE_S * 1000);
       return steady && cadence >= MIN_CADENCE && cadence <= MAX_CADENCE;
     },
   };

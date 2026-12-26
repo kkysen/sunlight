@@ -28,6 +28,15 @@ describe("pedometer", () => {
     expect(carried((t) => (t % 4 < 0.3 ? 5 : 0))).toBe(false);
   });
 
+  it("allows for the location's clock being ahead", () => {
+    const pedometer = createPedometer();
+    for (let t = 0; t <= 60; t += 1 / 60) {
+      pedometer.sample(9.81 + stride(1.8, 2.5)(t), t * 1000);
+    }
+    expect(pedometer.walked(33_000, 63_000)).toBe(true);
+    expect(pedometer.walked(45_000, 75_000)).toBeNull();
+  });
+
   it("doesn't say without an accelerometer, or after it went quiet", () => {
     expect(createPedometer().walked(0, 30_000)).toBeNull();
     const pedometer = createPedometer();
