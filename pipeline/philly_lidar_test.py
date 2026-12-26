@@ -92,8 +92,7 @@ class DeckTest(unittest.TestCase):
         z[tree] = np.linspace(4, 12, len(tree))
         z[np.flatnonzero(x > 90)[:40]] = 80.0
         heights = deck_heights(np.column_stack([x, np.full(len(x), 4.0), z, np.ones(len(x))]), Level())
-        np.testing.assert_allclose(heights[1:, 2], 1.5)
-        self.assertLess(heights[0, 2], 8)
+        np.testing.assert_allclose(heights[:, 2], 1.5)
         self.assertEqual(len(deck_heights(np.zeros((0, 4)), Level())), 0)
 
     def test_widths(self) -> None:

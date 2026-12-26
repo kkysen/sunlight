@@ -50,6 +50,8 @@ BIN_M = 0.25
 MIN_RETURNS = 12
 # The LiDAR's class for the surface of a bridge. It has it for most, and calls the rest unclassified.
 BRIDGE_DECK = 17
+# Without that label, at least this share of a square's returns must be at one height: a tree's are at many.
+MIN_FLAT = 0.35
 # Higher over the ground than the Delaware's bridges, and lower than their towers.
 MAX_OVER_GROUND_M = 60.0
 # Each height is the middle one of those this near, so that a train or a gantry doesn't make a step.
@@ -143,8 +145,11 @@ def deck_heights(points: FloatArray, terrain: Terrain) -> FloatArray:
         labeled = z[z[:, 1] == BRIDGE_DECK]
         # The label leaves out the cars, railings, and wires.
         best = labeled if len(labeled) >= MIN_RETURNS else z
-        if len(best) >= MIN_RETURNS:
-            found.append((*middle, surface(best[:, 0])))
+        if len(best) < MIN_RETURNS:
+            continue
+        height = surface(best[:, 0])
+        if best is labeled or np.mean(np.abs(best[:, 0] - height) <= 1.5 * BIN_M) >= MIN_FLAT:
+            found.append((*middle, height))
     heights = np.array(found, dtype=np.float64).reshape(-1, 3)
     if len(heights) == 0:
         return heights

@@ -317,7 +317,7 @@ def main() -> None:
     parser.add_argument("cover", type=Path, help="the land cover, resampled as `PHILLY.md` says")
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--workers", type=int, default=3, help="each takes up to about 750 MB of memory")
-    parser.add_argument("--only", help="tiles to build, as `x_y` separated by commas (default all)")
+    parser.add_argument("--only", help="tiles to build, as `x_y` separated by commas (default all); with `--decks-only`, use another `out_dir` for each set")
     parser.add_argument("--download-only", action="store_true", help="stop once the files are on disk, before any heavy work")
     parser.add_argument("--decks-only", action="store_true", help="only the returns on bridges, in an `out_dir` of their own")
     args = parser.parse_args()
