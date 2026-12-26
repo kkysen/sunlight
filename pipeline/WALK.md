@@ -179,9 +179,11 @@ These sidewalks are flagged `sidewalk` like the mapped ones, with way ID -1 in `
 and are in place before the doubled streets are found, so a street with one on both sides is dropped.
 Then they're joined to every walk and alley on the ground that crosses them, and the corners are linked (below),
 before any dropped street is put back to keep things connected.
+Ends that stop short of anything, as where a mapped sidewalk takes over a few meters to the side,
+and whole pieces apart from the main network, are linked like corners to what's within 20 m.
 
-In Philadelphia (2026-12-26), that adds 4,485 km of sidewalks,
-and takes the streets walked along their centerline, alleys aside, from 2,943 km to 442 km.
+In Philadelphia (2026-12-26), that adds 4,498 km of sidewalks,
+and takes the streets walked along their centerline, alleys aside, from 2,943 km to 425 km.
 
 ### Corner links
 

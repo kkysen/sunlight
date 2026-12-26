@@ -231,6 +231,13 @@ def block(west: float, south: float, east: float, north: float) -> shapely.Polyg
     return shapely.box(X0 + west / UNIT_M, Y0 - north / UNIT_M, X0 + east / UNIT_M, Y0 - south / UNIT_M)
 
 
+def pieces(g: wb.Graph) -> set[int]:
+    joined = wb.UnionFind(len(g.nodes))
+    for a, b in zip(g.a, g.b):
+        joined.union(a, b)
+    return {joined.find(a) for a in g.a}
+
+
 class CurbSidewalkTest(unittest.TestCase):
     """Two streets 10 m wide crossing at the origin, with a block at each corner."""
 
@@ -261,6 +268,15 @@ class CurbSidewalkTest(unittest.TestCase):
         for i in made:
             # World units grow southward.
             self.assertGreater(float(self.meters(g, i)[:, 1].min()), 0)
+
+    def test_a_sidewalk_is_linked_to_the_mapped_one_it_stops_beside(self) -> None:
+        street = way(STREET, (6.0, 0.0), (95.0, 0.0))
+        g = wb.build_graph([street, way(SIDEWALK, (50.0, 9.0), (95.0, 9.0))], 50.0)
+        wb.add_sidewalks(g, [block(5, 5, 95, 95)], LAT, 50.0)
+        self.assertEqual(len(wb.loose_ends(g)), 2)
+        self.assertEqual(len(pieces(g)), 3)
+        wb.add_corner_links(g, wb.loose_ends(g))
+        self.assertEqual(len(pieces(g)), 1)
 
     def test_a_median_has_no_sidewalk(self) -> None:
         g = wb.build_graph([way(STREET, *self.EAST)], 50.0)

@@ -640,6 +640,38 @@ def join_sidewalks(g: Graph) -> int:
     return len(crossings)
 
 
+def loose_ends(g: Graph) -> np.ndarray:
+    """Where the sidewalks of `add_sidewalks` stop short of anything else, as world-unit points."""
+    degree = np.bincount(np.array(g.a + g.b, dtype=np.int64), minlength=len(g.nodes))
+    ours = [n for a, b, w in zip(g.a, g.b, g.way_ids) if w == ws.SIDEWALK_WAY for n in (a, b)]
+    ends = np.unique(np.array(ours, dtype=np.int64))
+    return g.nodes[ends[degree[ends] == 1]].astype(np.float64)
+
+
+def gaps_to_network(g: Graph) -> np.ndarray:
+    """For each piece of `add_sidewalks`'s apart from the main network, its point closest to that, within reach of a corner link."""
+    pieces = UnionFind(len(g.nodes))
+    for a, b in zip(g.a, g.b):
+        pieces.union(a, b)
+    piece = pieces.labels()[np.array(g.a, dtype=np.int64)]
+    main_piece = np.bincount(piece).argmax()
+    ours = np.array(g.way_ids, dtype=np.int64) == ws.SIDEWALK_WAY
+    apart = np.flatnonzero(ours & (piece != main_piece))
+    ground = np.array(g.kind_flags, dtype=np.int64) & (wf.FLAG_BIT["bridge"] | wf.FLAG_BIT["tunnel"] | wf.FLAG_BIT["indoor"]) == 0
+    network = np.flatnonzero(ground & (piece == main_piece))
+    if len(apart) == 0:
+        return np.zeros((0, 2))
+    geoms, scale, _ = edge_geometry(g)
+    i, j = shapely.STRtree(geoms[network]).query(geoms[apart], predicate="dwithin", distance=CORNER_RADIUS_M / scale[apart])
+    best: dict[int, tuple[float, int, int]] = {}
+    for e, f in zip(apart[i].tolist(), network[j].tolist()):
+        candidate = (float(shapely.distance(geoms[e], geoms[f])), e, f)
+        best[int(piece[e])] = min(best.get(int(piece[e]), candidate), candidate)
+    # The start of the shortest line is on the piece.
+    points = [shapely.get_coordinates(shapely.shortest_line(geoms[e], geoms[f]))[0] for _, e, f in best.values()]
+    return np.array(points).reshape(-1, 2)
+
+
 def street_degree(g: Graph) -> np.ndarray:
     """Each node's number of street edges."""
     kinds = np.array(g.kind_flags, dtype=np.int64)
@@ -1029,8 +1061,16 @@ def main() -> None:
     centers = dropped_intersections(g, degree_before, streets, ext.separate_streets)
     joints = join_sidewalks(g) if args.curbs is not None else 0
     corners = add_corner_links(g, centers, args.max_edge_m)
+    if args.curbs is not None:
+        ends = add_corner_links(g, loose_ends(g), args.max_edge_m)
+        print(f"joined {ends.links} loose ends of the curbs' sidewalks", flush=True)
     lengths = [doubled_all[i] for i in sorted(doubled_all)]
     back = put_back_needed(g, removed)
+    # A piece can be reached by way of another.
+    for _ in range(3 if args.curbs is not None else 0):
+        gaps = gaps_to_network(g)
+        linked = add_corner_links(g, gaps, args.max_edge_m)
+        print(f"{len(gaps)} pieces of sidewalk near the main network, joined by {linked.links} links", flush=True)
     doubled, doubled_m, doubled_kept = len(lengths) - len(back), sum(lengths) - sum(lengths[i] for i in back), len(back)
     print(
         f"dropped {doubled} street edges ({doubled_m / 1000:.0f} km) doubled by sidewalks, "
