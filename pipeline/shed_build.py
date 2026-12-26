@@ -16,12 +16,27 @@ import urllib.parse
 import urllib.request
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import TypedDict
 
 import numpy as np
 import shapely
 
 import tileformat as tf
 import walkformat as wf
+
+# A ring's points, as longitude and latitude in degrees.
+type LonLats = list[tuple[float, float]]
+
+
+class ShedSource(TypedDict):
+    fetched: str
+
+
+class ShedFile(TypedDict):
+    format: str
+    source: ShedSource
+    polygons: list[list[list[int]]]
+
 
 PERMITS_URL = "https://data.cityofnewyork.us/resource/rbx6-tga4.json"
 FOOTPRINTS_URL = "https://data.cityofnewyork.us/resource/5zhs-2jue.json"
@@ -284,6 +299,26 @@ def shed_cover(
     return shapely.simplify(cover, 0.2 / mpu), sides
 
 
+def served_sheds(polygons: list[list[LonLats]], fetched: str) -> ShedFile:
+    """The bands as the app reads them (`SHEDS.md`, "Output"): each ring a flat list of deltas in 1e-6 degrees.
+
+    Each point is from the one before it in the whole file, across rings and polygons, and the first from (0, 0).
+    """
+    last_x = last_y = 0
+    packed: list[list[list[int]]] = []
+    for polygon in polygons:
+        rings: list[list[int]] = []
+        for ring in polygon:
+            deltas: list[int] = []
+            for lon, lat in ring:
+                x, y = round(lon * 1e6), round(lat * 1e6)
+                deltas += [x - last_x, y - last_y]
+                last_x, last_y = x, y
+            rings.append(deltas)
+        packed.append(rings)
+    return {"format": "sheds-2", "source": {"fetched": fetched}, "polygons": packed}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("walk_dir", type=Path, help="walking tiles (`<walk_dir>/15/<x>/<y>.bin`)")
@@ -323,9 +358,10 @@ def main() -> None:
     print(f"{len(lines)} sidewalk edges in {len(tiles)} tiles", flush=True)
     line_tree = shapely.STRtree(lines)
 
-    sheds = []
+    sheds = 0
+    bands: list[list[LonLats]] = []
     sides_kept = 0
-    for b, shape in shapes.items():
+    for shape in shapes.values():
         center = shape.centroid
         lat = float(tf.units_to_lonlat(np.array([center.x]), np.array([center.y]))[1][0])
         mpu = tf.meters_per_unit(lat)
@@ -333,35 +369,25 @@ def main() -> None:
         if cover is None:
             continue
         sides_kept += sides
-        polygons = []
+        before = len(bands)
         for part in getattr(cover, "geoms", [cover]):
             if not isinstance(part, shapely.Polygon) or part.area * mpu * mpu < 1.0:
                 continue
-            rings = []
+            rings: list[LonLats] = []
             for ring in [part.exterior, *part.interiors]:
                 xy = np.asarray(ring.coords)[:-1]
                 lon, lat = tf.units_to_lonlat(xy[:, 0], xy[:, 1])
-                rings.append([[round(float(x), 6), round(float(y), 6)] for x, y in zip(lon, lat, strict=True)])
-            polygons.append(rings)
-        if polygons:
-            sheds.append({"bin": b, "polygons": polygons})
+                rings.append(list(zip(lon.tolist(), lat.tolist(), strict=True)))
+            bands.append(rings)
+        sheds += len(bands) > before
 
-    require_plausible(len(sheds), MIN_SHEDS, "sheds over a sidewalk")
+    require_plausible(sheds, MIN_SHEDS, "sheds over a sidewalk")
     args.out_dir.mkdir(parents=True, exist_ok=True)
-    out = {
-        "format": "sheds-1",
-        "source": {
-            "permits": "NYC DOB NOW: Build, Approved Permits (rbx6-tga4), work type Sidewalk Shed",
-            "footprints": "NYC Building Footprints (5zhs-2jue)",
-            "fetched": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-        },
-        "widthM": args.width_m,
-        "sheds": sheds,
-    }
+    out = served_sheds(bands, now.strftime("%Y-%m-%dT%H:%M:%SZ"))
     path = args.out_dir / "sheds.json"
     path.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(
-        f"{len(sheds)} sheds over a sidewalk ({sides_kept} footprint sides), {path.stat().st_size:,} bytes",
+        f"{sheds} sheds over a sidewalk ({sides_kept} footprint sides), {path.stat().st_size:,} bytes",
         flush=True,
     )
 

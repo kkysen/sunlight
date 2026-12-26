@@ -538,7 +538,7 @@ into bands over the sidewalks in front of those buildings; see [`pipeline/SHEDS.
 - **Freshness:** sheds change weekly, so they aren't in the data release:
   CI rebuilds `sheds.json` on every deploy and once a day (see "Deployment"),
   and keeps the last good one on the data release as a fallback.
-- **Size:** one file for the city, 1.1 MB (273 KB gzipped).
+- **Size:** one file for the city, 291 KB (104 KB gzipped).
 
 ## Development
 

@@ -68,8 +68,26 @@ On 2026-11-28, 4,773 of the 5,774 sheds faced a sidewalk, along 10,294 footprint
 
 ## Output
 
-`sheds.json`: `source` (the datasets, and `fetched`, when the permits were read),
-`widthM`, and `sheds`, each with its `bin` and `polygons`,
-each polygon a list of rings (the outer one, then any holes) of `[lng, lat]` points rounded to 6 decimals,
-not closed. Pieces under 1 m² are dropped.
-It was 1.1 MB, 273 KB gzipped, on 2026-11-28: small enough to load whole once rather than tile.
+`sheds.json`, written without whitespace:
+
+```json
+{
+  "format": "sheds-2",
+  "source": {"fetched": "2026-12-26T11:23:00Z"},
+  "polygons": [[[-73980000, 40750000, 100, 0, 0, 100, -100, 0]]]
+}
+```
+
+- `source.fetched`: when the permits were read.
+- `polygons`: the bands, each a list of rings (the outer one, then any holes), not closed.
+  Pieces under 1 m² are dropped.
+
+A ring is a flat list of integers, `dLng, dLat` for each point, in 1e-6 degrees (at most 0.11 m).
+Each point is from the one before it in the whole file, across rings and polygons, and the first from (0, 0),
+so the example is a square with its first corner at 73.98° W, 40.75° N.
+
+On 2026-12-26 it was 291 KB, 104 KB gzipped: small enough to load whole once rather than tile.
+
+Before 2026-12-26 the format was `sheds-1`: `sheds`, each with its `bin` and `polygons` of `[lng, lat]` points in degrees
+(230 KB gzipped for the same sheds).
+The app still reads it, since the copy saved on the data release can be one.

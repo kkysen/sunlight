@@ -3,13 +3,31 @@ import { loadShedData, MAX_SHED_AGE_MS, parseShedData, shedDataSource, SHED_FAIL
 import type { ShedData } from "./sheds";
 import type { Fetch } from "./tileSource";
 
+/** Degrees to 6 decimals, as the files have them. */
+const rounded = (degrees: number): number => Math.round(degrees * 1e6) / 1e6;
+
 const square = (lng: number, lat: number): Array<Array<[number, number]>> => [[
   [lng, lat],
-  [lng + 0.0001, lat],
-  [lng + 0.0001, lat + 0.0001],
-  [lng, lat + 0.0001],
+  [rounded(lng + 0.0001), lat],
+  [rounded(lng + 0.0001), rounded(lat + 0.0001)],
+  [lng, rounded(lat + 0.0001)],
 ]];
 
+/** A square's ring as `pipeline/shed_build.py` writes it, its first point `[x, y]` from the last one before. */
+const squareDeltas = (x: number, y: number): number[] => [x, y, 100, 0, 0, 100, -100, 0];
+
+const compactFile = {
+  format: "sheds-2",
+  source: { fetched: "2026-11-28T12:00:00Z" },
+  polygons: [
+    [squareDeltas(-73_980_000, 40_750_000)],
+    // Each square ends at its northwest corner, 100 north of its first point.
+    [squareDeltas(10_000, 10_000 - 100)],
+    [squareDeltas(10_000, -100)],
+  ],
+};
+
+/** The same sheds in the shape before, which a deploy can still serve. */
 const file = {
   format: "sheds-1",
   source: { fetched: "2026-11-28T12:00:00Z" },
@@ -31,6 +49,20 @@ describe("sheds", () => {
     const found = shedsForArea(data, { west: -73.9805, south: 40.7495, east: -73.975, north: 40.7505 });
     expect(found).toEqual([square(-73.98, 40.75)]);
     expect(shedsForArea(data, { west: -74.1, south: 40.6, east: -74.05, north: 40.65 })).toEqual([]);
+  });
+
+  it("reads the compact shape as the same bands", () => {
+    expect(parseShedData(compactFile)).toEqual(parseShedData(file));
+    const [first, ...rest] = compactFile.polygons;
+    const withHole = { ...compactFile, polygons: [[...first ?? [], squareDeltas(10, -90)], ...rest] };
+    expect(parseShedData(withHole).polygons[0]).toEqual([...square(-73.98, 40.75), ...square(-73.97999, 40.75001)]);
+  });
+
+  it("rejects a compact file with a malformed ring, which would shift the rest", () => {
+    for (const polygons of [undefined, [[]], [[[1, 2, 3, 4]]], [[[1, 2, 3, 4, 5, 6, 7]]], [[[1, 2, 3, 4, 5, 0.5]]], [[[1, 2, 3, 4, 5, "6"]]]]) {
+      expect(() => parseShedData({ ...compactFile, polygons })).toThrow();
+    }
+    expect(parseShedData({ ...compactFile, polygons: [] }).index).toBeNull();
   });
 
   it("rejects a missing, unreadable, or stale file, so routes go on without sheds", async () => {

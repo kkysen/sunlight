@@ -17,6 +17,7 @@ from shed_build import (
     fetch_json,
     read_max_overhang_m,
     require_plausible,
+    served_sheds,
     shed_cover,
     tiles_around,
 )
@@ -101,6 +102,23 @@ class ShedCoverTest(unittest.TestCase):
         found, sides = cover(self.building, [long_enough])
         self.assertIsNotNone(found)
         self.assertEqual(sides, 1)
+
+
+class ServedShedsTest(unittest.TestCase):
+    def test_points_are_deltas_across_rings_and_polygons(self) -> None:
+        outer = [(-73.98, 40.75), (-73.9799, 40.75), (-73.9799, 40.7501)]
+        hole = [(-73.979901, 40.750001), (-73.979902, 40.750001), (-73.979902, 40.750002)]
+        self.assertEqual(
+            served_sheds([[outer, hole], [outer]], "2026-12-26T00:00:00Z"),
+            {
+                "format": "sheds-2",
+                "source": {"fetched": "2026-12-26T00:00:00Z"},
+                "polygons": [
+                    [[-73_980_000, 40_750_000, 100, 0, 0, 100], [-1, -99, -1, 0, 0, 1]],
+                    [[-98, -2, 100, 0, 0, 100]],
+                ],
+            },
+        )
 
 
 class WalkTilesTest(unittest.TestCase):

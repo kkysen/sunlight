@@ -42,17 +42,45 @@ function parsePolygon(value: unknown): ShedPolygon | null {
   return rings;
 }
 
-/** Read `sheds.json`, skipping any shed that doesn't have the expected shape. */
-export function parseShedData(json: unknown): ShedData {
-  if (typeof json !== "object" || json === null || !("sheds" in json) || !Array.isArray(json.sheds)) {
+/**
+ * The polygons of a `sheds-2` file, whose rings are flat lists of deltas in 1e-6 degrees (`pipeline/SHEDS.md`, "Output").
+ * Each point is from the one before in the whole file, so a malformed ring would shift all after it: throws on any.
+ */
+function decodePolygons(value: unknown): ShedPolygon[] {
+  if (!Array.isArray(value)) {
     throw new Error("not a sheds file");
   }
-  const fetched = "source" in json && typeof json.source === "object" && json.source !== null
-      && "fetched" in json.source && typeof json.source.fetched === "string"
-    ? json.source.fetched
-    : "";
+  let x = 0;
+  let y = 0;
+  return value.map((rings: unknown): ShedPolygon => {
+    if (!Array.isArray(rings) || rings.length === 0) {
+      throw new Error("sheds: a polygon without rings");
+    }
+    return rings.map((deltas: unknown) => {
+      if (!Array.isArray(deltas) || deltas.length < 6 || deltas.length % 2 !== 0 || !deltas.every(Number.isSafeInteger)) {
+        throw new Error("sheds: a malformed ring");
+      }
+      const ring: Array<[number, number]> = [];
+      for (let i = 0; i < deltas.length; i += 2) {
+        x += deltas[i] as number;
+        y += deltas[i + 1] as number;
+        ring.push([x / 1e6, y / 1e6]);
+      }
+      return ring;
+    });
+  });
+}
+
+/**
+ * The polygons of a `sheds-1` file, skipping any that doesn't have the expected shape.
+ * A deploy whose shed build failed serves the copy saved with the data release, which may still be one of these.
+ */
+function parseOldPolygons(sheds: unknown): ShedPolygon[] {
+  if (!Array.isArray(sheds)) {
+    throw new Error("not a sheds file");
+  }
   const polygons: ShedPolygon[] = [];
-  for (const shed of json.sheds as unknown[]) {
+  for (const shed of sheds as unknown[]) {
     if (typeof shed !== "object" || shed === null || !("polygons" in shed) || !Array.isArray(shed.polygons)) {
       continue;
     }
@@ -63,6 +91,21 @@ export function parseShedData(json: unknown): ShedData {
       }
     }
   }
+  return polygons;
+}
+
+/** Read `sheds.json`, in its current shape or the one before. */
+export function parseShedData(json: unknown): ShedData {
+  if (typeof json !== "object" || json === null) {
+    throw new Error("not a sheds file");
+  }
+  const fetched = "source" in json && typeof json.source === "object" && json.source !== null
+      && "fetched" in json.source && typeof json.source.fetched === "string"
+    ? json.source.fetched
+    : "";
+  const polygons = "format" in json && json.format === "sheds-2"
+    ? decodePolygons("polygons" in json ? json.polygons : undefined)
+    : parseOldPolygons("sheds" in json ? json.sheds : undefined);
   let index: Flatbush | null = null;
   if (polygons.length > 0) {
     index = new Flatbush(polygons.length);
