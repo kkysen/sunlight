@@ -980,7 +980,7 @@ input[type="range"] {
 
 @media (hover: hover) {
   .icon-button:enabled:hover, .stop:enabled:hover, #clear:hover, #leave:hover, #when:hover,
-  #layers button[aria-pressed="false"]:hover, .result-head button:hover, #city:hover {
+  #layers button[aria-pressed="false"]:hover, .result-head button:hover {
     color: var(--ink);
     background-color: #e8edeb;
   }

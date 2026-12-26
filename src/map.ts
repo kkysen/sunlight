@@ -2,6 +2,7 @@ import * as maplibregl from "maplibre-gl";
 import "maplibre-gl/dist/maplibre-gl.css";
 import maplibreWorkerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import { TRANSIT_IDS, walkingStyle } from "./basemap";
+import { CITIES, COVERAGE, isCovered, savedView, saveView } from "./cities";
 import { mapRequest } from "./firstView";
 import subwayUrl from "./subway.geojson?url";
 import { element, icon, notify } from "./ui";
@@ -17,11 +18,11 @@ const STYLE_URL = "https://tiles.openfreemap.org/styles/liberty";
 /** Credit for the walking graph, as OSMF's attribution guidelines suggest. */
 const OSM_CREDIT = '<a href="https://www.openstreetmap.org/copyright" target="_blank">© OpenStreetMap contributors</a>';
 
-/** Bounding box of all five boroughs: [west, south, east, north]. */
-export const NYC_BOUNDS = new maplibregl.LngLatBounds([-74.26, 40.49, -73.7, 40.92]);
+/** Close enough to see both park paths and street shadows. */
+export const WALK_ZOOM = 15.4;
 
-/** Near Columbus Circle, where both park paths and street shadows are visible without a location fix. */
-export const WALK_VIEW = { center: new maplibregl.LngLat(-73.9815, 40.7681), zoom: 15.4 };
+/** Farther than this, such as in the other city, go straight to a location instead of sweeping over what's between. */
+const FAR_M = 50_000;
 
 /** Leave room around the pins on the exposed part of the map, including on a phone in landscape. */
 export function routePadding(): Required<maplibregl.PaddingOptions> {
@@ -73,7 +74,8 @@ export function createMap(container: HTMLElement): maplibregl.Map {
     transformStyle: (_previous, style) => walkingStyle(
       style, transit.getAttribute("aria-pressed") === "true", new URL(subwayUrl, document.baseURI).href,
     ),
-    ...WALK_VIEW,
+    // Where the last visit ended. A location fix, if it's allowed, comes next.
+    ...(savedView() ?? { center: CITIES[0]?.center ?? [0, 0], zoom: WALK_ZOOM }),
     minZoom: 8,
     maxZoom: 20,
     maxPitch: 0,
@@ -93,9 +95,7 @@ export function createMap(container: HTMLElement): maplibregl.Map {
   markResizes(map);
   map.addControl(new maplibregl.NavigationControl({ showCompass: true }));
   map.addControl(new maplibregl.ScaleControl({ maxWidth: 95, unit: "metric" }));
-  element("city").addEventListener("click", () => {
-    map.fitBounds(NYC_BOUNDS, { padding: routePadding(), duration: 600, linear: true }, { cityOverview: true });
-  });
+  map.on("moveend", () => saveView({ center: map.getCenter().toArray(), zoom: map.getZoom() }));
   transit.addEventListener("click", () => {
     const enabled = transit.getAttribute("aria-pressed") !== "true";
     transit.setAttribute("aria-pressed", String(enabled));
@@ -189,9 +189,9 @@ export function addLocation(
         return;
       }
       const point: [number, number] = [coords.longitude, coords.latitude];
-      if (!NYC_BOUNDS.contains(point)) {
+      if (!isCovered(point)) {
         stop();
-        notify("Walking routes cover New York City. Pick a start on the map.");
+        notify(`Walking routes cover ${COVERAGE}. Pick a start on the map.`);
         return;
       }
       stale = false;
@@ -224,7 +224,12 @@ export function addLocation(
     latest = point;
     if (following) {
       const zoom = requesting ? Math.max(map.getZoom(), 16) : map.getZoom();
-      map.easeTo({ center: point, zoom, duration: requesting ? 480 : 250 }, { locating: true });
+      const view = { center: point, zoom };
+      if (map.getCenter().distanceTo(maplibregl.LngLat.convert(point)) > FAR_M) {
+        map.jumpTo(view, { locating: true });
+      } else {
+        map.easeTo({ ...view, duration: requesting ? 480 : 250 }, { locating: true });
+      }
     }
     onFix(point, requesting && following, stale);
     requesting = false;
@@ -240,7 +245,7 @@ export function addLocation(
     }
   });
   map.on("movestart", (event) => {
-    if (!isResizing() && !("locating" in event) && (!map.isZooming() || "cityOverview" in event)) {
+    if (!isResizing() && !("locating" in event) && !map.isZooming()) {
       touched = true;
       follow(false);
     }

@@ -79,7 +79,7 @@ export function addSunPanel(): SunPanel {
     }
     const ms = fromInputValue(input.value);
     if (ms === null && (input.value !== "" || input.validity.badInput)) {
-      input.setCustomValidity("Choose a valid New York date and time.");
+      input.setCustomValidity("Choose a valid date and time.");
     }
     if (!(report ? input.reportValidity() : input.checkValidity())) {
       return false;
@@ -146,7 +146,7 @@ export function addSunPanel(): SunPanel {
       const today = start <= Date.now() && Date.now() < end;
       element("day-label").textContent = `${today ? "Today" : weekday.format(ms)}, ${dateFormat.format(ms)}`;
       element("time-label").textContent = formatClock(ms);
-      when.setAttribute("aria-label", `Change departure, ${dateFormat.format(ms)}, ${formatClock(ms)} New York time`);
+      when.setAttribute("aria-label", `Change departure, ${dateFormat.format(ms)}, ${formatClock(ms)} Eastern time`);
       now.setAttribute("aria-pressed", String(live));
       if (!edit.hidden && document.activeElement !== input) {
         input.value = toInputValue(live ? ceilToInputStep(ms) : ms);

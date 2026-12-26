@@ -102,7 +102,7 @@ export default defineConfig({
         id: "/sunlight/",
         name: "sunlight",
         short_name: "sunlight",
-        description: "Walk in the sun or the shade in New York City.",
+        description: "Walk in the sun or the shade in New York City and Philadelphia.",
         display: "standalone",
         orientation: "any",
         theme_color: THEME_COLOR,

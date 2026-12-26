@@ -1,11 +1,12 @@
 import type { LngLatBounds, Map as MapLibreMap } from "maplibre-gl";
+import { CITIES, isCovered, wayBack } from "./cities";
 import { includeFirstView } from "./firstView";
-import { isResizing, NYC_BOUNDS, WALK_VIEW } from "./map";
+import { WALK_ZOOM } from "./map";
 import { isSunUp } from "./shadow";
 import { ShadowGlLayer } from "./shadowGl";
 import { isShadowResponse, shadowDetail, type ShadowCancel, type ShadowRequest, type ShadowResponse } from "./shadowProtocol";
 import type { SunPosition } from "./sun";
-import { DATA_RECHECK_MS, type Bounds } from "./tileSource";
+import { DATA_RECHECK_MS, intersects, type Bounds } from "./tileSource";
 
 /** Current building and tree shadows on the map, computed in `src/shadowWorker.ts`. */
 
@@ -72,21 +73,7 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null, 
   let visible = true;
   let busyTimer: number | undefined;
   let reportedUnavailable = false;
-  let lastCenter = WALK_VIEW.center;
-  let beforeOverview: typeof WALK_VIEW | null = null;
-
-  // Fitting the whole city shifts its center to make room for the panels.
-  // A deliberate pan in the overview chooses a new neighborhood to zoom into.
-  map.on("movestart", (event) => {
-    if (isResizing()) return;
-    if ("cityOverview" in event) {
-      if (map.getZoom() >= 13 && NYC_BOUNDS.contains(map.getCenter())) {
-        beforeOverview = { center: map.getCenter(), zoom: map.getZoom() };
-      }
-    } else {
-      beforeOverview = null;
-    }
-  });
+  let lastCenter = map.getCenter().toArray();
 
   const cancel = (): void => {
     window.clearTimeout(busyTimer);
@@ -105,22 +92,17 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null, 
     setNote(note, action);
   };
 
-  const returnToCity = (): void => {
-    map.easeTo({ center: lastCenter, zoom: WALK_VIEW.zoom, duration: 550 });
-  };
-
   const zoomCloser = (): void => {
-    const center = map.getCenter();
-    const view = beforeOverview ?? { center: NYC_BOUNDS.contains(center) ? center : lastCenter, zoom: WALK_VIEW.zoom };
-    map.easeTo({ ...view, duration: 550 });
+    const center = map.getCenter().toArray();
+    map.easeTo({ center: isCovered(center) ? center : wayBack(center, lastCenter).center, zoom: WALK_ZOOM, duration: 550 });
   };
 
   const show = (response: ShadowResponse): void => {
     switch (response.type) {
       case "shadow":
         layer.setMesh(response.mesh);
-        if (response.buildings + response.treeCount > 0 && !map.isMoving() && NYC_BOUNDS.contains(map.getCenter())) {
-          lastCenter = map.getCenter();
+        if (response.buildings + response.treeCount > 0 && !map.isMoving() && isCovered(map.getCenter().toArray())) {
+          lastCenter = map.getCenter().toArray();
         }
         setNote(response.failedTiles > 0 ? "Some shadows missing (offline?)" : null);
         console.debug(
@@ -141,7 +123,7 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null, 
     }
   };
 
-  /** The city overview and nighttime views don't need a worker. */
+  /** Views of a whole city and at night don't need a worker. */
   const startWorker = (): Worker => {
     const started = new Worker(new URL("./shadowWorker.ts", import.meta.url), { type: "module" });
     includeFirstView(started);
@@ -176,8 +158,10 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null, 
       return;
     }
     const bounds = map.getBounds();
-    if (!bounds.intersects(NYC_BOUNDS)) {
-      clear("Return to New York City", returnToCity);
+    const seen = viewBounds(bounds, 0);
+    if (!CITIES.some((city) => intersects(city, seen))) {
+      const { city, center } = wayBack(map.getCenter().toArray(), lastCenter);
+      clear(`Go to ${city.name}`, () => map.easeTo({ center, zoom: WALK_ZOOM, duration: 550 }));
       return;
     }
     if (!isSunUp(sun)) {
@@ -191,20 +175,19 @@ export function addShadowLayer(map: MapLibreMap, setNote: (note: string | null, 
       clear("Zoom in to see shadows", zoomCloser);
       return;
     }
-    const view = viewBounds(bounds, 0);
     const dateMs = date.getTime();
-    if (rendered && Date.now() - renderedAt < DATA_RECHECK_MS && coversView(rendered, view, dateMs, detail)) {
+    if (rendered && Date.now() - renderedAt < DATA_RECHECK_MS && coversView(rendered, seen, dateMs, detail)) {
       cancel();
       setNote(null);
       return;
     }
-    if (pending && coversView(pending, view, dateMs, detail)) {
+    if (pending && coversView(pending, seen, dateMs, detail)) {
       catchUp = false;
       return;
     }
     // During a continuous drag, let one frame finish, then skip straight to the latest view.
     // Otherwise a slower device can spend the entire gesture discarding every frame it draws.
-    if (pending && (map.isMoving() || (scrubbing && coversView(pending, view, pending.dateMs, detail)))) {
+    if (pending && (map.isMoving() || (scrubbing && coversView(pending, seen, pending.dateMs, detail)))) {
       catchUp = true;
       return;
     }

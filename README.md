@@ -4,7 +4,7 @@ Walking directions that pick the sunny side of the street, or the shady one.
 
 In winter, `sunlight` finds the walking route with the most direct sun;
 in summer, the route with the most shade.
-It starts with New York City,
+It covers New York City and Philadelphia,
 where open data gives the height of every building.
 
 See [`plan.md`](plan.md) for how it will work and what's next,
@@ -20,11 +20,10 @@ and [`spec.md`](spec.md) for what's currently implemented.
   Tap the result or the dashed line to compare it with the shortest walk.
   Dots between a pin and the nearest path are outside the measured walk.
 - Drag the sun or moon to change the time, tap the date to plan another day, or tap **Now** to follow the clock.
-  All times are in New York.
+  All times are Eastern.
   On a phone, the sliders button opens the detour, flexible departure, and route color settings.
 - Tap the map again to move the destination, or **×** to clear the walk. Panning and zooming never move a pin.
   **Transit** shows the subway in its line colors at any zoom, and bus stops and entrances up close.
-  **NYC** shows all five boroughs.
 
 ## Releasing
 

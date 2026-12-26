@@ -8,11 +8,14 @@ What's planned but not built yet lives in [`plan.md`](plan.md).
 A progressive web app in vanilla TypeScript (`strict`), built with Vite,
 using MapLibre GL JS.
 
-- **Map** (`src/map.ts`, `src/basemap.ts`) opens at walking scale beside Columbus Circle.
-  "NYC" fits all five boroughs.
+- **Map** (`src/map.ts`, `src/basemap.ts`) is one continuous map, with data for New York City and Philadelphia (`src/cities.ts`).
+  What's on screen loads by itself, wherever that is; there's no city to choose.
+  It opens at walking scale where the last visit ended, kept only on the device,
+  or beside Columbus Circle on a first visit; a location, if allowed, takes over from there.
+  Away from both cities, the sun panel offers the way to the nearest one.
   The free OpenFreeMap "liberty" base style keeps its sources and attribution,
   with flatter roofs, light streets, and fewer vehicle symbols so shadows stand out.
-  "Transit" shows subway lines in the MTA's colors at every zoom (`src/subway.geojson`, from `pipeline/SUBWAY.md`), and PATH's in blue-gray,
+  "Transit" shows subway lines in the MTA's colors at every zoom (`src/subway.geojson`, from `pipeline/SUBWAY.md`), PATH's in blue-gray, and SEPTA Metro's and PATCO's in theirs,
   with colors that share a corridor side by side,
   stations from zoom 10.5, their names and routes from 13, bus stops from 16, and entrances from 17.
   The lines fade at walking scale, so the shadows and the walk stand out.
@@ -209,7 +212,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   up to 3 square km (about zoom 14.5 on a phone), shadows land on the terrain;
   wider, they're as on flat ground; over 30 square km (about zoom 13), trees are left out;
   and over 160 (about zoom 11.7), nothing is drawn and the panel offers "Zoom in to see shadows".
-  That button returns from the city overview to the previous walk unless the map has moved.
+  That button zooms in where the map is, or on the last place looked at if that spot has no data.
   It goes by area, not zoom, since a desktop window shows many times a phone's area.
   Working out a phone-sized view takes, on a desktop, 60 to 450 ms on the terrain at zoom 15,
   25 to 75 ms on flat ground at zoom 14, and 110 to 250 ms at zoom 13 with 65,000 to 109,000 trees
@@ -332,6 +335,10 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   index in about 35 ms, `shadedFraction` for 10,000 segments in about 90 ms.
 
 ## Building data
+
+This and the sections after it describe New York's data.
+Philadelphia's is built from its own sources into the same formats, and the two are joined into one set of tiles:
+see [`pipeline/PHILLY.md`](pipeline/PHILLY.md).
 
 `pipeline/` (Python, managed by `uv`) turns NYC Open Data's building footprints
 (dataset `5zhs-2jue`, all five boroughs, about 1.08 million buildings)
