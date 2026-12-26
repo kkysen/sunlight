@@ -15,7 +15,7 @@ The output directory is the data release's `places.tar.gz`, served as `data/plac
 
 Everything with a name inside the city's limits that's a station, a shop, a restaurant, a park, a landmark, an office, a named building, or a neighborhood:
 the tags are `KEYS` in `place_build.py`, with the values that aren't places to walk to, such as parking.
-Streets and addresses aren't in it.
+Streets aren't in it, and addresses are on their own (see "Addresses").
 A place mapped twice, as a point and as an outline, or a station by its parts, is listed once.
 
 ## Format
@@ -38,3 +38,34 @@ Each file has `kinds`, and `places` as rows of:
 `<city>/manifest.json` lists the files, so the app never asks for one that isn't there, and its hash is the `?v=` of their URLs.
 
 In Philadelphia (2026-12-26): 13,385 places in 534 files, 1.9 MB in all, the largest 76 KB before compression.
+
+## Addresses
+
+```sh
+cd pipeline
+uv run python address_download.py nyc ../.scratch/addresses/nyc
+uv run python address_download.py philly ../.scratch/addresses/philly
+uv run python address_build.py nyc ../.scratch/addresses/nyc ../.scratch/places
+uv run python address_build.py philly ../.scratch/addresses/philly ../.scratch/places
+```
+
+New York's are its [AddressPoint](https://data.cityofnewyork.us/d/uf93-f8nk) points,
+and Philadelphia's are its [AIS_Address_Points](https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/AIS_Address_Points/FeatureServer).
+They go beside the places, in `<city>-addresses/`, and in the same `places.tar.gz`.
+
+- A building with a range of numbers, such as 750 to 754, is listed under each number on its side of the street,
+  unless that number has a point of its own.
+- Halves, rears, and garages are left out, as are Philadelphia's apartments, which are at their building's address.
+- Street words are spelled out before they're compared, by the table that the app has too, `src/streetWords.json`:
+  "E 5TH ST" is east, 5, and street. `street_words` in `address_build.py` and `streetWords` in `src/addressSearch.ts` must agree.
+
+`<key>.json` has every street with a word that starts with those three letters, or that is that whole number:
+"5th Ave" is in `5.json`. Words that many streets have, such as "west" and "avenue", have files only for streets with no others, such as Avenue N.
+Each file has `streets`, one for each zip code that a street is in, as rows of:
+
+1. its name, as it's shown,
+2. its borough, or nothing in Philadelphia,
+3. its zip code,
+4. its house numbers, in order, with spaces between,
+5. their longitudes and latitudes in turn, in hundred-thousandths of a degree, each from the number before's, and
+6. another name that people know it by, if it has one in `ALSO`, such as 6th Ave for the Avenue of the Americas.

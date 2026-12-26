@@ -8,11 +8,11 @@ import { fetchManifest, type Fetch } from "./tileSource";
  */
 
 const FORMAT = "places1";
-const DEGREE_UNITS = 100_000;
+export const DEGREE_UNITS = 100_000;
 /** Words that no file is made for, as in `place_build.py`, and that a name needn't have: it's "High Line", not "the High Line". */
 const SKIPPED_WORDS = new Set(["the", "of", "and", "at", "in", "on", "for", "to"]);
 /** Words shorter than this must be spelled right. */
-const MIN_FORGIVING = 5;
+export const MIN_FORGIVING = 5;
 
 export interface IndexedPlace {
   name: string;
@@ -36,7 +36,7 @@ export function queryWords(text: string): string[] {
 }
 
 /** Whether `typed` starts `word`, but for one letter wrong, missing, extra, or swapped with the next. */
-function nearlyStarts(typed: string, word: string): boolean {
+export function nearlyStarts(typed: string, word: string): boolean {
   let i = 0;
   while (i < typed.length && typed[i] === word[i]) {
     i += 1;
@@ -52,7 +52,7 @@ export function matchesWords(typed: readonly string[], name: readonly string[], 
     name.some((word) => word.startsWith(part) || (forgiving && part.length >= MIN_FORGIVING && nearlyStarts(part, word))));
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
+export const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null;
 
 export function parsePlaces(json: unknown): IndexedPlace[] {
   if (!isRecord(json) || json["format"] !== FORMAT || !Array.isArray(json["kinds"]) || !Array.isArray(json["places"])) {
@@ -74,13 +74,18 @@ export function parsePlaces(json: unknown): IndexedPlace[] {
   });
 }
 
-/** Finds the places in a city, by its directory of `data/places/`, that have every word of a query. Rejects if they can't be loaded. */
-export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: string, query: string) => Promise<IndexedPlace[]> {
+/**
+ * Loads a city's file for the first of some words' keys that there is one for, with its manifest and each file loaded once.
+ * Gives nothing if there's no such file. Rejects if it can't be loaded.
+ */
+export function cityFiles<T>(
+  dataUrl: string, format: string, parse: (json: unknown) => T[], fetchFn: Fetch,
+): (directory: string, keys: readonly string[]) => Promise<T[]> {
   const manifests = new Map<string, Promise<{ files: Set<string>; version: string }>>();
-  const files = new Map<string, Promise<IndexedPlace[]>>();
+  const files = new Map<string, Promise<T[]>>();
 
   /** Shares a load, and forgets it if it fails, so that the next search tries again. */
-  function once<T>(loads: Map<string, Promise<T>>, key: string, load: () => Promise<T>): Promise<T> {
+  function once<L>(loads: Map<string, Promise<L>>, key: string, load: () => Promise<L>): Promise<L> {
     let loading = loads.get(key);
     if (loading === undefined) {
       loading = load();
@@ -90,23 +95,37 @@ export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: 
     return loading;
   }
 
-  async function loadManifest(city: string): Promise<{ files: Set<string>; version: string }> {
-    const { text, version } = await fetchManifest(`${dataUrl}${city}/`, fetchFn);
+  async function loadManifest(directory: string): Promise<{ files: Set<string>; version: string }> {
+    const { text, version } = await fetchManifest(`${dataUrl}${directory}/`, fetchFn);
     const json: unknown = JSON.parse(text);
-    if (!isRecord(json) || json["format"] !== FORMAT || !Array.isArray(json["files"])) {
-      throw new Error("not an index of places");
+    if (!isRecord(json) || json["format"] !== format || !Array.isArray(json["files"])) {
+      throw new Error(`${directory}: not an index of files`);
     }
     return { files: new Set(json["files"].filter((file) => typeof file === "string")), version };
   }
 
-  async function loadFile(url: string): Promise<IndexedPlace[]> {
+  async function loadFile(url: string): Promise<T[]> {
     const response = await fetchFn(url);
     if (!response.ok) {
-      throw new Error(`places: HTTP ${response.status}`);
+      throw new Error(`${url}: HTTP ${response.status}`);
     }
-    return parsePlaces(await response.json());
+    return parse(await response.json());
   }
 
+  return async (directory, keys) => {
+    const manifest = await once(manifests, directory, () => loadManifest(directory));
+    const key = keys.find((k) => manifest.files.has(k));
+    if (key === undefined) {
+      return [];
+    }
+    const url = `${dataUrl}${directory}/${key}.json?v=${manifest.version}`;
+    return once(files, url, () => loadFile(url));
+  };
+}
+
+/** Finds the places in a city, by its directory of `data/places/`, that have every word of a query. Rejects if they can't be loaded. */
+export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: string, query: string) => Promise<IndexedPlace[]> {
+  const load = cityFiles(dataUrl, FORMAT, parsePlaces, fetchFn);
   return async (city, query) => {
     const typed = queryWords(query);
     // The longest is likely the least common.
@@ -114,13 +133,7 @@ export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: 
     if (word === undefined) {
       return [];
     }
-    const manifest = await once(manifests, city, () => loadManifest(city));
-    const start = word.slice(0, 2);
-    if (!manifest.files.has(start)) {
-      return [];
-    }
-    const url = `${dataUrl}${city}/${start}.json?v=${manifest.version}`;
-    const places = await once(files, url, () => loadFile(url));
+    const places = await load(city, [word.slice(0, 2)]);
     const matching = (forgiving: boolean): IndexedPlace[] =>
       places.filter(({ name, also }) => matchesWords(typed, [...searchWords(name), ...also.split(" ")], forgiving));
     const exact = matching(false);

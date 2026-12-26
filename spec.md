@@ -76,8 +76,12 @@ Pin names come from nearby labels or a named street within 30 m.
 Selecting an endpoint also opens a search of the whole city's places by name, including transit stops (`src/placeSearch.ts`,
 from [`pipeline/PLACES.md`](pipeline/PLACES.md)): the words in any order, partly typed, and with a mistake in a longer one if nothing matches as it's spelled.
 The city is the one nearest the start or the map's center. What's on screen shows at once, and is all there is offline until the city's list is cached.
-It doesn't have streets or addresses.
-The query and pin coordinates stay on the device; searching downloads the list for one word's first two letters.
+A query that starts with a house number, such as "350 5th ave" or "25-07 93 st queens", is also looked up as a street address (`src/addressSearch.ts`),
+from the cities' own address points: the street's words spelled out or abbreviated, with or without a borough, zip code, or apartment.
+The same address in several boroughs is listed for each, the nearest first.
+Streets alone, without a number, aren't in it.
+The query and pin coordinates stay on the device; searching downloads the list for one word's first two letters,
+and for an address, the streets with one word's first three letters, or with one number.
 Suggestions show straight-line distances from the start for destinations, or from the map center for starts.
 The start follows the map center until the first destination is chosen, or your location when tracking.
 A move over 50 m replans the walk.

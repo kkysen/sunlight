@@ -1,11 +1,13 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
+import { addressIndex, parseAddress } from "./addressSearch";
 import { nearestCity } from "./cities";
-import { placesFrom, rankPlaces, searchPlaces, type Pin, type Place } from "./places";
+import { placesFrom, rankPlaces, searchPlaces, withAddresses, type Pin, type Place } from "./places";
 import { placeIndex } from "./placeSearch";
 import type { Point } from "./routeMap";
 import { element, icon } from "./ui";
 
 const searchCity = placeIndex(`${import.meta.env.BASE_URL}data/places/`);
+const searchAddresses = addressIndex(`${import.meta.env.BASE_URL}data/places/`);
 
 const TYPES: Record<string, string> = {
   railway: "Station", bus: "Bus stop", bicycle_rental: "Bike station", atm: "ATM", fast_food: "Food",
@@ -40,13 +42,25 @@ export function addPlacePicker(
     showPlaces(rankPlaces([...onScreen], query));
     note.textContent = onScreen.length === 0 ? "Searching…" : "";
     const city = nearestCity(from);
+    const address = parseAddress(query);
     try {
-      const found = placesFrom(from, await searchCity(city.id, query));
+      const [inCity, addresses] = await Promise.allSettled([
+        searchCity(city.id, query),
+        address === null ? [] : searchAddresses(city.id, address),
+      ]);
       if (id !== latest) return;
+      const found = placesFrom(from, inCity.status === "fulfilled" ? inCity.value : []);
+      const located = addresses.status === "fulfilled" ? addresses.value : [];
+      // Either is worth showing without the other.
+      if (found.length + located.length === 0 && (inCity.status === "rejected" || addresses.status === "rejected")) {
+        throw new Error("couldn't search the city");
+      }
       // The city's first, since they know which are notable.
-      const matches = rankPlaces([...found, ...onScreen], query);
+      const matches = withAddresses(rankPlaces([...found, ...onScreen], query), located, query, from);
       showPlaces(matches);
-      note.textContent = matches.length > 0 ? "" : waitingForMap ? "Loading places…" : `No places found in ${city.name}. Check the spelling, or tap the map.`;
+      note.textContent = matches.length > 0 ? "" : waitingForMap ? "Loading places…"
+        : address !== null ? `We couldn't find that address in ${city.name}. Check the spelling, or tap the map.`
+          : `No places found in ${city.name}. Check the spelling, or tap the map.`;
     } catch {
       if (id !== latest) return;
       note.textContent = onScreen.length > 0 ? "" : "Couldn't search the city. Check your connection, or tap the map.";
@@ -68,7 +82,7 @@ export function addPlacePicker(
       const name = document.createElement("span");
       name.textContent = place.name;
       const hint = document.createElement("small");
-      const type = TYPES[kind] ?? kind.replaceAll("_", " ");
+      const type = place.area ?? TYPES[kind] ?? kind.replaceAll("_", " ");
       const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(1)} km`;
       hint.textContent = `${type} · ${distance}`;
       name.append(hint);

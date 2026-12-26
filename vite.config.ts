@@ -264,8 +264,8 @@ export default defineConfig({
             },
           },
           {
-            // The lists of places searched before, versioned like the building tiles.
-            urlPattern: /\/data\/places\/\w+\/\w+\.json\?v=/,
+            // The lists of places and addresses searched before, versioned like the building tiles.
+            urlPattern: /\/data\/places\/[\w-]+\/\w+\.json\?v=/,
             handler: "CacheFirst",
             options: {
               cacheName: "sunlight-places",
@@ -274,7 +274,7 @@ export default defineConfig({
             },
           },
           {
-            urlPattern: /\/data\/places\/\w+\/manifest\.json$/,
+            urlPattern: /\/data\/places\/[\w-]+\/manifest\.json$/,
             handler: "NetworkFirst",
             options: {
               cacheName: "sunlight-places-manifest",

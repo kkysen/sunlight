@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { distanceToStreet, rankPlaces } from "./places";
+import { distanceToStreet, rankPlaces, withAddresses } from "./places";
 import { createProjection } from "./projection";
 
 const projection = createProjection(-73.98, 40.75);
@@ -37,6 +37,14 @@ describe("local place results", () => {
     const far = place("Green Park", "park", 60);
     const rest = [70, 80, 90].map((distance) => place(`Park ${distance}`.split(" ").reverse().join(" "), "park", distance));
     expect(rankPlaces([...rest, far, prefix, near, exact], "park")).toEqual([exact, prefix, near, far, ...rest.slice(0, 2)]);
+  });
+
+  it("puts addresses, the nearest first, after places named what's typed", () => {
+    const address = (name: string, distanceM: number) => ({ name, area: "", point: point(0, distanceM) });
+    const store = place("7-Eleven", "shop", 900);
+    const other = place("Pier 11 Slip 7", "pier", 10);
+    const found = withAddresses([store, other], [address("7 11th St", 500), address("7 E 11th St", 100)], "7 eleven", [-73.98, 40.75]);
+    expect(found.map(({ name }) => name)).toEqual(["7-Eleven", "7 E 11th St", "7 11th St", "Pier 11 Slip 7"]);
   });
 
   it("puts a notable place before nearer ones, within reason", () => {

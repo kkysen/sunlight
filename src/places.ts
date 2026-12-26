@@ -2,6 +2,7 @@ import type { Map as MapLibreMap } from "maplibre-gl";
 import type { Position } from "geojson";
 import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
+import type { Address } from "./addressSearch";
 import { matchesWords, queryWords, searchWords, type IndexedPlace } from "./placeSearch";
 import type { Point } from "./routeMap";
 
@@ -15,6 +16,8 @@ export interface Place extends Pin {
   distanceM: number;
   /** Known well enough to be meant from farther away. */
   notable?: boolean;
+  /** An address's borough and zip code. */
+  area?: string;
 }
 
 /** How many times as far away a notable place can be and still come first. */
@@ -114,6 +117,17 @@ export function placesFrom(origin: Point, found: readonly IndexedPlace[]): Place
   return found.map(({ name, kind, point, notable }) => ({
     name, kind, point, notable, distanceM: Math.hypot(...projection.project(...point)),
   }));
+}
+
+/** A search's results: `places`, already ranked, with addresses, the nearest first, before all but those whose names start with the query. */
+export function withAddresses(places: readonly Place[], addresses: readonly Address[], query: string, origin: Point): Place[] {
+  const projection = createProjection(...origin);
+  const found = addresses
+    .map(({ name, area, point }): Place => ({ name, area, point, kind: "address", distanceM: Math.hypot(...projection.project(...point)) }))
+    .sort((a, b) => a.distanceM - b.distanceM);
+  const typed = queryWords(query).join(" ");
+  const named = places.filter((place) => queryWords(place.name).join(" ").startsWith(typed));
+  return [...named, ...found, ...places.filter((place) => !named.includes(place))].slice(0, MAX_RESULTS);
 }
 
 /** Matches among the labels on screen, which need no download. */

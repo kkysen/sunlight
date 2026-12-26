@@ -13,7 +13,7 @@ and [`spec.md`](spec.md) for what's currently implemented.
 ## Using the map
 
 - Pan to put the green dot at your start, or use the location arrow.
-  Tap a destination, drag either pin, or select a row in the planner to search for places in the current map view.
+  Tap a destination, drag either pin, or select a row in the planner to search the whole city for places by name or for street addresses.
   With the map focused, the arrow keys pan and `Enter` places the selected pin at the center.
 - Choose **More sun** or **More shade** (the sun and the umbrella on a phone).
   The walk is orange where it's mostly sunny and blue where it's mostly shady.
