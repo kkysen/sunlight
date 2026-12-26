@@ -1,6 +1,6 @@
-"""Turn downloaded NYC building footprint pages into `SLB1` tiles and a manifest.
+"""Turn a city's downloaded building footprint pages into `SLB1` tiles and a manifest.
 
-Reads the `page-NNNN.csv` files written by `download.py` one page at a time,
+Reads the `page-NNNN.csv` files written by `download.py` (or `philly_download.py`) one page at a time,
 cleans heights, projects and quantizes footprints,
 assigns each building to the zoom-15 tile containing the center of its bounding box,
 and writes `<out>/15/<x>/<y>.bin` plus `<out>/manifest.json`.
@@ -23,6 +23,7 @@ import numpy as np
 import shapely
 
 import tileformat as tf
+from cities import CITIES, add_city_argument
 
 csv.field_size_limit(sys.maxsize)
 
@@ -31,7 +32,6 @@ FEET_TO_M = 0.3048
 # and 417 m (One World Trade Center, whose 541 m spire is not a roof).
 MAX_PLAUSIBLE_HEIGHT_FT = 1600.0
 PLACEHOLDER_FEATURE_CODE = "1003"
-NYC_LAT = 40.7
 
 
 @dataclass
@@ -185,9 +185,11 @@ def main() -> None:
         default=0.1,
         help="Douglas-Peucker tolerance in ground meters (0 disables), default 0.1",
     )
+    add_city_argument(parser)
     args = parser.parse_args()
+    city = CITIES[args.city]
 
-    tolerance_units = args.simplify_m / tf.meters_per_unit(NYC_LAT)
+    tolerance_units = args.simplify_m / tf.meters_per_unit(city.lat)
     tiles: dict[tuple[int, int], list[TileEntry]] = {}
     counts = Counts()
     heights_ft: list[float] = []
@@ -237,8 +239,8 @@ def main() -> None:
         "tileZoom": tf.TILE_ZOOM,
         "coordZoom": tf.COORD_ZOOM,
         "source": {
-            "dataset": "NYC Open Data BUILDING (5zhs-2jue)",
-            "url": "https://data.cityofnewyork.us/d/5zhs-2jue",
+            "dataset": city.buildings[0],
+            "url": city.buildings[1],
             "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
         },
         "simplifyM": args.simplify_m,

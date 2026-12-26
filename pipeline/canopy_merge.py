@@ -19,12 +19,8 @@ from scipy.spatial import cKDTree
 import tileformat as tf
 import treeformat as trf
 from build_tiles import morton, tile_center_lat
-from tree_build import INVENTORY, KeyedTree, write_tiles
-
-SOURCE = {
-    "dataset": f"{INVENTORY['dataset']}; NYC 2017 Topobathymetric LiDAR (7sc8-jtbz) and Land Cover (he6d-2qns)",
-    "url": INVENTORY["url"],
-}
+from cities import CITIES, add_city_argument
+from tree_build import KeyedTree, write_tiles
 
 # The city's tallest known tree, the Queens Giant, is about 41 m; what's taller is by a tower or on a roof.
 MAX_TOP_M = 41.0
@@ -76,7 +72,9 @@ def main() -> None:
     parser.add_argument("buildings_dir", type=Path, help="building tiles from `build_tiles.py`")
     parser.add_argument("out_dir", type=Path, help="tile output directory (served)")
     parser.add_argument("debug_dir", type=Path)
+    add_city_argument(parser)
     args = parser.parse_args()
+    city = CITIES[args.city]
     if args.out_dir.resolve() == args.trees_dir.resolve():
         parser.error("the output would replace the street-tree tiles it's made from")
     started = time.monotonic()
@@ -135,7 +133,7 @@ def main() -> None:
                 added += 1
         if keyed:
             tiles[tile] = keyed
-    sizes = write_tiles(args.out_dir, tiles, SOURCE)
+    sizes = write_tiles(args.out_dir, tiles, {"dataset": f"{city.trees[0]}; {city.canopy}", "url": city.trees[1]})
     stats = {
         "crowns": crowns,
         "too_tall": crowns - len(found),

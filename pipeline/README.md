@@ -13,6 +13,8 @@ the decks of viaducts and bridges, in [`DECKS.md`](DECKS.md),
 the sidewalk sheds, rebuilt daily from building permits, in [`SHEDS.md`](SHEDS.md),
 and the subway map, in [`SUBWAY.md`](SUBWAY.md).
 
+These describe New York's data. Philadelphia's sources, and joining the two cities, are in [`PHILLY.md`](PHILLY.md).
+
 ## Running it
 
 Needs `uv`, which installs the pinned Python and dependencies (`pyproject.toml`, `uv.lock`).

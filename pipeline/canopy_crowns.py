@@ -1,4 +1,4 @@
-"""Split the 2017 LiDAR's tree canopy into crowns.
+"""Split the LiDAR's tree canopy into crowns.
 
 Reads each tile's canopy heights (`canopy_raster.py`) and tree-canopy mask (`canopy_cover.py`),
 finds each crown's top as the highest point around it within a radius that grows with its height,
@@ -19,6 +19,7 @@ from scipy import ndimage
 from skimage.segmentation import watershed
 
 from canopy_raster import BIN_M, BINS, CELL_FT, CELLS, FT, TILE_FT, replacing
+from cities import CITIES, add_city_argument
 
 CELL_M = CELL_FT * FT
 # Cells read from the tiles around, 19 m: more than nearly any crown's radius, so a crown on an edge is split the same from both sides.
@@ -113,12 +114,12 @@ def split(top: npt.NDArray[np.float32], hist: npt.NDArray[np.uint8]) -> Floats:
     return found[area >= MIN_AREA_M2]
 
 
-def build(canopy_dir: Path, cover_dir: Path, x: int, y: int, out: Path) -> int:
+def build(canopy_dir: Path, cover_dir: Path, x: int, y: int, out: Path, epsg: int) -> int:
     """Write one tile's crowns, those whose middle is in it, and return how many."""
     found = split(*mosaic(canopy_dir, cover_dir, x, y))
     row, col = found[:, 0] + 0.5 - PAD, found[:, 1] + 0.5 - PAD
     mine = (row >= 0) & (row < CELLS) & (col >= 0) & (col < CELLS)
-    to_lonlat = Transformer.from_crs(2263, 4326, always_xy=True)
+    to_lonlat = Transformer.from_crs(epsg, 4326, always_xy=True)
     lon, lat = to_lonlat.transform(x * TILE_FT + col[mine] * CELL_FT, (y + 1) * TILE_FT - row[mine] * CELL_FT)
     np.save(out, np.column_stack([lon, lat, found[mine, 2:]]))
     return int(mine.sum())
@@ -131,7 +132,9 @@ def main() -> None:
     parser.add_argument("out_dir", type=Path)
     parser.add_argument("--workers", type=int, default=4, help="each takes about 1 GB of memory")
     parser.add_argument("--only", help="tiles to build, as `x_y` separated by commas, keeping the others already built (default all)")
+    add_city_argument(parser)
     args = parser.parse_args()
+    epsg = CITIES[args.city].epsg
     only = None if args.only is None else set(args.only.split(","))
     names = [p.stem for p in sorted(args.cover_dir.glob("*.npy")) if (args.canopy_dir / f"{p.stem}.npz").exists()]
     names = [n for n in names if only is None or n in only]
@@ -141,7 +144,7 @@ def main() -> None:
         jobs = {}
         for name in names:
             x, y = map(int, name.split("_"))
-            jobs[pool.submit(build, args.canopy_dir, args.cover_dir, x, y, out_dir / f"{name}.npy")] = name
+            jobs[pool.submit(build, args.canopy_dir, args.cover_dir, x, y, out_dir / f"{name}.npy", epsg)] = name
         for done, job in enumerate(as_completed(jobs), 1):
             total += job.result()
             if done % 20 == 0 or done == len(names):

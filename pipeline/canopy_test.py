@@ -82,7 +82,7 @@ class TileEdgeTest(unittest.TestCase):
                 np.save(work / f"{x}_80.npy", np.packbits(top[part] > 0, axis=1))
             found = []
             for x in (400, 401):
-                cc.build(work, work, x, 80, work / "out.npy")
+                cc.build(work, work, x, 80, work / "out.npy", 2263)
                 found.append(np.load(work / "out.npy"))
         self.assertEqual([len(f) for f in found], [2, 2])
         every = np.concatenate(found)

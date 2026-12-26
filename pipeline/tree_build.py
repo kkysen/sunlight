@@ -1,4 +1,4 @@
-"""Build `SLT1` street-tree tiles from Forestry Tree Points CSV pages (`tree_download.py`).
+"""Build `SLT1` street-tree tiles from tree inventory CSV pages (`tree_download.py` or `philly_download.py`).
 
 Each tree becomes a crown (radius, base, and top, from `tree_crown.py`)
 at its trunk, in the zoom-15 tile holding the trunk, Morton-ordered within the tile.
@@ -20,6 +20,7 @@ import numpy as np
 import tileformat as tf
 import treeformat as trf
 from build_tiles import morton, tile_center_lat
+from cities import CITIES, add_city_argument
 from tree_crown import crown, species_for
 
 # Over 100 inches (2.5 m) of trunk: no NYC street tree is that wide,
@@ -28,12 +29,6 @@ MAX_DBH_IN = 100
 
 # A tree with what orders it in its tile: its trunk's Morton code, then its ID.
 KeyedTree = tuple[int, int, trf.Tree]
-
-# The street trees' source, in the manifest.
-INVENTORY = {
-    "dataset": "NYC Parks Forestry Tree Points (hn5i-inap)",
-    "url": "https://data.cityofnewyork.us/d/hn5i-inap",
-}
 
 
 def quantiles(a: np.ndarray) -> dict[str, float]:
@@ -107,7 +102,9 @@ def main() -> None:
     parser.add_argument("raw_dir", type=Path, help="directory of `page-NNNN.csv` files")
     parser.add_argument("out_dir", type=Path, help="tile output directory (served)")
     parser.add_argument("debug_dir", type=Path, help="directory for `stats.json`")
+    add_city_argument(parser)
     args = parser.parse_args()
+    dataset, url = CITIES[args.city].trees
 
     tiles: dict[tuple[int, int], list[KeyedTree]] = {}
     dropped: collections.Counter[str] = collections.Counter()
@@ -158,7 +155,7 @@ def main() -> None:
         kept = sum(len(v) for v in tiles.values())
         print(f"{page.name}: {kept} kept, {len(tiles)} tiles, {time.monotonic() - started:.0f} s", flush=True)
 
-    sizes = write_tiles(args.out_dir, tiles, INVENTORY)
+    sizes = write_tiles(args.out_dir, tiles, {"dataset": dataset, "url": url})
     stats = {
         "rows": rows,
         "evergreen": evergreen,

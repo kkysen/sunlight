@@ -1,20 +1,20 @@
 """Turn the OpenStreetMap extract into `SLW1` walking graph tiles and a manifest.
 
 Reads the `.osm.pbf` written by `walk_download.py` in one pass,
-keeps the walkable ways (see `classify`) with at least one node inside New York City,
+keeps the walkable ways (see `classify`) with at least one node inside the city,
 splits them into edges at every node shared with another walkable way
 and then into pieces of at most `--max-edge-m` meters,
 assigns each edge to the zoom-15 tile containing the midpoint of its two end nodes,
 and writes `<out>/15/<x>/<y>.bin` plus `<out>/manifest.json`.
 Also writes, in `<debug>`, `stats.json` (counts and the reasons ways were dropped),
-`boroughs.json` (borough outlines as WKT, for `walk_check.py`),
+`boroughs.json` (the outlines of the boroughs, or of a city without them, as WKT, for `walk_check.py`),
 `edge_ways.json` (each tile's OSM way IDs, in edge order),
 `ways.json` (the name and `highway` of every kept way),
 `dropped.json` (the name, `highway`, and reason of every dropped way with a name),
 and `build-stamp.json`.
 
 The build is skipped when `build-stamp.json` shows the same input (its MD5),
-the same scripts (a hash of this file, `walkformat.py`, and `tileformat.py`),
+the same scripts (a hash of this file, `walkformat.py`, `tileformat.py`, and `cities.py`),
 and the same options as last time, unless `--force` is given.
 """
 
@@ -36,17 +36,7 @@ import shapely.ops
 
 import tileformat as tf
 import walkformat as wf
-
-NYC_RELATION = 175905
-BOROUGH_RELATIONS = {
-    8398124: "Manhattan",
-    9691750: "Brooklyn",
-    9691819: "Queens",
-    9691916: "Bronx",
-    9691948: "Staten Island",
-}
-# A loose box around NYC, to skip the rest of the state before the exact boundary test.
-NYC_BBOX = (-74.30, 40.45, -73.65, 40.95)
+from cities import CITIES, City, add_city_argument
 
 FOOT_YES = {"yes", "designated", "permissive", "official"}
 FOOT_NO = {"no", "private"}
@@ -154,7 +144,7 @@ class Extract:
     ways: list[Way] = field(default_factory=list)
     names: dict[int, tuple[str, str]] = field(default_factory=dict)
     dropped: collections.Counter[str] = field(default_factory=collections.Counter)
-    # Named ways near NYC that were dropped: (name, `highway`, reason).
+    # Named ways near the city that were dropped: (name, `highway`, reason).
     dropped_named: dict[int, tuple[str, str, str]] = field(default_factory=dict)
     boundary_lines: dict[int, list[tuple[str, shapely.LineString]]] = field(default_factory=dict)
     missing_locations: int = 0
@@ -162,9 +152,9 @@ class Extract:
     separate_streets: list[Way] = field(default_factory=list)
 
 
-def boundary_members(pbf: Path) -> dict[int, list[tuple[int, str]]]:
+def boundary_members(pbf: Path, city: City) -> dict[int, list[tuple[int, str]]]:
     """Each boundary relation's member ways, as (way ID, role)."""
-    wanted = {NYC_RELATION, *BOROUGH_RELATIONS}
+    wanted = {city.relation, *city.parts}
     members: dict[int, list[tuple[int, str]]] = {}
     fp = osmium.FileProcessor(str(pbf), osmium.osm.RELATION).with_filter(osmium.filter.IdFilter(wanted))
     for r in fp:
@@ -174,14 +164,14 @@ def boundary_members(pbf: Path) -> dict[int, list[tuple[int, str]]]:
     return members
 
 
-def read_extract(pbf: Path) -> Extract:
-    members = boundary_members(pbf)
+def read_extract(pbf: Path, city: City) -> Extract:
+    members = boundary_members(pbf, city)
     way_roles: dict[int, list[tuple[int, str]]] = collections.defaultdict(list)
     for rel, ms in members.items():
         for way_id, role in ms:
             way_roles[way_id].append((rel, role))
     ext = Extract(boundary_lines={rel: [] for rel in members})
-    lon0, lat0, lon1, lat1 = NYC_BBOX
+    lon0, lat0, lon1, lat1 = city.bbox
     fp = (
         osmium.FileProcessor(str(pbf), osmium.osm.NODE | osmium.osm.WAY)
         .with_locations("flex_mem")
@@ -873,15 +863,18 @@ def main() -> None:
     parser.add_argument("debug_dir", type=Path, help="directory for files only `walk_check.py` uses")
     parser.add_argument("--max-edge-m", type=float, default=50.0)
     parser.add_argument("--force", action="store_true", help="rebuild even if nothing changed")
+    add_city_argument(parser)
     args = parser.parse_args()
+    city = CITIES[args.city]
 
     here = Path(__file__).resolve().parent
     source_file = args.pbf.with_name("source.json")
     source = json.loads(source_file.read_text()) if source_file.exists() else {}
     stamp = {
         "inputMd5": input_md5(args.pbf),
-        "scriptsSha256": file_hash([here / "walk_build.py", here / "walkformat.py", here / "tileformat.py"]),
+        "scriptsSha256": file_hash([here / "walk_build.py", here / "walkformat.py", here / "tileformat.py", here / "cities.py"]),
         "maxEdgeM": args.max_edge_m,
+        "city": args.city,
     }
     stamp_file = args.debug_dir / "build-stamp.json"
     if (
@@ -894,21 +887,21 @@ def main() -> None:
         return
 
     t0 = time.time()
-    ext = read_extract(args.pbf)
-    print(f"read {len(ext.ways)} walkable ways near NYC in {time.time() - t0:.0f} s", flush=True)
+    ext = read_extract(args.pbf, city)
+    print(f"read {len(ext.ways)} walkable ways near {city.name} in {time.time() - t0:.0f} s", flush=True)
 
-    nyc = assemble(ext.boundary_lines[NYC_RELATION])
-    boroughs = {name: assemble(ext.boundary_lines[rel]) for rel, name in BOROUGH_RELATIONS.items()}
-    shapely.prepare(nyc)
+    limits = assemble(ext.boundary_lines[city.relation])
+    boroughs = {name: assemble(ext.boundary_lines[rel]) for rel, name in city.parts.items()}
+    shapely.prepare(limits)
     kept: list[Way] = []
     outside = 0
     for w in ext.ways:
         lon, lat = tf.units_to_lonlat(w.xy[:, 0], w.xy[:, 1])
-        if shapely.contains_xy(nyc, lon, lat).any():
+        if shapely.contains_xy(limits, lon, lat).any():
             kept.append(w)
         else:
             outside += 1
-    print(f"{len(kept)} ways inside NYC, {outside} outside", flush=True)
+    print(f"{len(kept)} ways inside {city.name}, {outside} outside", flush=True)
 
     g = build_graph(kept, args.max_edge_m)
     print(f"graph: {len(g.nodes)} nodes, {len(g.a)} edges, {g.nudged} nudges", flush=True)
@@ -1032,9 +1025,9 @@ def main() -> None:
     kinds = collections.Counter(wf.KINDS[k & ((1 << wf.KIND_BITS) - 1)] for k in g.kind_flags)
     flags = {name: sum(1 for k in g.kind_flags if k & bit) for name, bit in wf.FLAG_BIT.items()}
     stats = {
-        "waysNearNyc": len(ext.ways),
-        "waysInsideNyc": len(kept),
-        "waysOutsideNyc": outside,
+        "waysNearCity": len(ext.ways),
+        "waysInsideCity": len(kept),
+        "waysOutsideCity": outside,
         "waysDropped": dict(ext.dropped.most_common()),
         "missingLocations": ext.missing_locations,
         "nodes": node_count,

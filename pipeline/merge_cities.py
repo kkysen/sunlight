@@ -1,0 +1,100 @@
+"""Join each city's data into the one map that's served.
+
+Every city's tiles are on the same worldwide grid, so joining them is putting them side by side:
+the app loads the tiles around what it shows, wherever that is, and never asks which city it's in.
+Takes one data directory per city, each with `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`. See `PHILLY.md`.
+"""
+
+import argparse
+import json
+import os
+import shutil
+from pathlib import Path
+from typing import cast
+
+TILED = ["buildings", "trees", "walk", "terrain"]
+# How each total over a manifest's tiles joins with another city's.
+SUMS = {"buildings", "trees", "nodes", "edges"}
+LARGEST = {"maxHeightM", "maxTopM", "maxRadiusM", "maxOverhangM", "maxM"}
+SMALLEST = {"minM"}
+
+type Manifest = dict[str, object]
+
+
+def merge_manifests(manifests: list[Manifest]) -> Manifest:
+    """One manifest of all their tiles. Whatever isn't a total, a source, or the tiles must be the same in all."""
+    first = manifests[0]
+    out: Manifest = {}
+    for key, value in first.items():
+        if any(set(m) != set(first) for m in manifests):
+            raise ValueError("the manifests have different fields")
+        values = [m[key] for m in manifests]
+        if key == "source":
+            out[key] = {"cities": values}
+        elif key == "tiles":
+            tiles = sorted(
+                (tile for m in manifests for tile in cast(list[dict[str, int]], m[key])), key=lambda t: (t["x"], t["y"])
+            )
+            if len({(t["x"], t["y"]) for t in tiles}) != len(tiles):
+                raise ValueError("two cities have the same tile")
+            out[key] = tiles
+        elif key in SUMS:
+            out[key] = sum(cast(list[int], values))
+        elif key in LARGEST:
+            out[key] = max(cast(list[float], values))
+        elif key in SMALLEST:
+            out[key] = min(cast(list[float], values))
+        elif all(v == value for v in values):
+            out[key] = value
+        else:
+            raise ValueError(f"{key} differs: {values}")
+    return out
+
+
+def merge_decks(documents: list[Manifest]) -> Manifest:
+    first = documents[0]
+    if any((d["format"], d["kinds"]) != (first["format"], first["kinds"]) for d in documents):
+        raise ValueError("the decks have different formats")
+    return {
+        "format": first["format"],
+        "source": {"cities": [d["source"] for d in documents]},
+        "kinds": first["kinds"],
+        "decks": [deck for d in documents for deck in cast(list[object], d["decks"])],
+    }
+
+
+def read(path: Path) -> Manifest:
+    return cast(Manifest, json.loads(path.read_text(encoding="utf-8")))
+
+
+def write(path: Path, document: Manifest) -> None:
+    path.write_text(json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("out_dir", type=Path)
+    parser.add_argument("cities", type=Path, nargs="+", help="each city's data directory")
+    args = parser.parse_args()
+    # All of it is read and joined first, so that a failure leaves the last merge as it was.
+    manifests = {layer: merge_manifests([read(city / layer / "manifest.json") for city in args.cities]) for layer in TILED}
+    merged = merge_decks([read(city / "decks" / "decks.json") for city in args.cities])
+    for layer, manifest in manifests.items():
+        out = args.out_dir / layer
+        shutil.rmtree(out, ignore_errors=True)
+        out.mkdir(parents=True)
+        for city in args.cities:
+            for tile in cast(list[dict[str, int]], read(city / layer / "manifest.json")["tiles"]):
+                name = f"15/{tile['x']}/{tile['y']}.bin"
+                (out / name).parent.mkdir(parents=True, exist_ok=True)
+                os.link((city / layer / name).resolve(), out / name)
+        write(out / "manifest.json", manifest)
+        print(f"{layer}: {len(cast(list[object], manifest['tiles']))} tiles")
+    decks = args.out_dir / "decks"
+    decks.mkdir(parents=True, exist_ok=True)
+    write(decks / "decks.json", merged)
+    print(f"decks: {len(cast(list[object], merged['decks']))}")
+
+
+if __name__ == "__main__":
+    main()

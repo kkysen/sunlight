@@ -256,8 +256,9 @@ No two distinct nodes share a position anywhere in the city.
 
 World coordinates go up to 2<sup>31</sup>, so a key `X * 2^31 + Y` would exceed 2<sup>53</sup>;
 in JavaScript, use a string key such as `` `${X},${Y}` ``,
-or, within NYC (tiles `x` 9625 to 9676 and `y` 12295 to 12346, so within 100 tiles of `x` 9600 and `y` 12280),
+or, within New York alone (tiles `x` 9625 to 9676 and `y` 12295 to 12346, so within 100 tiles of `x` 9600 and `y` 12280),
 `(X - 9600 * 65536) * 2^23 + (Y - 12280 * 65536)`, which stays under 2<sup>53</sup>.
+The app takes offsets from a corner of the area it loads (`src/walkGraph.ts`), which works anywhere.
 
 ## Tiles
 

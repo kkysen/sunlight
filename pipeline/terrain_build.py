@@ -1,4 +1,4 @@
-"""Build `SLE1` terrain tiles from the rasters `terrain_download.py` fetched.
+"""Build `SLE1` terrain tiles from the rasters `terrain_download.py` fetched (or `philly_terrain.py` wrote).
 
 Each sample is the mean of the valid pixels in its `OVERSAMPLE` x `OVERSAMPLE` box,
 a cell-sized square centered on the sample, in decimeters;
@@ -19,6 +19,7 @@ import numpy.typing as npt
 import terrain_download as td
 import terrainformat as tef
 import tileformat as tf
+from cities import CITIES, add_city_argument
 
 
 def read_raster(data: bytes, oversample: int) -> tuple[npt.NDArray[np.float32], npt.NDArray[np.bool_]]:
@@ -50,7 +51,9 @@ def main() -> None:
     parser.add_argument("raw_dir", type=Path, help="`terrain_download.py`'s output directory")
     parser.add_argument("out_dir", type=Path, help="tile output directory (served)")
     parser.add_argument("debug_dir", type=Path, help="directory for `stats.json`")
+    add_city_argument(parser)
     args = parser.parse_args()
+    city = CITIES[args.city]
 
     listing = json.loads((args.raw_dir / "tiles.json").read_text())
     oversample: int = listing["oversample"]
@@ -119,8 +122,8 @@ def main() -> None:
         "cells": tef.CELLS,
         "noData": tef.NODATA,
         "source": {
-            "dataset": "NYC TopoBathymetric 2017 bare-earth DEM, via NYS ITS ImageServer NYC_TopoBathymetric_2017_1_meter",
-            "url": td.URL.removesuffix("/exportImage"),
+            "dataset": city.terrain[0],
+            "url": city.terrain[1],
             "datum": "NAVD88",
             "oversample": oversample,
             "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
