@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, NotRequired, TypedDict
 
+import numpy as np
 from pyproj import Transformer
 import shapely
 from shapely import STRtree
@@ -73,6 +74,11 @@ STEP = 10.0
 SAME_CORRIDOR = 30.0
 MIN_SHARED = 300.0
 MIN_APART = 150.0
+# Longer than lines are near each other where they cross at a slant.
+MIN_CONTACT = 150.0
+# A line that comes near a corridor joins it within this far, once it gets nearer by less than this with each step.
+MAX_MERGE = 150.0
+MIN_NEARER = 0.5
 TOLERANCE = 4.0
 # A station this near a neighborhood is in it, such as one under the street beside a park.
 NEAR_NEIGHBORHOOD = 500.0
@@ -157,12 +163,19 @@ def runs(mask: list[bool]) -> list[tuple[bool, int, int]]:
 
 
 def smooth(mask: list[bool]) -> list[bool]:
-    """Ignore brief separations within a shared corridor, then brief contacts such as crossings."""
+    """Ignore brief separations within a shared corridor, then brief contacts such as crossings.
+
+    A separation is only within a corridor if there's more than a brief contact on both sides of it.
+    Otherwise, a line that crosses another just before joining it would be pulled over to where they cross.
+    """
     mask = list(mask)
-    for value, shortest in ((False, MIN_APART), (True, MIN_SHARED)):
-        for run, start, end in runs(mask):
-            if run == value and (end - start) * STEP < shortest and end - start < len(mask):
-                mask[start:end] = [not value] * (end - start)
+    found = runs(mask)
+    for before, (along, start, end), after in zip(found, found[1:], found[2:], strict=False):
+        if not along and (end - start) * STEP < MIN_APART and all((q - p) * STEP >= MIN_CONTACT for _, p, q in (before, after)):
+            mask[start:end] = [True] * (end - start)
+    for along, start, end in runs(mask):
+        if along and (end - start) * STEP < MIN_SHARED and end - start < len(mask):
+            mask[start:end] = [False] * (end - start)
     return mask
 
 
@@ -179,6 +192,27 @@ def nearest(point: tuple[float, float], lines: list[Coordinates]) -> tuple[float
     return (found.x, found.y)
 
 
+def beside(points: Coordinates, lines: list[Coordinates]) -> list[bool]:
+    """Which points are near a line and between its ends, not past them, and the point to each side of those, to reach the ends."""
+    mask = [False] * len(points)
+    shapes = shapely.points(np.array(points))
+    for line in map(LineString, lines):
+        at = shapely.line_locate_point(line, shapes)
+        found = (shapely.distance(line, shapes) <= SAME_CORRIDOR) & (at > 0) & (at < line.length)
+        mask = [a or b for a, b in zip(mask, found.tolist(), strict=True)]
+    return [any(mask[max(0, i - 1) : i + 2]) for i in range(len(mask))]
+
+
+def meeting(points: Coordinates, paths: list[Coordinates]) -> int:
+    """How many points a line that's come near a corridor goes on for until it's alongside: while it still gets nearer."""
+    reach = min(round(MAX_MERGE / STEP), len(points) // 3)
+    apart = shapely.distance(shapely.MultiLineString(paths), shapely.points(np.array(points[: reach + 1])))
+    count = 0
+    while count < reach and apart[count + 1] < apart[count] - MIN_NEARER:
+        count += 1
+    return count
+
+
 def add_line(edges: list[Edge], points: Coordinates, color: str) -> list[Edge]:
     """Add a color's track, reusing the path of any corridor that's already there."""
     if not edges:
@@ -186,7 +220,18 @@ def add_line(edges: list[Edge], points: Coordinates, color: str) -> list[Edge]:
     paths = [edge.points for edge in edges]
     added: list[Edge] = []
     shared: list[Coordinates] = []
-    for along, start, end in runs(smooth(near(points, paths))):
+    stretches = runs(smooth(near(points, paths)))
+    # Where each stretch along a corridor begins and ends, once the line is alongside it.
+    cuts = [0] * (len(stretches) + 1)
+    for i, (along, start, end) in enumerate(stretches):
+        if along:
+            stretch = points[start:end]
+            cuts[i] = start + (meeting(stretch, paths) if start > 0 else 0)
+            cuts[i + 1] = end - (meeting(stretch[::-1], paths) if end < len(points) else 0)
+        elif i == len(stretches) - 1:
+            cuts[i + 1] = end
+    for i, (along, _, _) in enumerate(stretches):
+        start, end = cuts[i], cuts[i + 1]
         if along:
             shared.append(points[start:end])
             continue
@@ -204,7 +249,7 @@ def add_line(edges: list[Edge], points: Coordinates, color: str) -> list[Edge]:
         if not shared or color in edge.colors:
             out.append(edge)
             continue
-        for along, start, end in runs(smooth(near(edge.points, shared))):
+        for along, start, end in runs(smooth(beside(edge.points, shared))):
             # Neighboring stretches meet at a point.
             piece = edge.points[start : end + 1]
             if len(piece) > 1:

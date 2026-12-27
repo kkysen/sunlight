@@ -54,6 +54,16 @@ class AddLineTest(unittest.TestCase):
         edges = network((line((0, -2000), (0, 2000)), BLUE), (line((-2000, 0), (2000, 0)), ORANGE))
         self.assertEqual([edge.colors for edge in edges], [{BLUE}, {ORANGE}])
 
+    def test_crossing_a_line_just_before_joining_another_leaves_no_kink(self) -> None:
+        # As the 7 crosses the R at a slant, 100 m before it joins the N and W.
+        crossed = line((-600, -400), (600, 400))
+        joined = line((200, 0), (3000, 0))
+        along = line((-2000, 0), (3000, 0))
+        edges = network((joined, BLUE), (crossed, ORANGE), (along, GREEN))
+        drawn = [y for edge in edges if GREEN in edge.colors for _, y in edge.points]
+        self.assertLess(max(map(abs, drawn)), 1)
+        self.assert_drawn(edges, along, GREEN)
+
     def test_following_two_corridors_briefly_leaves_no_gap(self) -> None:
         along = line((0, 0), (0, 400))
         edges = network(
