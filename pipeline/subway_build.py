@@ -1,4 +1,4 @@
-"""Build the subway map (`src/subway.geojson`) from the MTA's open data, and OpenStreetMap's for PATH, SEPTA Metro, and PATCO.
+"""Build the subway map (`src/subway.geojson`) from the MTA's open data, and OpenStreetMap's for PATH, SEPTA Metro, PATCO, and Washington's Metro.
 
 Lines of one color become one line, and colors that share a corridor share its path,
 each with a `slot` that the app turns into a sideways offset, so they're drawn side by side.
@@ -41,6 +41,14 @@ PHILADELPHIA_URL = "https://overpass-api.de/api/interpreter?" + urllib.parse.url
     ".r out geom;node(r.r:stop);out;",
 })
 
+# Washington's Metro, with the stops it serves.
+WASHINGTON_URL = "https://overpass-api.de/api/interpreter?" + urllib.parse.urlencode({
+    "data": "[out:json][timeout:120];"
+    'relation[route=subway][network="Washington Metro"](38.78,-77.13,39.0,-76.90)->.r;'
+    ".r out geom;node(r.r:stop);out;"
+    'node[railway=station][network~"Washington Metro"];out;',
+})
+
 # "MTA Colors", https://data.ny.gov/d/3uhz-sej2, in the order that colors sharing a corridor are drawn.
 COLORS = {
     "ACE": "#0062CF",
@@ -67,7 +75,16 @@ PHILADELPHIA = {
     "M": "#5F249F",
     "PATCO": "#DB5450",
 }
-ORDER = [*dict.fromkeys(COLORS.values()), STATEN_ISLAND, PATH, *PHILADELPHIA.values()]
+# Metro's lines, by the abbreviations on its signs, which OpenStreetMap has the first letters of, and the colors that it has.
+WASHINGTON = {
+    "RD": "#BF0D3E",
+    "OR": "#ED8B00",
+    "SV": "#919D9D",
+    "BL": "#009CDE",
+    "YL": "#FFD100",
+    "GR": "#00B140",
+}
+ORDER = [*dict.fromkeys(COLORS.values()), STATEN_ISLAND, PATH, *PHILADELPHIA.values(), *WASHINGTON.values()]
 
 # In meters.
 STEP = 10.0
@@ -135,6 +152,11 @@ def philadelphia_color(ref: str) -> str:
     return PHILADELPHIA[ref if ref == "PATCO" else ref[0]]
 
 
+def washington_line(ref: str) -> str:
+    """`RD` for `R`."""
+    return next(line for line in WASHINGTON if line[0] == ref)
+
+
 def area_name(neighborhood: str, borough: str) -> str:
     """Such as "Upper West Side, Manhattan" for "Upper West Side (Central)"."""
     return f"{re.sub(r" \([^)]*\)", "", neighborhood)}, {borough}"
@@ -192,15 +214,33 @@ def nearest(point: tuple[float, float], lines: list[Coordinates]) -> tuple[float
     return (found.x, found.y)
 
 
-def beside(points: Coordinates, lines: list[Coordinates]) -> list[bool]:
-    """Which points are near a line and between its ends, not past them, and the point to each side of those, to reach the ends."""
-    mask = [False] * len(points)
-    shapes = shapely.points(np.array(points))
-    for line in map(LineString, lines):
-        at = shapely.line_locate_point(line, shapes)
-        found = (shapely.distance(line, shapes) <= SAME_CORRIDOR) & (at > 0) & (at < line.length)
-        mask = [a or b for a, b in zip(mask, found.tolist(), strict=True)]
-    return [any(mask[max(0, i - 1) : i + 2]) for i in range(len(mask))]
+class Stretches:
+    """Some lines, to find what runs beside them."""
+
+    def __init__(self, lines: list[Coordinates]) -> None:
+        # The stretches between points, so that only those nearby are looked at.
+        ends = np.array([(*a, *b) for line in lines for a, b in zip(line, line[1:], strict=False)]).reshape(-1, 2, 2)
+        self.pieces = shapely.linestrings(ends)
+        lengths = [len(line) - 1 for line in lines]
+        self.owner = np.repeat(np.arange(len(lines)), lengths)
+        self.first = np.concatenate([np.arange(n) == 0 for n in lengths])
+        self.last = np.concatenate([np.arange(n) == n - 1 for n in lengths])
+        self.tree = STRtree(self.pieces)
+
+    def beside(self, points: Coordinates) -> list[bool]:
+        """Which points are near a line and between its ends, not past them, and the point to each side of those, to reach the ends."""
+        shapes = shapely.points(np.array(points))
+        i, j = self.tree.query(shapes, predicate="dwithin", distance=SAME_CORRIDOR)
+        apart = shapely.distance(self.pieces[j], shapes[i])
+        at = shapely.line_locate_point(self.pieces[j], shapes[i], normalized=True)
+        past = (self.first[j] & (at <= 0)) | (self.last[j] & (at >= 1))
+        # Only the nearest stretch of each line counts, by point and line.
+        order = np.lexsort((apart, self.owner[j], i))
+        i, owner, past = i[order], self.owner[j][order], past[order]
+        nearest_first = np.concatenate([[True], (np.diff(i) != 0) | (np.diff(owner) != 0)])[: len(i)]
+        mask = np.zeros(len(points), bool)
+        mask[i[nearest_first & ~past]] = True
+        return [bool(mask[max(0, k - 1) : k + 2].any()) for k in range(len(mask))]
 
 
 def meeting(points: Coordinates, paths: list[Coordinates]) -> int:
@@ -245,11 +285,12 @@ def add_line(edges: list[Edge], points: Coordinates, color: str) -> list[Edge]:
             added.append(Edge(branch, {color}))
     shared = [path for path in shared if len(path) > 1]
     out: list[Edge] = []
+    corridors = Stretches(shared) if shared else None
     for edge in edges:
-        if not shared or color in edge.colors:
+        if corridors is None or color in edge.colors:
             out.append(edge)
             continue
-        for along, start, end in runs(smooth(beside(edge.points, shared))):
+        for along, start, end in runs(smooth(corridors.beside(edge.points))):
             # Neighboring stretches meet at a point.
             piece = edge.points[start : end + 1]
             if len(piece) > 1:
@@ -344,7 +385,24 @@ def tracks_of(element: Element, to_meters: Transformer) -> list[LineString]:
     return list(getattr(merged, "geoms", [merged]))
 
 
-def stations_of(services: list[Element], stops: dict[int, Element], to_meters: Transformer) -> list[Feature]:
+def name_stops(stops: list[Element], stations: list[Element], to_meters: Transformer) -> list[Element]:
+    """Each stop with its station's name, for the stops with no name or with one that no station has (a misspelled one)."""
+    names = {station["tags"]["name"] for station in stations}
+    at = [Point(to_meters.transform(station["lon"], station["lat"])) for station in stations]
+    named: list[Element] = []
+    for stop in stops:
+        if stop["tags"].get("name") not in names:
+            here = Point(to_meters.transform(stop["lon"], stop["lat"]))
+            nearest = min(range(len(at)), key=lambda i: at[i].distance(here))
+            if at[nearest].distance(here) < SAME_STATION:
+                stop = {**stop, "tags": {**stop["tags"], "name": stations[nearest]["tags"]["name"]}}
+        named.append(stop)
+    return named
+
+
+def stations_of(
+    services: list[Element], stops: dict[int, Element], to_meters: Transformer, color: Callable[[str], str]
+) -> list[Feature]:
     """One station for all the platforms of a name, with every service that stops there.
 
     Leaves out the trolleys' stops on the street, which are on every other corner.
@@ -371,7 +429,7 @@ def stations_of(services: list[Element], stops: dict[int, Element], to_meters: T
             "properties": {
                 "name": name,
                 "routes": " ".join(sorted(routes)),
-                "colors": " ".join(philadelphia_color(route) for route in sorted(routes)),
+                "colors": " ".join(color(route) for route in sorted(routes)),
             },
             "geometry": {
                 "type": "Point",
@@ -415,6 +473,11 @@ def main() -> None:
     for service in services:
         ref = service["tags"]["ref"]
         tracks += [(philadelphia_color(ref), line) for line in tracks_of(service, to_meters)]
+    washington: list[Element] = json.loads(download(WASHINGTON_URL, args.raw / "washington.json"))["elements"]
+    metro = [element for element in washington if element["type"] == "relation"]
+    for service in metro:
+        line_name = service["tags"]["ref"] = washington_line(service["tags"]["ref"])
+        tracks += [(WASHINGTON[line_name], line) for line in tracks_of(service, to_meters)]
     # The longest first, so corridors are split as little as possible.
     tracks.sort(key=lambda track: (ORDER.index(track[0]), -track[1].length))
     edges: list[Edge] = []
@@ -464,7 +527,11 @@ def main() -> None:
             })
 
     stops = {element["id"]: element for element in philadelphia if element["type"] == "node"}
-    stations += stations_of(services, stops, to_meters)
+    stations += stations_of(services, stops, to_meters, philadelphia_color)
+    nodes = [element for element in washington if element["type"] == "node"]
+    named = [node for node in nodes if node["tags"].get("railway") == "station" and "name" in node["tags"]]
+    stops = {stop["id"]: stop for stop in name_stops(nodes, named, to_meters)}
+    stations += stations_of(metro, stops, to_meters, WASHINGTON.__getitem__)
 
     features = lines + stations
     body = ",\n".join(json.dumps(feature, separators=(",", ":"), ensure_ascii=False) for feature in features)

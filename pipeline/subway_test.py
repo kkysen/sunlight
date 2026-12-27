@@ -2,9 +2,10 @@
 
 import unittest
 
+from pyproj import Transformer
 from shapely.geometry import LineString, Point, box
 
-from subway_build import Coordinates, Edge, add_line, area_name, area_of, color_of, line_features, near, resample
+from subway_build import Coordinates, Edge, Element, add_line, area_name, area_of, color_of, line_features, name_stops, near, resample
 
 BLUE = color_of("A")
 ORANGE = color_of("F")
@@ -72,6 +73,19 @@ class AddLineTest(unittest.TestCase):
             (along, GREEN),
         )
         self.assert_drawn(edges, along, GREEN)
+
+
+class NameStopsTest(unittest.TestCase):
+    def test_unnamed_and_misspelled_stops_take_their_stations_name(self) -> None:
+        def node(lon: float, **tags: str) -> Element:
+            return {"type": "node", "id": 1, "lat": 38.9, "lon": lon, "tags": tags}
+
+        to_meters = Transformer.from_crs("EPSG:4326", "EPSG:32618", always_xy=True)
+        stations = [node(-77.0, name="Deanwood"), node(-77.002, name="Landover")]
+        # The third is nearer to another station than its own, and the last is near none.
+        stops = [node(-77.0001), node(-77.0021, name="Landovr"), node(-77.0019, name="Deanwood"), node(-77.1)]
+        named = name_stops(stops, stations, to_meters)
+        self.assertEqual([stop["tags"].get("name") for stop in named], ["Deanwood", "Landover", "Deanwood", None])
 
 
 class LineFeaturesTest(unittest.TestCase):
