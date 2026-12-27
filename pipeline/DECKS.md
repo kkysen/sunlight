@@ -100,5 +100,5 @@ in the order of `decks.json`, so a deck can reach past its tile:
   how many `decks` it has, and its `bytes`.
   The app checks a tile against these, and doesn't use one of another release.
 
-On 2026-12-26, New York and Philadelphia's 27,063 decks were 44 tiles of 1.6 MB (521 KB gzipped), the largest 50 KB gzipped,
+On 2026-12-26, New York and Philadelphia's 27,659 decks were 44 tiles of 1.6 MB (522 KB gzipped), the largest 50 KB gzipped,
 and the index 1.7 KB gzipped. As one file in the city format, they were 761 KB gzipped.
