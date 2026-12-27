@@ -19,6 +19,7 @@ using MapLibre GL JS.
   with colors that share a corridor side by side,
   stations from zoom 10.5, their names and routes from 13, bus stops from 16, and entrances from 17.
   The lines fade at walking scale, so the shadows and the walk stand out.
+  From zoom 14, the subway's own tracks fade in over them, each where it really runs, from the base map's tiles.
   Other railways' tracks and stations come from the base map.
   Pitch is fixed at 0 (flat).
   MapLibre's worker is bundled by Vite and set with `setWorkerUrl`.

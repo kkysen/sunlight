@@ -59,6 +59,21 @@ const transitLayers: LayerSpecification[] = [
     },
   },
   {
+    // Each track where it really runs, over the lines, which are drawn along one path for each corridor.
+    id: "subway-track",
+    type: "line",
+    source: "openmaptiles",
+    "source-layer": "transportation",
+    minzoom: 14,
+    filter: ["all", ["==", ["get", "subclass"], "subway"], ["!", ["has", "service"]]],
+    layout: { "line-join": "round", "line-cap": "round" },
+    paint: {
+      "line-color": RAIL,
+      "line-width": ["interpolate", ["linear"], ["zoom"], 14, 0.8, 17, 1.6, 20, 3],
+      "line-opacity": ["interpolate", ["linear"], ["zoom"], 14, 0, 15, 0.6, 19, 0.45],
+    },
+  },
+  {
     id: "rail-station-dot",
     type: "circle",
     ...POI,
