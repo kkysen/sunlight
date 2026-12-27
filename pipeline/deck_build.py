@@ -2,6 +2,7 @@
 
 Fetches the city's planimetric outlines of bridges (`r9cu-9r7b`) and elevated stations (`dwer-xbgx`),
 and the heights it surveyed along decks (`9uxf-ng6q`), into `<raw_dir>`, unless they're there already.
+Most footbridges have no surveyed heights, so theirs come from the LiDAR's returns (`nyc_deck_lidar.py`).
 Cuts each outline into pieces of one height each, leaving out what is on the ground,
 and writes them to `<out_dir>/decks.json`. See `DECKS.md`.
 """
@@ -19,6 +20,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 import shapely
+from pyproj import Transformer
 from scipy.spatial import KDTree
 
 import terrainformat as tef
@@ -59,6 +61,20 @@ STATION_REACH_M = 250.0
 # A bridge without heights is taken to be this far over the lowest ground under it, or level with the highest ground at its edge.
 # Most cross a road, and trucks up to 13 feet 6 inches (4.1 m) must fit under.
 GUESSED_CLEARANCE_M = 6.0
+# A deck is the most common height among the returns in a square, in bins this deep.
+BIN_M = 0.25
+# With fewer returns than this, a square's height is its neighbors'.
+MIN_RETURNS = 12
+# The LiDAR's class for the surface of a bridge. It has it for most, and calls the rest unclassified.
+BRIDGE_DECK = 17
+# Without that label, at least this share of a square's returns must be at one height: a tree's are at many.
+MIN_FLAT = 0.35
+# Higher over the ground than the Delaware's bridges, and lower than their towers.
+MAX_OVER_GROUND_M = 60.0
+# Each height is the middle one of those this near, so that a train or a gantry doesn't make a step.
+SMOOTH_M = 14.0
+# Its class for returns off birds, haze, and the like.
+NOISE = 7
 SIMPLIFY_M = 0.3
 MIN_PIECE_M2 = 2.0
 # Fewer than these means a broken query: there were 1,912 bridges, 974 stations, and 11,433 heights on 2026-12-24.
@@ -188,6 +204,57 @@ def interpolate(heights: FloatArray, at: FloatArray) -> FloatArray:
     return result
 
 
+def surface(z: FloatArray) -> float:
+    """The most common height among a square's returns."""
+    low = z.min()
+    bins = ((z - low) / BIN_M).astype(np.int64)
+    counts = np.bincount(bins)
+    # Over three bins, so that a surface on the border of two isn't split.
+    best = int(np.argmax(np.convolve(counts, np.ones(3, np.int64), "same")))
+    return float(np.median(z[np.abs(bins - best) <= 1]))
+
+
+def deck_heights(points: FloatArray, terrain: Terrain) -> FloatArray:
+    """The height of the deck in each square, as rows of x, y, and z, from returns in the same meters with their classes.
+
+    A square whose returns are mostly the ground's has the ground's height, so that a tree over a low bridge doesn't raise it.
+    """
+    if len(points) == 0:
+        return np.zeros((0, 3))
+    square = np.floor(points[:, :2] / CELL_M).astype(np.int64)
+    order = np.lexsort((square[:, 1], square[:, 0]))
+    square, points = square[order], points[order]
+    starts = np.flatnonzero(np.any(np.diff(square, axis=0, prepend=square[:1] - 1) != 0, axis=1))
+    middles = (square[starts] + 0.5) * CELL_M
+    ground = np.nan_to_num(terrain.at(middles), nan=0.0)
+    found = []
+    for middle, floor, part in zip(middles, ground, np.split(points[:, 2:], starts[1:]), strict=True):
+        z = part[part[:, 0] < floor + MAX_OVER_GROUND_M]
+        labeled = z[z[:, 1] == BRIDGE_DECK]
+        # The label leaves out the cars, railings, and wires.
+        best = labeled if len(labeled) >= MIN_RETURNS else z
+        if len(best) < MIN_RETURNS:
+            continue
+        height = surface(best[:, 0])
+        if best is labeled or np.mean(np.abs(best[:, 0] - height) <= 1.5 * BIN_M) >= MIN_FLAT:
+            found.append((*middle, height))
+    heights = np.array(found, dtype=np.float64).reshape(-1, 3)
+    if len(heights) == 0:
+        return heights
+    near = KDTree(heights[:, :2]).query_ball_point(heights[:, :2], SMOOTH_M)
+    return np.column_stack([heights[:, :2], [np.median(heights[i, 2]) for i in near]])
+
+
+def points_in(shape: shapely.Geometry, points: FloatArray) -> FloatArray:
+    """The rows of `points`, sorted by x, that are within a shape."""
+    west, south, east, north = shape.bounds
+    first, end = np.searchsorted(points[:, 0], [west, np.nextafter(east, np.inf)])
+    near = points[first:end]
+    near = near[(near[:, 1] >= south) & (near[:, 1] <= north)]
+    shapely.prepare(shape)
+    return near[shapely.intersects_xy(shape, near[:, 0], near[:, 1])]
+
+
 def polygons_of(shape: shapely.Geometry) -> list[shapely.Polygon]:
     return [part for part in shapely.get_parts(shape) if isinstance(part, shapely.Polygon)]
 
@@ -245,12 +312,35 @@ def rounded(piece: Piece) -> list[list[list[float]]]:
     ]
 
 
-def build(raw_dir: Path, terrain: Terrain) -> list[Piece]:
+def read_surveyed(raw_dir: Path) -> tuple[list[Outline], int, int]:
+    """The outlines with their surveyed heights, how many heights there are, and how many are on no outline."""
     outlines = read_outlines(raw_dir)
     points = np.array(
         [[shape.x, shape.y, float(properties["elevation"]) * FEET] for properties, shape in read_rows(raw_dir / "heights.geojson")]
     )
-    off = assign_heights(outlines, points)
+    return outlines, len(points), assign_heights(outlines, points)
+
+
+def read_returns(lidar_dir: Path) -> FloatArray:
+    """The LiDAR's returns on bridges, from `nyc_deck_lidar.py`: x, y, and z in the same meters, and the class, sorted by x."""
+    points = np.concatenate([np.load(path) for path in sorted(lidar_dir.glob("*.npy"))])
+    points = points[points[:, 3] != NOISE]
+    to_degrees = Transformer.from_crs(2263, 4326, always_xy=True)
+    points[:, :2] = to_m(np.column_stack(to_degrees.transform(points[:, 0], points[:, 1])))
+    return points[np.argsort(points[:, 0])]
+
+
+def seen_heights(outline: Outline, returns: FloatArray, terrain: Terrain) -> FloatArray | None:
+    """A deck's heights from the LiDAR, or `None` if it has none labeled as a bridge's there: it may have been built since."""
+    on = points_in(outline.shape, returns)
+    if np.count_nonzero(on[:, 3] == BRIDGE_DECK) < MIN_RETURNS:
+        return None
+    heights = deck_heights(on, terrain)
+    return heights if len(heights) > 0 else None
+
+
+def build(raw_dir: Path, terrain: Terrain, returns: FloatArray) -> list[Piece]:
+    outlines, count, off = read_surveyed(raw_dir)
     rail = np.array([height for outline in outlines if outline.kind == "rail" for height in outline.heights])
     rail_tree = KDTree(rail[:, :2])
     counts: Counter[str] = Counter()
@@ -260,11 +350,14 @@ def build(raw_dir: Path, terrain: Terrain) -> list[Piece]:
         if outline.station:
             near = rail_tree.query_ball_point(shapely.get_coordinates(outline.shape.centroid)[0], STATION_REACH_M)
             heights = rail[near] if near else None
-        label = f"{'station' if outline.station else outline.kind} {'surveyed' if heights is not None else 'guessed'}"
+        source = "guessed" if heights is None else "surveyed"
+        if heights is None and not outline.station and (heights := seen_heights(outline, returns, terrain)) is not None:
+            source = "from LiDAR"
+        label = f"{'station' if outline.station else outline.kind} {source}"
         found = cut(outline, heights, terrain)
         counts[label if found else f"{label}, on the ground"] += 1
         pieces.extend(found)
-    print(f"{len(points)} heights, {off} on no outline; outlines: {dict(sorted(counts.items()))}")
+    print(f"{count} heights, {off} on no outline; outlines: {dict(sorted(counts.items()))}")
     return pieces
 
 
@@ -272,15 +365,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("raw_dir", type=Path)
     parser.add_argument("terrain_tiles", type=Path)
+    parser.add_argument("lidar_dir", type=Path, help="from `nyc_deck_lidar.py`")
     parser.add_argument("out_dir", type=Path)
     args = parser.parse_args()
     fetch(args.raw_dir)
-    pieces = build(args.raw_dir, Terrain(args.terrain_tiles))
+    pieces = build(args.raw_dir, Terrain(args.terrain_tiles), read_returns(args.lidar_dir))
     fetched = min((args.raw_dir / name).stat().st_mtime for name in SOURCES)
     document = {
         "format": "decks1",
         "source": {
-            "datasets": sorted({dataset for dataset, _ in SOURCES.values()}),
+            "datasets": sorted({"7sc8-jtbz", *(dataset for dataset, _ in SOURCES.values())}),
             "fetched": datetime.fromtimestamp(fetched, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "datum": "NAVD88",
         },

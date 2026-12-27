@@ -42,7 +42,7 @@ from rasterio.windows import Window
 
 import philly_decks
 from canopy_raster import CELL_FT, CELLS, GROUND, TILE_FT, UNCLASSIFIED, heights_above_ground, save
-from philly_decks import BRIDGE_DECK
+from deck_build import BRIDGE_DECK
 
 BASE_URL = "https://noaa-nos-coastal-lidar-pds.s3.amazonaws.com/laz/geoid18/9848/"
 INDEX = "minmax_pa2022_phil_m9848.csv"

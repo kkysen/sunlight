@@ -17,9 +17,8 @@ import numpy as np
 import numpy.typing as npt
 import shapely
 from pyproj import Transformer
-from scipy.spatial import KDTree
 
-from deck_build import CELL_M, KINDS, Outline, Terrain, cut, polygons_of, rounded, to_lonlat, to_m
+from deck_build import KINDS, Outline, Terrain, cut, deck_heights, points_in, polygons_of, rounded, to_lonlat, to_m
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -43,20 +42,6 @@ FOOT_HALF_M = 2.0
 # Slivers beside a surveyed outline that aren't a bridge of their own.
 MIN_NEW_M2 = 60.0
 SLIVER_M = 1.0
-
-# A deck is the most common height among the returns in a square, in bins this deep.
-BIN_M = 0.25
-# With fewer returns than this, a square's height is its neighbors'.
-MIN_RETURNS = 12
-# The LiDAR's class for the surface of a bridge. It has it for most, and calls the rest unclassified.
-BRIDGE_DECK = 17
-# Without that label, at least this share of a square's returns must be at one height: a tree's are at many.
-MIN_FLAT = 0.35
-# Higher over the ground than the Delaware's bridges, and lower than their towers.
-MAX_OVER_GROUND_M = 60.0
-# Each height is the middle one of those this near, so that a train or a gantry doesn't make a step.
-SMOOTH_M = 14.0
-
 
 def fetch_osm(raw_dir: Path) -> list[dict[str, object]]:
     path = raw_dir / OSM_FILE
@@ -114,57 +99,6 @@ def read_outlines(raw_dir: Path, meters: bool = True) -> list[Outline]:
         for outline in outlines:
             outline.shape = shapely.transform(outline.shape, to_lonlat)
     return outlines
-
-
-def surface(z: FloatArray) -> float:
-    """The most common height among a square's returns."""
-    low = z.min()
-    bins = ((z - low) / BIN_M).astype(np.int64)
-    counts = np.bincount(bins)
-    # Over three bins, so that a surface on the border of two isn't split.
-    best = int(np.argmax(np.convolve(counts, np.ones(3, np.int64), "same")))
-    return float(np.median(z[np.abs(bins - best) <= 1]))
-
-
-def deck_heights(points: FloatArray, terrain: Terrain) -> FloatArray:
-    """The height of the deck in each square, as rows of x, y, and z, from returns in the same meters with their classes.
-
-    A square whose returns are mostly the ground's has the ground's height, so that a tree over a low bridge doesn't raise it.
-    """
-    if len(points) == 0:
-        return np.zeros((0, 3))
-    square = np.floor(points[:, :2] / CELL_M).astype(np.int64)
-    order = np.lexsort((square[:, 1], square[:, 0]))
-    square, points = square[order], points[order]
-    starts = np.flatnonzero(np.any(np.diff(square, axis=0, prepend=square[:1] - 1) != 0, axis=1))
-    middles = (square[starts] + 0.5) * CELL_M
-    ground = np.nan_to_num(terrain.at(middles), nan=0.0)
-    found = []
-    for middle, floor, part in zip(middles, ground, np.split(points[:, 2:], starts[1:]), strict=True):
-        z = part[part[:, 0] < floor + MAX_OVER_GROUND_M]
-        labeled = z[z[:, 1] == BRIDGE_DECK]
-        # The label leaves out the cars, railings, and wires.
-        best = labeled if len(labeled) >= MIN_RETURNS else z
-        if len(best) < MIN_RETURNS:
-            continue
-        height = surface(best[:, 0])
-        if best is labeled or np.mean(np.abs(best[:, 0] - height) <= 1.5 * BIN_M) >= MIN_FLAT:
-            found.append((*middle, height))
-    heights = np.array(found, dtype=np.float64).reshape(-1, 3)
-    if len(heights) == 0:
-        return heights
-    near = KDTree(heights[:, :2]).query_ball_point(heights[:, :2], SMOOTH_M)
-    return np.column_stack([heights[:, :2], [np.median(heights[i, 2]) for i in near]])
-
-
-def points_in(shape: shapely.Geometry, points: FloatArray) -> FloatArray:
-    """The rows of `points`, sorted by x, that are within a shape."""
-    west, south, east, north = shape.bounds
-    first, end = np.searchsorted(points[:, 0], [west, np.nextafter(east, np.inf)])
-    near = points[first:end]
-    near = near[(near[:, 1] >= south) & (near[:, 1] <= north)]
-    shapely.prepare(shape)
-    return near[shapely.intersects_xy(shape, near[:, 0], near[:, 1])]
 
 
 def main() -> None:

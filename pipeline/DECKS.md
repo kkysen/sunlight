@@ -7,9 +7,10 @@ which the app casts shade from and sets walks on them by.
 
 ```sh
 cd pipeline
-uv run python deck_build.py ../.scratch/decks/raw ../.scratch/terrain/tiles ../.scratch/decks/tiles
+uv run python nyc_deck_lidar.py ../.scratch/decks/raw ../.scratch/lidar/decks  # resumable
+uv run python deck_build.py ../.scratch/decks/raw ../.scratch/terrain/tiles ../.scratch/lidar/decks ../.scratch/decks/tiles
 uv run python deckformat.py ../.scratch/decks/tiles/decks.json ../.scratch/decks/tiles
-uv run python -m unittest deck_test deckformat_test
+uv run python -m unittest deck_test deckformat_test nyc_deck_lidar_test
 ```
 
 It needs the terrain tiles (`TERRAIN.md`), and the network the first time:
@@ -32,6 +33,15 @@ NYC Open Data, all from the city's planimetric survey:
 On 2026-12-24 that was 1,912 outlines, 974 stations, and 11,433 heights.
 The build stops if it gets far fewer.
 
+Few footbridges have heights there, so those of the rest come from the city's 2017 LiDAR
+([`7sc8-jtbz`](https://data.cityofnewyork.us/d/7sc8-jtbz)), which labels the returns on bridges' decks (class 17).
+`nyc_deck_lidar.py` reads only the tiles with such a footbridge, 230 of 1,894,
+and in them only the chunks of 50,000 returns from when the flight that saw each part of it best passed,
+by the time and place of each chunk's first return, and from another flight if that one labeled too little of it.
+On 60 tiles that was 5% of their bytes, in 21 to 33 seconds, nearly all of it the download.
+Of 77 bridges, 75 had a height within 0.2 m of the one from the whole tile;
+the other two are of 5 squares or fewer, one 0.3 m off and one 3.7 m.
+
 Against OpenStreetMap, the outlines cover 97% of the length of elevated track and 92% of road bridges.
 Most of the rest looks to be outside the city or at ground level.
 
@@ -45,9 +55,10 @@ Most of the rest looks to be outside the city or at ground level.
 3. Squares less than 3 m over the ground are dropped: nobody walks under them.
 4. Squares of the same height, to 0.5 m, are joined again.
 
-An outline with no heights is guessed to be 6 m over the lowest ground under it,
+An outline with no heights, from the survey or the LiDAR, is guessed to be 6 m over the lowest ground under it,
 or level with the highest ground at its edge, whichever is higher.
-That is most footbridges: 337 of 376.
+On 2026-12-26 that was 72 of the 376 footbridges, where the LiDAR has none labeled as a bridge;
+265 had heights from the LiDAR and 39 from the survey.
 
 ## City format
 

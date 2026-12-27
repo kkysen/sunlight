@@ -5,7 +5,7 @@ import unittest
 import numpy as np
 import shapely
 
-from deck_build import FloatArray, Outline, Terrain, assign_heights, cut
+from deck_build import BRIDGE_DECK, FloatArray, Outline, Terrain, assign_heights, cut, seen_heights
 
 
 class Slope(Terrain):
@@ -28,6 +28,22 @@ class AssignHeightsTest(unittest.TestCase):
         self.assertEqual(assign_heights([low, high], points), 1)
         self.assertEqual(sorted(z for _, _, z in low.heights), [6, 6, 6.5])
         self.assertEqual(sorted(z for _, _, z in high.heights), [14.5, 15, 15])
+
+
+class SeenHeightsTest(unittest.TestCase):
+    outline = Outline("foot", False, shapely.box(0, 0, 40, 8))
+
+    def returns(self, kind: int) -> FloatArray:
+        x = np.linspace(0.5, 39.5, 400)
+        return np.column_stack([x, np.full(400, 4.0), np.full(400, 7.5), np.full(400, float(kind))])
+
+    def test_a_footbridge_takes_the_heights_of_its_deck(self) -> None:
+        heights = seen_heights(self.outline, self.returns(BRIDGE_DECK), Slope())
+        assert heights is not None
+        self.assertEqual(np.unique(heights[:, 2]).tolist(), [7.5])
+
+    def test_one_the_lidar_has_no_bridge_for_is_left_to_the_guess(self) -> None:
+        self.assertIsNone(seen_heights(self.outline, self.returns(2), Slope()))
 
 
 class CutTest(unittest.TestCase):

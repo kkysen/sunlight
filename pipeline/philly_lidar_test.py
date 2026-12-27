@@ -7,8 +7,8 @@ from pathlib import Path
 import numpy as np
 import shapely
 
-from deck_build import FloatArray, Terrain
-from philly_decks import BRIDGE_DECK, deck_heights, osm_width, points_in, surface
+from deck_build import BRIDGE_DECK, FloatArray, Terrain, deck_heights, points_in, surface
+from philly_decks import osm_width
 from pyproj import Transformer
 
 from philly_lidar import EPSG, LIDAR_EPSG, build, done_path, is_split, joined, parse_row, to_feet
