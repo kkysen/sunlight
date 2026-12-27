@@ -346,10 +346,14 @@ export function addDeckSurfaces(
         for (const triangle of triangles) {
           add(triangle.map(([x, y]) => [x + nearX, y + nearY]));
         }
-        for (const ring of outline.rings) {
+        // Only the sides facing away from the sun: what the others shade, the underside or these do too.
+        for (const [r, ring] of outline.rings.entries()) {
+          const outside = (twiceArea(ring) > 0) === (r === 0) ? 1 : -1;
           let [ax, ay] = ring[ring.length - 1] as MetricPoint;
           for (const [bx, by] of ring) {
-            add([[ax + nearX, ay + nearY], [bx + nearX, by + nearY], [bx + farX, by + farY], [ax + farX, ay + farY]]);
+            if (outside * ((bx - ax) * dy - (by - ay) * dx) < 0) {
+              add([[ax + nearX, ay + nearY], [bx + nearX, by + nearY], [bx + farX, by + farY], [ax + farX, ay + farY]]);
+            }
             [ax, ay] = [bx, by];
           }
         }
@@ -370,9 +374,24 @@ export function addDeckSurfaces(
       if (levels[i] !== level || shadows.length === 0) {
         continue;
       }
+      // A bridge's towers and trusses can cast tens of thousands of these on its road, most of them far from any one triangle.
+      const shadowBoxes = new Flatbush(shadows.length);
+      for (const shadow of shadows) {
+        const { minX, minY, maxX, maxY } = makePiece([shadow]);
+        shadowBoxes.add(minX, minY, maxX, maxY);
+      }
+      shadowBoxes.finish();
       for (const triangle of trianglesOf(rings)) {
         const box = makePiece([triangle]);
-        for (const shadow of shadows) {
+        // In their own order, so that the mesh doesn't depend on the R-tree's.
+        const near = shadowBoxes.search(box.minX, box.minY, box.maxX, box.maxY).sort((a, b) => a - b);
+        // Many overlap on a bridge with a higher deck: one that covers all of the triangle is enough.
+        if (near.some((k) => covers(shadows[k] as MetricRing, triangle))) {
+          mesh.convex(triangle);
+          continue;
+        }
+        for (const k of near) {
+          const shadow = shadows[k] as MetricRing;
           const shaded = ringOverlaps(shadow, box) ? clipToTriangle(shadow, triangle) : [];
           if (shaded.length >= 3) {
             mesh.convex(shaded);
@@ -426,6 +445,21 @@ function clipToTriangle(ring: MetricRing, triangle: MetricRing): MetricRing {
     kept = next;
   }
   return kept;
+}
+
+/** Whether all of a triangle is inside a convex ring that turns either way. */
+function covers(ring: MetricRing, triangle: MetricRing): boolean {
+  const turn = Math.sign(twiceArea(ring));
+  let [ax, ay] = ring[ring.length - 1] as MetricPoint;
+  for (const [bx, by] of ring) {
+    for (const [x, y] of triangle) {
+      if (turn * ((bx - ax) * (y - ay) - (by - ay) * (x - ax)) <= 0) {
+        return false;
+      }
+    }
+    [ax, ay] = [bx, by];
+  }
+  return true;
 }
 
 function ringOverlaps(ring: MetricRing, { minX, minY, maxX, maxY }: ShadowPiece): boolean {
