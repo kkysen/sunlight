@@ -14,17 +14,21 @@ const SAME_STATION_M = 200;
 /** How near another source's copy of a station is to it, in meters. */
 const COPY_M = 300;
 /** Words that say it's a station, not which. */
-const GENERIC = new Set(["station", "stop", "subway", "metro", "mta", "septa"]);
+const GENERIC = new Set(["station", "stop", "subway", "metro", "metrorail", "mta", "septa", "wmata"]);
 /** Words that say a line's name comes before them. */
 const LINE_WORDS = new Set(["train", "trains", "line"]);
 /** Shortened only in stations' names, and what people call them. */
 const LONG = new Map(Object.entries({ wash: "washington", pk: "park", bway: "broadway", jct: "junction", bklyn: "brooklyn", saint: "street" }));
 /** Lines whose names are spelled out as other words: the E train isn't the east train. */
 const LINE_LETTERS = new Map(Object.entries({ east: "e", north: "n", south: "s", west: "w", shuttle: "s" }));
-/** Names of Philadelphia's lines besides their letters, spelled out as {@link stationWords} does. */
-const LINE_NAMES = new Map(Object.entries({
-  "el": "l", "mfl": "l", "market frankford": "l", "bsl": "b", "broad street": "b", "nhsl": "m", "norristown": "m", "trolley": "t",
-}));
+/** Names of a city's lines besides the ones on its signs, spelled out as {@link stationWords} does. */
+const LINE_NAMES: Record<string, Map<string, string>> = {
+  philly: new Map(Object.entries({
+    "el": "l", "mfl": "l", "market frankford": "l", "bsl": "b", "broad street": "b", "nhsl": "m", "norristown": "m", "trolley": "t",
+  })),
+  // "RD" is spelled out as "road" before it gets here.
+  dc: new Map(Object.entries({ road: "rd", red: "rd", orange: "or", silver: "sv", blue: "bl", yellow: "yl", green: "gr" })),
+};
 
 export interface Station {
   name: string;
@@ -102,9 +106,11 @@ export function searchStations(stations: readonly Station[], city: string, query
   const line = names.length < typed.length || (city === "philly" && names.join(" ") === "el");
   const here = stations.filter((station) => station.city === city);
   // Broad Street and Market Street are also just streets, and "east" was typed as a letter, or isn't a line.
-  const alias = city === "philly" && (line || names.length === 1) ? LINE_NAMES.get(names.join(" ")) : undefined;
+  const alias = line || names.length === 1 ? LINE_NAMES[city]?.get(names.join(" ")) : undefined;
   const spelledOut = searchWords(query).filter((word) => LINE_LETTERS.has(word) && word !== "shuttle");
-  const isLine = (station: Station, word: string): boolean => !spelledOut.includes(word) && hasLine(station, word);
+  // Only with a word like "line", since Silver Spring isn't the Silver Line's.
+  const isLine = (station: Station, word: string): boolean =>
+    !spelledOut.includes(word) && (hasLine(station, word) || (line && hasLine(station, LINE_NAMES[city]?.get(word) ?? word)));
   const known = (word: string): boolean => here.some((station) => isLine(station, word));
   // "ace train" and "456 train" are each of those lines.
   const together = line && names.length === 1 && !known(names[0] ?? "") ? [...names[0] ?? ""] : names;

@@ -4,7 +4,7 @@ Walking directions that pick the sunny side of the street, or the shady one.
 
 In winter, `sunlight` finds the walking route with the most direct sun;
 in summer, the route with the most shade.
-It covers New York City and Philadelphia,
+It covers New York City, Philadelphia, and Washington, DC,
 where open data gives the height of every building.
 
 See [`plan.md`](plan.md) for how it will work and what's next,

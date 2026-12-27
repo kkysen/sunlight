@@ -8,14 +8,14 @@ What's planned but not built yet lives in [`plan.md`](plan.md).
 A progressive web app in vanilla TypeScript (`strict`), built with Vite,
 using MapLibre GL JS.
 
-- **Map** (`src/map.ts`, `src/basemap.ts`) is one continuous map, with data for New York City and Philadelphia (`src/cities.ts`).
+- **Map** (`src/map.ts`, `src/basemap.ts`) is one continuous map, with data for New York City, Philadelphia, and Washington, DC (`src/cities.ts`).
   What's on screen loads by itself, wherever that is; there's no city to choose.
   It opens at walking scale where the last visit ended, kept only on the device,
   or beside Columbus Circle on a first visit; a location, if allowed, takes over from there.
-  Away from both cities, the sun panel offers the way to the nearest one.
+  Away from every city, the sun panel offers the way to the nearest one.
   The free OpenFreeMap "liberty" base style keeps its sources and attribution,
   with flatter roofs, light streets, and fewer vehicle symbols so shadows stand out.
-  "Transit" shows subway lines in the MTA's colors at every zoom (`src/subway.geojson`, from `pipeline/SUBWAY.md`), PATH's in blue-gray, and SEPTA Metro's and PATCO's in theirs,
+  "Transit" shows subway lines in the MTA's colors at every zoom (`src/subway.geojson`, from `pipeline/SUBWAY.md`), PATH's in blue-gray, and SEPTA Metro's, PATCO's, and Washington's Metro's in theirs,
   with colors that share a corridor side by side,
   stations from zoom 10.5, their names and routes from 13, bus stops from 16, and entrances from 17.
   The lines fade at walking scale, so the shadows and the walk stand out.
@@ -366,7 +366,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
 ## Building data
 
 This and the sections after it describe New York's data.
-Philadelphia's is built from its own sources into the same formats, and the two are joined into one set of tiles:
+Philadelphia's and DC's are each built from their own sources into the same formats, and all are joined into one set of tiles:
 see [`pipeline/PHILLY.md`](pipeline/PHILLY.md).
 
 `pipeline/` (Python, managed by `uv`) turns NYC Open Data's building footprints
@@ -380,7 +380,7 @@ the cleaning rules, and the exact format.
   each building in the one tile holding its bounding-box center,
   plus `manifest.json` listing every tile, its content bounds, and the largest overhang.
   It's served in columns, with the bounds rounded outward to 256 units (3.6 m),
-  as are the other layers' (35 KB gzipped for all four, of both cities).
+  as are the other layers' (41 KB gzipped for all four, of all three cities).
 - **Format (`SLB2`):** varint-encoded in columns, footprints simplified to 0.1 m
   and quantized to about 5.7 cm.
 - **Size:** 1,063 tiles, 23.8 MB (17.7 MB gzipped), median tile 20 KB.
@@ -538,7 +538,7 @@ and the heights it surveyed along them, into `decks.json`, and `pipeline/deckfor
 - **Without the index**, decks cast no shade, and bridges take their ends' heights.
   Without the terrain, or where a path's height isn't known, decks don't shade routes, since it can't be told if the path is on one.
 - **Tests** (`src/decks.test.ts`): against a brute-force ray and slab test, for routes and for the map.
-- **Size:** 39,591 pieces in both cities, in 44 tiles, 694 KB gzipped in all.
+- **Size:** 41,314 pieces in the three cities, in 51 tiles, about 730 KB gzipped in all.
 - **Speed:** around the Queensboro Bridge, which has the most beams, the map's deck shade takes up to about 0.25 s, from 0.03 s without them.
 
 ## Shed data

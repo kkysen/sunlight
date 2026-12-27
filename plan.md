@@ -135,13 +135,17 @@ which a phone handles in well under a second.
   and keeps today's 12-gon test on flat ground.
   Later, use the exact test everywhere.
 
-- **More cities:** DC first, then Hudson County and Newark, then Boston.
-  Before any LiDAR is downloaded in full, time it on a few tiles and read only what's needed, sharing the readers there are:
-  - **DC:** the city's 2018 point cloud, 328 uncompressed LAS files, 26 GB, about 4 returns per m², in the `dc-lidar-2018` bucket.
-    Uncompressed, any returns can be read without the rest. It labels buildings and vegetation.
-  - **Hudson County and Newark:** the USGS's `NJ_NE6County_B23`, whose file format is still to be checked.
-  - **Boston:** the USGS's `MA_CentralEastern_1_2021`, in Entwine's octree, which can be read thinned and in part, as `philly_lidar.py` reads its files.
-    It labels buildings, but little vegetation.
+- **More cities:** after DC (`pipeline/DC.md`), Hudson County and Newark, then Boston.
+  Before any LiDAR is downloaded in full, time it on a few tiles and read only what's needed:
+  - **Hudson County and Newark:** there are two surveys, and which to use isn't decided.
+    The one of 2014 (NOAA 4921) is in 132 files that `copc_lidar.py` can read, about 2 GB of them at 1.3 m between returns.
+    It was flown in March, without leaves, and the parts sampled had no trees labeled.
+    The one of 2023 (USGS `NJ_NE6County_B23`) is 36 GB of plain LAZ, which can't be read in part that way, on a server that refuses 8 downloads at once.
+    The footprints found so far are from imagery of about 2013, so newer buildings need another source.
+    There are no city outlines of sidewalks or bridges, and street trees only for Jersey City and Hoboken.
+  - **Boston:** the USGS's `MA_CentralEastern_1_2021`, in Entwine's octree, which can be read thinned and in part.
+    It labels buildings, but little vegetation, so its trees need the city's land cover of 2024.
+    The city has buildings with heights, street trees, sidewalks, curbs, and addresses, but no bridges.
 
 ## Known small issues
 

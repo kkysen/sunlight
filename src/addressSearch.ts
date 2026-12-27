@@ -17,7 +17,7 @@ const COMMON = new Set([...Object.values(streetWordTable.types), ...Object.value
 const JOINED = new Set(streetWordTable.joined);
 const BOROUGHS = ["manhattan", "brooklyn", "queens", "bronx", "staten island"];
 /** What can come after a street without a comma, the longest first. */
-const AFTER_STREET = [...BOROUGHS, "the bronx", "new york city", "new york", "philadelphia", "philly", "nyc", "ny", "pa", "usa"]
+const AFTER_STREET = [...BOROUGHS, "the bronx", "new york city", "new york", "philadelphia", "philly", "nyc", "ny", "pa", "washington dc", "dc", "usa"]
   .map((name) => name.split(" ")).sort((a, b) => b.length - a.length);
 
 /** What a station's name can end with, as in "14 street station". */

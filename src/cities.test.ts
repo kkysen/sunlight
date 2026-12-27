@@ -17,14 +17,14 @@ describe("coverage", () => {
   });
 
   it("leads back to the nearest city", () => {
-    expect(nearestCity(BALTIMORE).name).toBe("Philadelphia");
+    expect(nearestCity(BALTIMORE).name).toBe("DC");
     expect(nearestCity(TRENTON).name).toBe("Philadelphia");
     expect(nearestCity(NEWARK_AIRPORT).name).toBe("NYC");
     expect(nearestCity(PRINCETON_JUNCTION).name).toBe("Philadelphia");
   });
 
   it("returns to the last place looked at, if that's in the nearest city", () => {
-    expect(wayBack(BALTIMORE, PASSYUNK).center).toEqual(PASSYUNK);
+    expect(wayBack(PRINCETON_JUNCTION, PASSYUNK).center).toEqual(PASSYUNK);
     expect(wayBack(NEWARK_AIRPORT, PASSYUNK).center).toEqual(nearestCity(NEWARK_AIRPORT).center);
   });
 });

@@ -7,10 +7,12 @@ import subway from "./subway.geojson?raw";
 const stations = parseStations(JSON.parse(subway));
 const MIDTOWN: Place["point"] = [-73.9857, 40.7484];
 const CITY_HALL: Place["point"] = [-75.1652, 39.9526];
+const DUPONT: Place["point"] = [-77.0434, 38.9096];
+const ORIGINS: Record<string, Place["point"]> = { nyc: MIDTOWN, philly: CITY_HALL, dc: DUPONT };
 
 /** The names and lines of the stations found, in order. */
 function find(query: string, city = "nyc"): string[] {
-  const origin = city === "nyc" ? MIDTOWN : CITY_HALL;
+  const origin = ORIGINS[city] ?? MIDTOWN;
   const found = searchStations(stations, city, query, origin, parseAddress(query) !== null);
   return rankPlaces(found, query).map(({ name, lines = [] }) => `${name} (${lines.map((line) => line.name).join(" ")})`);
 }
@@ -64,6 +66,14 @@ describe("searchStations", () => {
     expect(find("broad street line", "philly")[0]).toBe("City Hall (B1 B2)");
     // The street, not the line.
     expect(find("broad street", "philly")).toEqual([]);
+    expect(find("red line", "dc")[0]).toBe("Dupont Circle (RD)");
+    expect(find("metro center", "dc")[0]).toBe("Metro Center (BL OR RD SV)");
+    expect(find("rd line", "dc")[0]).toBe("Dupont Circle (RD)");
+    expect(find("green line anacostia", "dc")).toEqual(["Anacostia (GR)"]);
+    expect(find("red line dupont", "dc")).toEqual(["Dupont Circle (RD)"]);
+    expect(find("silver spring", "dc")).toEqual(["Silver Spring (RD)"]);
+    // Named by its station, since its own stops have no names in OpenStreetMap.
+    expect(find("deanwood", "dc")).toEqual(["Deanwood (OR SV)"]);
   });
 
   it("tells stations of one name apart", () => {

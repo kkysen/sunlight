@@ -24,10 +24,15 @@ const PHILADELPHIA: City = {
   // Rittenhouse Square.
   center: [-75.1719, 39.9495],
 };
-export const CITIES: readonly City[] = [NEW_YORK, PHILADELPHIA];
+const WASHINGTON: City = {
+  name: "DC", id: "dc", west: -77.12, south: 38.791, east: -76.909, north: 38.996,
+  // Dupont Circle.
+  center: [-77.0434, 38.9096],
+};
+export const CITIES: readonly City[] = [NEW_YORK, PHILADELPHIA, WASHINGTON];
 
-/** Every covered city, as in "NYC and Philadelphia". */
-export const COVERAGE = CITIES.map((city) => city.name).join(" and ");
+/** Every covered city, as in "NYC, Philadelphia, and DC". */
+export const COVERAGE = new Intl.ListFormat("en-US").format(CITIES.map((city) => city.name));
 
 const contains = (city: City, [lng, lat]: readonly [number, number]): boolean =>
   lng >= city.west && lng <= city.east && lat >= city.south && lat <= city.north;
