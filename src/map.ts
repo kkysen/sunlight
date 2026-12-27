@@ -238,9 +238,14 @@ export function addLocation(
         }
       }
       stop();
-      notify(error.code === error.PERMISSION_DENIED
-        ? "Location is off. Pick a start on the map or allow location in your browser."
-        : "Couldn't get your location. Tap the location button to try again.");
+      if (error.code !== error.PERMISSION_DENIED) {
+        notify("Couldn't get your location. Tap the location button to try again.");
+      } else if (asksForMotion()) {
+        // An iPhone set to never share it refuses without asking, and only its settings can change that.
+        notify("This iPhone won't share your location. To fix it, open Settings > Privacy & Security > Location Services > Safari Websites, pick \"While Using the App\", then reopen this app.", 15_000);
+      } else {
+        notify("Location is off. Pick a start on the map or allow location in your browser.");
+      }
     }, { enableHighAccuracy: !again, maximumAge: 20_000, timeout: again ? 30_000 : 15_000 });
     watch = id;
     startPedometer();

@@ -50,13 +50,13 @@ export function addIcons(): void {
 
 let noticeTimeout: number | undefined;
 
-export function notify(message: string): () => void {
+export function notify(message: string, milliseconds = 4500): () => void {
   const notice = element("notice");
   notice.textContent = message;
   window.clearTimeout(noticeTimeout);
   const dismiss = (): void => {
     if (notice.textContent === message) notice.textContent = "";
   };
-  noticeTimeout = window.setTimeout(dismiss, 4500);
+  noticeTimeout = window.setTimeout(dismiss, milliseconds);
   return dismiss;
 }
