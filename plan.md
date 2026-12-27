@@ -135,6 +135,14 @@ which a phone handles in well under a second.
   and keeps today's 12-gon test on flat ground.
   Later, use the exact test everywhere.
 
+- **More cities:** DC first, then Hudson County and Newark, then Boston.
+  Before any LiDAR is downloaded in full, time it on a few tiles and read only what's needed, sharing the readers there are:
+  - **DC:** the city's 2018 point cloud, 328 uncompressed LAS files, 26 GB, about 4 returns per m², in the `dc-lidar-2018` bucket.
+    Uncompressed, any returns can be read without the rest. It labels buildings and vegetation.
+  - **Hudson County and Newark:** the USGS's `NJ_NE6County_B23`, whose file format is still to be checked.
+  - **Boston:** the USGS's `MA_CentralEastern_1_2021`, in Entwine's octree, which can be read thinned and in part, as `philly_lidar.py` reads its files.
+    It labels buildings, but little vegetation.
+
 ## Known small issues
 
 Deferred from reviews; none breaks anything today.
