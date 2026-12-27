@@ -147,6 +147,9 @@ which a phone handles in well under a second.
 
 Deferred from reviews; none breaks anything today.
 
+- **Bridge walkways still too sunny:** the Brooklyn and Macombs Dam Bridges have a third to a half of the shade the LiDAR's returns give them,
+  since much of what is over them fills too little of a 2 m block (`pipeline/bridge_structure.py`).
+  And 42 of the 144 bridges with a walkway have no LiDAR saved, so they have only the surveyed heights, and no towers or trusses.
 - **Some bridge walks still under their deck:** in three areas with 37.6 km of bridge walks on a deck, 0.5 km are put below its underside
   (`WalkGround` in `src/ground.ts`), so the deck shades them. More than half of that really is an underpass, going by OpenStreetMap's `layer`.
   And about 0.1 km that is really under a higher bridge is put on it, so counts as in the sun:

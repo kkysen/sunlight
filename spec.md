@@ -515,8 +515,10 @@ Tiles are published as `terrain-tiles.tar.gz` on the same data release.
 and the heights it surveyed along them, into `decks.json`, and `pipeline/deckformat.py` cuts that into tiles; see [`pipeline/DECKS.md`](pipeline/DECKS.md).
 `src/decks.ts` reads them.
 
-- **Decks:** flat pieces, each with an outline, a kind (road, rail, or foot), the elevation of its surface, and that of the ground under it.
+- **Decks:** flat pieces, each with an outline, a kind (road, rail, foot, or beam), the elevation of its surface, and that of the ground under it.
   A road or rail deck is taken to be 2 m thick, and a footbridge 1 m.
+  A beam is a block of what stands over a big bridge's walkway: its towers, trusses, and higher decks.
+  It has its own bottom, and isn't walked on or drawn over the ground.
 - **Shade for routing** (`deckIntervals` in `src/shadowIndex.ts`): a deck is a slab in the air, so the ray toward the sun must cross
   its underside or one of its sides. Only a path below the underside is shaded, so a walk on a deck isn't shaded by it.
   Nor is it by a building under the deck: a footprint shades a path through it only when the roof is at least 2 m over the path (`HEADROOM_M`).
@@ -525,7 +527,7 @@ and the heights it surveyed along them, into `decks.json`, and `pipeline/deckfor
   and from there out to where the surface does.
   With the underside's shadow past the 1,000 m cap, there is none.
   The map draws roads and footbridges over the ground, so the shade beneath those, and the buildings under them, are taken away;
-  tracks are thin lines with the street in view under them, so their shade stays.
+  tracks are thin lines with the street in view under them, so their shade stays, as beams' does.
   A higher deck's shadow on a lower road or footbridge is then added, where it falls at that one's height (`addDeckSurfaces`).
 - **Loading** (`DeckSource`): the index first, then the zoom-12 tiles with a deck within 1,000 m, the longest shadow drawn,
   of the view or of the streets a route can use, whichever way the sun is.
@@ -535,7 +537,8 @@ and the heights it surveyed along them, into `decks.json`, and `pipeline/deckfor
 - **Without the index**, decks cast no shade, and bridges take their ends' heights.
   Without the terrain, or where a path's height isn't known, decks don't shade routes, since it can't be told if the path is on one.
 - **Tests** (`src/decks.test.ts`): against a brute-force ray and slab test, for routes and for the map.
-- **Size:** 27,063 pieces in both cities, in 44 tiles of up to 50 KB gzipped: 41 to 90 KB for a view, with the index.
+- **Size:** 39,591 pieces in both cities, in 44 tiles, 694 KB gzipped in all.
+- **Speed:** around the Queensboro Bridge, which has the most beams, the map's deck shade takes up to about 0.25 s, from 0.03 s without them.
 
 ## Shed data
 

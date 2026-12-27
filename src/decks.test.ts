@@ -202,6 +202,20 @@ describe("deck shade", () => {
     }
   });
 
+  it("falls from a tower and a truss on the walkway between them", () => {
+    const walkway = deckOf("foot", 20, [[-50, -2], [50, -2], [50, 2], [-50, 2]]);
+    const beam = (bottomM: number, topM: number, x0: number, x1: number): Deck => ({ ...deckOf("rail", topM, [[x0, -8], [x1, -8], [x1, -6], [x0, -6]]), kind: "beam", bottomM });
+    const sun = { azimuthDeg: 180, altitudeDeg: 45 };
+    // The tower stands to the south from a head's height up; the truss's beam is 10 m up, so its shade falls past the walkway.
+    const decks = [walkway, beam(22, 60, -30, -10), beam(30, 32, 10, 30)];
+    const index = createShadowIndex([], sun, { reference: REFERENCE, terrain: { ground: fieldOf(() => 0), floorM: 0 }, decks });
+    const mesh = shadowMesh({ buildings: [], trees: [], decks, sun, date: new Date(0), field: fieldOf(() => 0), area, maxShadowLengthM: 1000 }, 1);
+    for (const [x, shaded] of [[-20, 1], [0, 0], [20, 0], [40, 0]] as const) {
+      expect(shadedFractionBetween([x, 0], [x, 0], index, 20, 20), String(x)).toBe(shaded);
+      expect(shadeAt(mesh, x, 0), String(x)).toBe(shaded);
+    }
+  });
+
   it("isn't cast on a walk on the deck", () => {
     const deck = deckOf("foot", 16, [[-50, -5], [50, -5], [50, 5], [-50, 5]]);
     const index = createShadowIndex([], { azimuthDeg: 270, altitudeDeg: 5 }, {
@@ -214,12 +228,16 @@ describe("deck shade", () => {
 
 describe("deck data", () => {
   it("rejects anything unexpected", () => {
-    expect(() => parseDeckIndex({ format: "decks1", kinds: ["road", "rail", "foot"], tiles: [] })).toThrow();
-    expect(() => parseDeckIndex({ format: "decks2", kinds: ["road"], tiles: [] })).toThrow();
-    expect(() => parseDeckIndex({ format: "decks2", kinds: ["road", "rail", "foot"], tiles: [{ x: 1, y: 2 }] })).toThrow();
-    const tile = (...decks: unknown[]): Uint8Array => new TextEncoder().encode(JSON.stringify({ format: "decks2", x: 1, y: 2, decks }));
+    expect(() => parseDeckIndex({ format: "decks1", kinds: ["road", "rail", "foot", "beam"], tiles: [] })).toThrow();
+    expect(() => parseDeckIndex({ format: "decks3", kinds: ["road"], tiles: [] })).toThrow();
+    expect(() => parseDeckIndex({ format: "decks3", kinds: ["road", "rail", "foot", "beam"], tiles: [{ x: 1, y: 2 }] })).toThrow();
+    const tile = (...decks: unknown[]): Uint8Array => new TextEncoder().encode(JSON.stringify({ format: "decks3", x: 1, y: 2, decks }));
     expect(decodeDeckTile(tile([0, 5, 1, [[0, 0, 1, 0, 0, 1]]])).decks).toHaveLength(1);
-    for (const deck of [[0, 5, 1, []], [3, 5, 1, [[0, 0, 1, 0, 0, 1]]], [0, 5, 1, [[0, 0, 1, 0, 0]]], [0, 5, 1, [[0, 0, 1, 0, 0, 0.5]]], 7]) {
+    // Only a beam has an underside of its own, under its top.
+    const [beam] = decodeDeckTile(tile([3, 60, 0, [[0, 0, 1, 0, 0, 1]], 44])).decks;
+    expect([beam?.kind, beam?.topM, beam?.bottomM]).toEqual(["beam", 30, 22]);
+    const ring = [[0, 0, 1, 0, 0, 1]];
+    for (const deck of [[0, 5, 1, []], [4, 5, 1, ring], [3, 5, 1, ring], [3, 5, 1, ring, 5], [0, 5, 1, ring, 3], [0, 5, 1, [[0, 0, 1, 0, 0]]], [0, 5, 1, [[0, 0, 1, 0, 0, 0.5]]], 7]) {
       expect(() => decodeDeckTile(tile(deck))).toThrow();
     }
     expect(dataOf().index).toBeNull();
@@ -234,9 +252,9 @@ describe("deck data", () => {
     expect(decksForArea(data, area, { azimuthDeg: 90, altitudeDeg: 9 }, 1000)).toHaveLength(0);
   });
 
-  it("finds the decks at a point, but never the tracks", () => {
+  it("finds the decks at a point, but never the tracks or beams", () => {
     const square = (halfM: number): MetricPoint[] => [[-halfM, -halfM], [halfM, -halfM], [halfM, halfM], [-halfM, halfM]];
-    const data = dataOf(deckOf("rail", 9, square(40)), deckOf("road", 30, square(20)), deckOf("foot", 12, square(10)));
+    const data = dataOf(deckOf("rail", 9, square(40)), deckOf("road", 30, square(20)), deckOf("foot", 12, square(10)), { ...deckOf("rail", 14, square(40)), kind: "beam" });
     const at = (x: number): number[] => decksAt(data, ...projection.unproject(x, 0)).map((deck) => deck.topM).sort((m, n) => m - n);
     expect([at(0), at(15), at(30), at(50)]).toEqual([[12, 30], [30], [], []]);
   });
@@ -357,7 +375,7 @@ describe("deck tiles", () => {
       return row;
     });
     const [x, y] = key.split("/").map(Number);
-    return JSON.stringify({ format: "decks2", x, y, decks });
+    return JSON.stringify({ format: "decks3", x, y, decks });
   }
 
   /** Serves the tiles, holding or failing those in `held` and `failing`, and lists the URLs asked for. */
@@ -374,7 +392,7 @@ describe("deck tiles", () => {
       };
     });
     // The index's own order doesn't matter.
-    const index = JSON.stringify({ format: "decks2", kinds: ["road", "rail", "foot"], tiles: tiles.reverse() });
+    const index = JSON.stringify({ format: "decks3", kinds: ["road", "rail", "foot", "beam"], tiles: tiles.reverse() });
     const urls: string[] = [];
     const failing = new Set<string>();
     const held = new Map<string, Promise<void>>();

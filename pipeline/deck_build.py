@@ -3,6 +3,7 @@
 Fetches the city's planimetric outlines of bridges (`r9cu-9r7b`) and elevated stations (`dwer-xbgx`),
 and the heights it surveyed along decks (`9uxf-ng6q`), into `<raw_dir>`, unless they're there already.
 Most footbridges have no surveyed heights, so theirs come from the LiDAR's returns (`nyc_deck_lidar.py`).
+So do the heights of big bridges' walkways, and what stands over them (`bridge_structure.py`).
 Cuts each outline into pieces of one height each, leaving out what is on the ground,
 and writes them to `<out_dir>/decks.json`. See `DECKS.md`.
 """
@@ -13,7 +14,7 @@ import math
 import urllib.parse
 import urllib.request
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -21,10 +22,14 @@ import numpy as np
 import numpy.typing as npt
 import shapely
 from pyproj import Transformer
+from scipy.sparse import coo_array
+from scipy.sparse.csgraph import connected_components
 from scipy.spatial import KDTree
 
 import terrainformat as tef
 import tileformat as tf
+from bridge_structure import BESIDE_M, MIN_WALKWAY_M, REACH_M, Walkway, beams, direction, find_walkway, read_walkways
+from deckformat import KINDS
 
 FloatArray = npt.NDArray[np.float64]
 
@@ -38,7 +43,6 @@ SOURCES = {
     "heights.geojson": ("9uxf-ng6q", "sub_code='300020'"),
 }
 ROW_LIMIT = 100_000
-KINDS = ["road", "rail", "foot"]
 KIND_OF = {"2300": "road", "2350": "road", "2320": "rail", "2340": "rail", "2140": "rail", "2330": "foot"}
 FEET = 0.3048
 
@@ -52,6 +56,8 @@ CELL_M = 8.0
 HEIGHT_STEP_M = 0.5
 # A deck lower than this over the ground is taken to be on it: nobody walks under it, and it shades next to nothing.
 MIN_CLEARANCE_M = 3.0
+# A road this near a walkway's height is beside it, so the walkway is cut out of it. Any other passes over or under.
+SAME_LEVEL_M = 2.0
 # A height this far outside an outline still counts as on it.
 POINT_SLACK_M = 2.0
 # How many of the nearest heights set a square's, weighted by the inverse square of their distance.
@@ -266,10 +272,12 @@ class Piece:
     # The ground's elevation under it, or 0 over water.
     ground_m: float
     shape: shapely.Polygon
+    # Its underside, for a beam. The app takes a deck to be as thick as its kind is.
+    bottom_m: float | None = None
 
 
-def cut(outline: Outline, heights: FloatArray | None, terrain: Terrain) -> list[Piece]:
-    """An outline's pieces, each at one height and off the ground."""
+def cut(outline: Outline, heights: FloatArray | None, terrain: Terrain, walkway: Walkway | None = None) -> list[Piece]:
+    """An outline's pieces, each at one height and off the ground, and no higher than a walkway beside them."""
     minx, miny, maxx, maxy = shapely.bounds(outline.shape)
     columns = np.arange(math.floor(minx / CELL_M), math.floor(maxx / CELL_M) + 1)
     rows = np.arange(math.floor(miny / CELL_M), math.floor(maxy / CELL_M) + 1)
@@ -292,6 +300,8 @@ def cut(outline: Outline, heights: FloatArray | None, terrain: Terrain) -> list[
         top = np.full(len(cells), max(np.nanmin(ground) + GUESSED_CLEARANCE_M, float(np.nanmax(edge))))
     else:
         top = interpolate(heights, middles)
+    if walkway is not None:
+        top = np.fmin(top, walkway.height_near(middles, BESIDE_M))
     top = np.round(top / HEIGHT_STEP_M) * HEIGHT_STEP_M
     # Ground that isn't known is off the city's edge, mostly water.
     raised = ~(top - ground < MIN_CLEARANCE_M)
@@ -325,10 +335,74 @@ def read_surveyed(raw_dir: Path) -> tuple[list[Outline], int, int]:
     return outlines, len(points), assign_heights(outlines, points)
 
 
+def bridges_with_walkways(outlines: list[Outline], walkways: npt.NDArray[np.object_]) -> list[tuple[list[Outline], shapely.Geometry]]:
+    """The surveyed bridges with enough of a walkway on them, and those walkways.
+
+    Outlines overlap where a bridge meets its approaches or has two levels, so those that do are together: what's there is put in once.
+    """
+    tree = shapely.STRtree(walkways)
+    found = []
+    for outline in outlines:
+        if outline.kind != "foot" and not outline.station and outline.heights:
+            on = shapely.intersection(shapely.union_all(walkways[tree.query(outline.shape, predicate="intersects")]), outline.shape)
+            if on.length >= MIN_WALKWAY_M:
+                found.append((outline, on))
+    shapes = [outline.shape for outline, _ in found]
+    left, right = shapely.STRtree(shapes).query(shapes, predicate="intersects")
+    count, group = connected_components(coo_array((np.ones(len(left)), (left, right)), shape=(len(found), len(found))), directed=False)
+    groups = [[pair for pair, g in zip(found, group.tolist(), strict=True) if g == i] for i in range(count)]
+    return [([outline for outline, _ in pairs], shapely.union_all([on for _, on in pairs])) for pairs in groups]
+
+
+def structure(bridge: list[Outline], on: shapely.Geometry, returns: FloatArray, terrain: Terrain) -> tuple[Walkway | None, list[Piece]]:
+    """The walkways `on` a bridge of these outlines, and the pieces for them and what's over them, given all the LiDAR's returns, noise too."""
+    here = points_in(shapely.intersection(shapely.union_all([outline.shape for outline in bridge]), shapely.buffer(on, REACH_M)), returns)
+
+    def surveyed(at: FloatArray) -> FloatArray:
+        """The lowest height there, since a bridge's walkway is on its lower level where there are two."""
+        result = np.full(len(at), np.nan)
+        for outline in bridge:
+            inside = shapely.dwithin(outline.shape, shapely.points(at), POINT_SLACK_M)
+            if inside.any():
+                result[inside] = np.fmin(result[inside], interpolate(np.array(outline.heights), at[inside]))
+        return result
+
+    walkway = find_walkway(on, here, surveyed)
+    if walkway is None:
+        return None, []
+
+    def piece(kind: str, top: float, shape: shapely.Polygon, bottom: float | None = None) -> Piece:
+        ground = float(np.nan_to_num(terrain.at(shapely.get_coordinates(shapely.point_on_surface(shape))))[0])
+        return Piece(kind, top, round(max(ground, 0.0), 1), shape, bottom)
+
+    strips = [
+        piece("foot", height, part)
+        for height, shape in walkway.strips(HEIGHT_STEP_M)
+        for part in polygons_of(shapely.make_valid(shapely.simplify(shape, SIMPLIFY_M)))
+        if part.area >= MIN_PIECE_M2
+    ]
+    strips = [strip for strip in strips if strip.top_m - strip.ground_m >= MIN_CLEARANCE_M]
+    return walkway, strips + [piece("beam", top, shape, bottom) for bottom, top, shape in beams(here, walkway, direction(max(bridge, key=lambda outline: outline.shape.area).shape))]
+
+
+def without(pieces: list[Piece], taken: list[Piece]) -> list[Piece]:
+    """Roads' pieces with the walkways' at their level cut out of them."""
+    tree = shapely.STRtree([piece.shape for piece in taken])
+    left = []
+    for piece in pieces:
+        crossing = [taken[i] for i in tree.query(piece.shape, predicate="intersects").tolist()]
+        near = [other.shape for other in crossing if abs(other.top_m - piece.top_m) <= SAME_LEVEL_M]
+        rest = shapely.difference(piece.shape, shapely.union_all(near)) if near else piece.shape
+        left.extend(replace(piece, shape=part) for part in polygons_of(rest) if part.area >= MIN_PIECE_M2)
+    return left
+
+
 def read_returns(lidar_dir: Path) -> FloatArray:
-    """The LiDAR's returns on bridges, from `nyc_deck_lidar.py`: x, y, and z in the same meters, and the class, sorted by x."""
+    """The LiDAR's returns on bridges, from `nyc_deck_lidar.py`: x, y, and z in the same meters, and the class, sorted by x.
+
+    Those labeled as noise are left in, since many bridges' towers and trusses are.
+    """
     points = np.concatenate([np.load(path) for path in sorted(lidar_dir.glob("*.npy"))])
-    points = points[points[:, 3] != NOISE]
     to_degrees = Transformer.from_crs(2263, 4326, always_xy=True)
     points[:, :2] = to_m(np.column_stack(to_degrees.transform(points[:, 0], points[:, 1])))
     return points[np.argsort(points[:, 0])]
@@ -337,18 +411,29 @@ def read_returns(lidar_dir: Path) -> FloatArray:
 def seen_heights(outline: Outline, returns: FloatArray, terrain: Terrain) -> FloatArray | None:
     """A deck's heights from the LiDAR, or `None` if it has none labeled as a bridge's there: it may have been built since."""
     on = points_in(outline.shape, returns)
+    on = on[on[:, 3] != NOISE]
     if np.count_nonzero(on[:, 3] == BRIDGE_DECK) < MIN_RETURNS:
         return None
     heights = deck_heights(on, terrain)
     return heights if len(heights) > 0 else None
 
 
-def build(raw_dir: Path, terrain: Terrain, returns: FloatArray) -> list[Piece]:
+def build(raw_dir: Path, terrain: Terrain, returns: FloatArray, walkways: npt.NDArray[np.object_]) -> list[Piece]:
     outlines, count, off = read_surveyed(raw_dir)
+    # By outline, as each is only itself.
+    walkway_of: dict[int, Walkway] = {}
     rail = np.array([height for outline in outlines if outline.kind == "rail" for height in outline.heights])
     rail_tree = KDTree(rail[:, :2])
     counts: Counter[str] = Counter()
     pieces = []
+    strips: list[Piece] = []
+    for bridge, on in bridges_with_walkways(outlines, walkways):
+        walkway, over = structure(bridge, on, returns, terrain)
+        counts["bridges with a walkway from LiDAR" if walkway is not None else "bridges with a walkway, but no LiDAR"] += 1
+        if walkway is not None:
+            walkway_of.update((id(outline), walkway) for outline in bridge)
+        strips.extend(piece for piece in over if piece.kind == "foot")
+        pieces.extend(piece for piece in over if piece.kind == "beam")
     for outline in outlines:
         heights = np.array(outline.heights) if outline.heights else None
         if outline.station:
@@ -358,11 +443,12 @@ def build(raw_dir: Path, terrain: Terrain, returns: FloatArray) -> list[Piece]:
         if heights is None and not outline.station and (heights := seen_heights(outline, returns, terrain)) is not None:
             source = "from LiDAR"
         label = f"{'station' if outline.station else outline.kind} {source}"
-        found = cut(outline, heights, terrain)
+        found = cut(outline, heights, terrain, walkway_of.get(id(outline)) if outline.kind == "road" else None)
         counts[label if found else f"{label}, on the ground"] += 1
         pieces.extend(found)
     print(f"{count} heights, {off} on no outline; outlines: {dict(sorted(counts.items()))}")
-    return pieces
+    print(f"{len(strips)} pieces of walkway, {sum(piece.kind == 'beam' for piece in pieces)} beams")
+    return without([piece for piece in pieces if piece.kind == "road"], strips) + [piece for piece in pieces if piece.kind != "road"] + strips
 
 
 def main() -> None:
@@ -370,10 +456,11 @@ def main() -> None:
     parser.add_argument("raw_dir", type=Path)
     parser.add_argument("terrain_tiles", type=Path)
     parser.add_argument("lidar_dir", type=Path, help="from `nyc_deck_lidar.py`")
+    parser.add_argument("walk_tiles", type=Path, help="from `walk_build.py`")
     parser.add_argument("out_dir", type=Path)
     args = parser.parse_args()
     fetch(args.raw_dir)
-    pieces = build(args.raw_dir, Terrain(args.terrain_tiles), read_returns(args.lidar_dir))
+    pieces = build(args.raw_dir, Terrain(args.terrain_tiles), read_returns(args.lidar_dir), read_walkways(args.walk_tiles / str(tf.TILE_ZOOM), to_m))
     fetched = min((args.raw_dir / name).stat().st_mtime for name in SOURCES)
     document = {
         "format": "decks1",
@@ -383,7 +470,10 @@ def main() -> None:
             "datum": "NAVD88",
         },
         "kinds": KINDS,
-        "decks": [[KINDS.index(piece.kind), piece.top_m, piece.ground_m, rounded(piece)] for piece in pieces],
+        "decks": [
+            [KINDS.index(piece.kind), piece.top_m, piece.ground_m, rounded(piece), *([] if piece.bottom_m is None else [piece.bottom_m])]
+            for piece in pieces
+        ],
     }
     args.out_dir.mkdir(parents=True, exist_ok=True)
     path = args.out_dir / "decks.json"

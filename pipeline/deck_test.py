@@ -5,7 +5,19 @@ import unittest
 import numpy as np
 import shapely
 
-from deck_build import BRIDGE_DECK, FloatArray, Outline, Terrain, assign_heights, cut, seen_heights
+from deck_build import (
+    BRIDGE_DECK,
+    FloatArray,
+    Outline,
+    Piece,
+    Terrain,
+    assign_heights,
+    bridges_with_walkways,
+    cut,
+    seen_heights,
+    structure,
+    without,
+)
 
 
 class Slope(Terrain):
@@ -44,6 +56,54 @@ class SeenHeightsTest(unittest.TestCase):
 
     def test_one_the_lidar_has_no_bridge_for_is_left_to_the_guess(self) -> None:
         self.assertIsNone(seen_heights(self.outline, self.returns(2), Slope()))
+
+
+def level(x0: float, x1: float, y0: float, y1: float, z: float) -> FloatArray:
+    """Returns every quarter meter on a level surface."""
+    x, y = (grid.ravel() for grid in np.meshgrid(np.arange(x0, x1, 0.25), np.arange(y0, y1, 0.25)))
+    return np.column_stack([x, y, np.full(len(x), z), np.ones(len(x))])
+
+
+class StructureTest(unittest.TestCase):
+    """A bridge of two levels, whose outlines overlap, with a walkway on the lower."""
+
+    lower = Outline("road", False, shapely.box(0, 0, 200, 20), [(0.0, 10, 20), (200, 10, 20)])
+    upper = Outline("road", False, shapely.box(50, 0, 250, 20), [(50.0, 10, 26), (250, 10, 26)])
+    apart = Outline("road", False, shapely.box(0, 500, 200, 520), [(0.0, 510, 20)])
+    walkways = np.array([shapely.LineString([(0, 3), (250, 3)]), shapely.LineString([(0, 503), (90, 503)])], dtype=object)
+
+    def test_overlapping_outlines_are_one_bridge_and_short_walkways_do_not_count(self) -> None:
+        [(bridge, on)] = bridges_with_walkways([self.upper, self.apart, self.lower], self.walkways)
+        self.assertEqual(bridge, [self.upper, self.lower])
+        self.assertAlmostEqual(on.length, 250)
+
+    def test_the_walkway_is_on_the_lower_level_whatever_the_order(self) -> None:
+        returns = np.concatenate([level(0, 200, 0, 5, 19.0), level(60, 190, 8, 16, 26.3)])
+        returns = returns[np.argsort(returns[:, 0], kind="stable")]
+        for outlines in ([self.upper, self.lower], [self.lower, self.upper]):
+            [(bridge, on)] = bridges_with_walkways(outlines, self.walkways)
+            walkway, pieces = structure(bridge, on, returns, Slope())
+            assert walkway is not None
+            [strip] = [piece for piece in pieces if piece.kind == "foot"]
+            self.assertEqual((strip.top_m, strip.ground_m), (19.0, 0.0))
+            # The upper level is there once.
+            [beam] = [piece for piece in pieces if piece.kind == "beam"]
+            self.assertEqual((beam.bottom_m, beam.top_m), (26, 28))
+            self.assertAlmostEqual(beam.shape.area, 130 * 8, delta=1)
+            # The road beside the walkway is no higher than it, and isn't on it.
+            road = without(cut(self.lower, np.array(self.lower.heights), Slope(), walkway), [strip])
+            self.assertEqual({piece.top_m for piece in road}, {19.0})
+            # But for the rounded end of the walkway.
+            self.assertAlmostEqual(sum(piece.shape.area for piece in road) + strip.shape.area, 4000, delta=10)
+
+
+class WithoutTest(unittest.TestCase):
+    def test_a_walkway_is_cut_only_out_of_the_road_at_its_level(self) -> None:
+        def piece(kind: str, top: float) -> Piece:
+            return Piece(kind, top, 0.0, shapely.box(0, 0, 100, 3 if kind == "foot" else 20))
+
+        left = without([piece("road", 39.0), piece("road", 10.0), piece("road", 46.0)], [piece("foot", 40.0)])
+        self.assertEqual([(road.top_m, road.shape.area) for road in left], [(39.0, 1700), (10.0, 2000), (46.0, 2000)])
 
 
 class CutTest(unittest.TestCase):

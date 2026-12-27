@@ -16,9 +16,12 @@ import numpy as np
 import tileformat as tf
 
 CITY_FORMAT = "decks1"
-FORMAT = "decks2"
+FORMAT = "decks3"
 ZOOM = 12
-# Units per degree, per meter of a deck's top, and per meter of the ground under it.
+# A `beam` is a part of a bridge that isn't walked on: its towers, trusses, and higher decks.
+# Kinds are only ever added at the end, so a city built before the last ones were has the first of them.
+KINDS = ["road", "rail", "foot", "beam"]
+# Units per degree, per meter of a deck's top or a beam's bottom, and per meter of the ground under it.
 DEGREE_UNITS = 1_000_000
 TOP_UNITS = 2
 GROUND_UNITS = 10
@@ -31,6 +34,8 @@ class Deck(NamedTuple):
     top_m: float
     ground_m: float
     rings: list[Ring]
+    # Of a beam. The app knows how thick the other kinds are.
+    bottom_m: float | None = None
 
 
 class DeckDocument(TypedDict):
@@ -81,7 +86,7 @@ def encode_tile(x: int, y: int, decks: list[Deck]) -> bytes:
     rows: list[list[object]] = []
     for deck in decks:
         rings, last = encode_rings(deck.rings, last)
-        rows.append([deck.kind, units(deck.top_m, TOP_UNITS), units(deck.ground_m, GROUND_UNITS), rings])
+        rows.append([deck.kind, units(deck.top_m, TOP_UNITS), units(deck.ground_m, GROUND_UNITS), rings, *([] if deck.bottom_m is None else [units(deck.bottom_m, TOP_UNITS)])])
     return dump({"format": FORMAT, "x": x, "y": y, "decks": rows})
 
 
@@ -89,7 +94,7 @@ def decode_tile(data: bytes) -> list[Deck]:
     """Invert `encode_tile`."""
     lon = lat = 0
     decks: list[Deck] = []
-    for kind, top, ground, flat_rings in json.loads(data)["decks"]:
+    for kind, top, ground, flat_rings, *bottom in json.loads(data)["decks"]:
         rings: list[Ring] = []
         for flat in flat_rings:
             ring: Ring = []
@@ -98,7 +103,7 @@ def decode_tile(data: bytes) -> list[Deck]:
                 lat += dlat
                 ring.append([lon / DEGREE_UNITS, lat / DEGREE_UNITS])
             rings.append(ring)
-        decks.append(Deck(kind, top / TOP_UNITS, ground / GROUND_UNITS, rings))
+        decks.append(Deck(kind, top / TOP_UNITS, ground / GROUND_UNITS, rings, bottom[0] / TOP_UNITS if bottom else None))
     return decks
 
 
@@ -126,6 +131,9 @@ def read_city(path: Path) -> DeckDocument:
     document = json.loads(path.read_text(encoding="utf-8"))
     if document["format"] != CITY_FORMAT:
         raise ValueError(f"{path} is not in the format {CITY_FORMAT}")
+    if document["kinds"] != KINDS[: len(document["kinds"])]:
+        raise ValueError(f"{path} has other kinds: {document['kinds']}")
+    document["kinds"] = KINDS
     document["decks"] = [Deck(*row) for row in document["decks"]]
     return cast(DeckDocument, document)
 

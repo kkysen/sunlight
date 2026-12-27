@@ -1,7 +1,7 @@
 import earcut from "earcut";
 import Flatbush from "flatbush";
 import type { Building } from "./buildings";
-import { deckOutline, type Deck } from "./decks";
+import { deckOutline, isWalked, type Deck } from "./decks";
 import { buildingBaseReader } from "./ground";
 import { hillShadow, wallLandings } from "./landedShadow";
 import { createProjection, EARTH_RADIUS_M, type LocalProjection, type MetricPoint } from "./projection";
@@ -519,7 +519,7 @@ export function shadowMesh(scene: ShadowScene, treeShade: number): ShadowMesh {
   addDeckShadows(mesh, decks, sun, projection, maxShadowLengthM, terrain);
   // The map draws roads' and footbridges' decks over the ground, so the shade beneath them, and the buildings there,
   // are taken away, as they would look to be on them.
-  const over = decks.filter((deck) => deck.kind !== "rail");
+  const over = decks.filter(isWalked);
   const isUnder = underDecks(buildings, over, field);
   const under = new Set(buildings.filter(isUnder));
   addBuildingShadows(mesh, [...under], sun, projection, maxShadowLengthM, terrain);

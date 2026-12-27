@@ -11,11 +11,12 @@ import { checkedDecoder, fetchManifest, intersects, type Bounds, type Fetch } fr
  * and the ground right under it can be in the sun.
  */
 
-export type DeckKind = "road" | "rail" | "foot";
-const DECK_KINDS: readonly DeckKind[] = ["road", "rail", "foot"];
+/** A `beam` is a part of a bridge that isn't walked on: a block of its towers, trusses, or higher decks. */
+export type DeckKind = "road" | "rail" | "foot" | "beam";
+const DECK_KINDS: readonly DeckKind[] = ["road", "rail", "foot", "beam"];
 
-/** A deck's depth with the beams under it, in meters. */
-const DECK_THICKNESS_M: Readonly<Record<DeckKind, number>> = { road: 2, rail: 2, foot: 1 };
+/** A deck's depth with the beams under it, in meters. A `beam` has its own. */
+const DECK_THICKNESS_M: Readonly<Record<Exclude<DeckKind, "beam">, number>> = { road: 2, rail: 2, foot: 1 };
 
 export interface Deck {
   kind: DeckKind;
@@ -53,9 +54,9 @@ interface DeckTile extends Bounds {
   decks: Deck[];
 }
 
-const FORMAT = "decks2";
+const FORMAT = "decks3";
 const DECK_ZOOM = 12;
-/** Units per degree, per meter of a deck's top, and per meter of the ground under it. */
+/** Units per degree, per meter of a deck's top or a beam's bottom, and per meter of the ground under it. */
 const DEGREE_UNITS = 1_000_000;
 const TOP_UNITS = 2;
 const GROUND_UNITS = 10;
@@ -110,12 +111,14 @@ export function decodeDeckTile(data: Uint8Array): DeckTile {
     x: json["x"], y: json["y"], west: Infinity, south: Infinity, east: -Infinity, north: -Infinity, maxTopM: -Infinity, decks: [],
   };
   for (const row of json["decks"] as unknown[]) {
-    const [kindIndex, top, ground, flatRings] = Array.isArray(row) ? row as unknown[] : [];
+    const [kindIndex, top, ground, flatRings, bottom] = Array.isArray(row) ? row as unknown[] : [];
     const kind = isInteger(kindIndex) ? DECK_KINDS[kindIndex] : undefined;
-    if (kind === undefined || !isInteger(top) || !isInteger(ground) || !Array.isArray(flatRings) || flatRings.length === 0) {
+    if (kind === undefined || !isInteger(top) || !isInteger(ground) || !Array.isArray(flatRings) || flatRings.length === 0
+      || (kind === "beam" ? !isInteger(bottom) || bottom >= top : bottom !== undefined)) {
       throw new Error("decks: not a deck");
     }
     const topM = top / TOP_UNITS;
+    const bottomM = kind === "beam" ? (bottom as number) / TOP_UNITS : topM - DECK_THICKNESS_M[kind];
     const rings = flatRings.map(readRing);
     const { minX, minY, maxX, maxY } = makePiece(rings);
     tile.west = Math.min(tile.west, minX);
@@ -123,7 +126,7 @@ export function decodeDeckTile(data: Uint8Array): DeckTile {
     tile.east = Math.max(tile.east, maxX);
     tile.north = Math.max(tile.north, maxY);
     tile.maxTopM = Math.max(tile.maxTopM, topM);
-    tile.decks.push({ kind, topM, bottomM: topM - DECK_THICKNESS_M[kind], groundM: ground / GROUND_UNITS, rings });
+    tile.decks.push({ kind, topM, bottomM, groundM: ground / GROUND_UNITS, rings });
   }
   return tile;
 }
@@ -277,12 +280,17 @@ function insideRings(x: number, y: number, rings: Deck["rings"]): boolean {
   return inside;
 }
 
-/** The decks over or under a point that a path can be on, in the decks' order: not the tracks. */
+/** Whether the map draws a deck over the ground, and a path can be on it: a road's or a footbridge's, not tracks or beams. */
+export function isWalked(deck: Deck): boolean {
+  return deck.kind === "road" || deck.kind === "foot";
+}
+
+/** The decks over or under a point that a path can be on, in the decks' order. */
 export function decksAt(data: DeckData, lng: number, lat: number): Deck[] {
   return (data.index?.search(lng, lat, lng, lat) ?? [])
     .sort((a, b) => a - b)
     .map((i) => data.decks[i] as Deck)
-    .filter((deck) => deck.kind !== "rail" && insideRings(lng, lat, deck.rings));
+    .filter((deck) => isWalked(deck) && insideRings(lng, lat, deck.rings));
 }
 
 const outlines = new WeakMap<Deck, { refLng: number; refLat: number; piece: ShadowPiece }>();

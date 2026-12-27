@@ -8,12 +8,12 @@ which the app casts shade from and sets walks on them by.
 ```sh
 cd pipeline
 uv run python nyc_deck_lidar.py ../.scratch/decks/raw ../.scratch/lidar/decks  # resumable
-uv run python deck_build.py ../.scratch/decks/raw ../.scratch/terrain/tiles ../.scratch/lidar/decks ../.scratch/decks/tiles
+uv run python deck_build.py ../.scratch/decks/raw ../.scratch/terrain/tiles ../.scratch/lidar/decks ../.scratch/nyc/walk ../.scratch/decks/tiles
 uv run python deckformat.py ../.scratch/decks/tiles/decks.json ../.scratch/decks/tiles
-uv run python -m unittest deck_test deckformat_test nyc_deck_lidar_test
+uv run python -m unittest deck_test deckformat_test bridge_structure_test nyc_deck_lidar_test
 ```
 
-It needs the terrain tiles (`TERRAIN.md`), and the network the first time:
+It needs the terrain tiles (`TERRAIN.md`), the walking graph (`WALK.md`), and the network the first time:
 delete `../.scratch/decks/raw` to fetch newer data.
 `deck_build.py` writes one `decks.json` for the city, and `deckformat.py` cuts it into the tiles that get served, as `data/decks/`
 (locally, `ln -s ../../.scratch/decks/tiles public/data/decks`).
@@ -63,18 +63,42 @@ or level with the highest ground at its edge, whichever is higher.
 On 2026-12-26 that was 72 of the 376 footbridges, where the LiDAR has none labeled as a bridge;
 265 had heights from the LiDAR and 39 from the survey.
 
+## Walkways and what's over them
+
+The survey has one height across a bridge's whole width, but the walkways of big bridges are meters above or below their roads,
+and shaded by towers, trusses, and higher decks.
+So for each bridge with at least 100 m of a mapped walkway on it, `bridge_structure.py` takes from the LiDAR:
+
+- **The walkways' heights:** the lowest half meter near each point along them with at least 30% of the returns that the fullest has, within 7 m of the surveyed height.
+  They are pieces of the kind `foot`, cut out of a road's at their level, and the road within 20 m of them is no higher than they are.
+- **Beams:** all the returns 2.2 m or more over the walkway and within 60 m of it, those labeled as noise too, since much of the towers and trusses is.
+  They are put into 2 m blocks, turned to run along the bridge, and a block counts when 15% of its half-meter parts have two returns.
+  Blocks that touch and have the same bottom and top are one piece, of the kind `beam`.
+  The lowest 4 m of a tower is its own piece, since the app doesn't shade what's over a beam's bottom, and a walkway can climb past it.
+
+Outlines that overlap, where a bridge meets its approaches or has two levels, are done as one bridge.
+Of 144 such bridges on 2026-12-27, 102 had LiDAR saved, from an earlier run that read whole tiles:
+`nyc_deck_lidar.py` now reads only those with footbridges, so without those files the rest have only surveyed heights.
+
+On 12 big bridges, at 9 times over the year, the shade on the walkways was compared with following rays through the LiDAR's own returns.
+The average error went from 29% to 8% on the Queensboro Bridge, 30% to 9% on the Manhattan, 24% to 11% on the Marine Parkway,
+20% to 12% on the Triborough, and 22% to 14% on the Henry Hudson.
+On the Williamsburg, whose open trusses' stripes of shade blocks can't follow, it only went from 35% to 31%,
+but the share of the walkway in the shade went from 11% to 32%, on average, where the returns had 35%.
+The Macombs Dam and Brooklyn Bridges still have about half of their shade or less.
+
 ## City format
 
 Each city's `decks.json`, from `deck_build.py` or `philly_decks.py`, is one object. It isn't served:
 
 - `format`: `"decks1"`.
 - `source`: the `datasets`, when they were `fetched`, and the `datum` of the elevations (NAVD88, as the terrain's).
-- `kinds`: `["road", "rail", "foot"]`.
-- `decks`: each `[kind, top, ground, rings]`: an index into `kinds`, the elevation of the surface in meters,
-  the median elevation of the ground under it (0 over water), and the outline's rings, outer first,
+- `kinds`: `["road", "rail", "foot", "beam"]`, or the first of them, for a city built before the last were added.
+- `decks`: each `[kind, top, ground, rings]`, and for a beam also `bottom`, its underside's elevation: an index into `kinds`, the elevation of the surface in meters,
+  the median elevation of the ground under it (0 over water; at one point, for a walkway's piece or a beam), and the outline's rings, outer first,
   as `[longitude, latitude]` points without the closing one.
 
-The thickness of a deck isn't in the data; the app assumes it (`src/decks.ts`).
+The thickness of a deck other than a beam isn't in the data; the app assumes it (`src/decks.ts`).
 
 ## Tile format
 
@@ -83,15 +107,15 @@ The thickness of a deck isn't in the data; the app assumes it (`src/decks.ts`).
 Each deck is in the file of the zoom-12 Web Mercator tile holding the center of its box, `12/<x>/<y>.json`,
 in the order of `decks.json`, so a deck can reach past its tile:
 
-- `format`: `"decks2"`.
+- `format`: `"decks3"`.
 - `x`, `y`: the tile.
-- `decks`: each `[kind, top, ground, rings]`, all integers: the elevation of the surface in half meters, and of the ground in tenths.
+- `decks`: each `[kind, top, ground, rings]`, or `[kind, top, ground, rings, bottom]` for a beam, all integers: the elevation of the surface and of a beam's underside in half meters, and of the ground in tenths.
   A ring is one flat array, `[dlon, dlat, dlon, dlat, ...]`, in millionths of a degree,
   each point from the one before it in the file, whichever ring or deck that was in, and the first from 0, 0.
 
 `index.json` lists them:
 
-- `format`: `"decks2"`.
+- `format`: `"decks3"`.
 - `source` and `kinds`: as in `decks.json`; for several cities, `source` is `{"cities": [...]}`.
 - `sha256`: of all the tiles' bytes, one after another,
   so that the index changes whenever a tile does: a hash of it is the version in the tiles' URLs.
@@ -100,5 +124,5 @@ in the order of `decks.json`, so a deck can reach past its tile:
   how many `decks` it has, and its `bytes`.
   The app checks a tile against these, and doesn't use one of another release.
 
-On 2026-12-26, New York and Philadelphia's 27,659 decks were 44 tiles of 1.6 MB (522 KB gzipped), the largest 50 KB gzipped,
-and the index 1.7 KB gzipped. As one file in the city format, they were 761 KB gzipped.
+On 2026-12-27, New York and Philadelphia's 39,591 decks were 44 tiles of 2.3 MB, 694 KB gzipped with the index, the largest tile 111 KB gzipped,
+and the index 1.7 KB gzipped.
