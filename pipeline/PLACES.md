@@ -7,6 +7,7 @@ The search runs on the device, so what's typed and where it's typed go to no one
 cd pipeline
 uv run python place_build.py ../.scratch/nyc/osm/new-york-latest.osm.pbf ../.scratch/places                             # New York
 uv run python place_build.py ../.scratch/philly/osm/pennsylvania-latest.osm.pbf ../.scratch/places --city philly
+uv run python place_build.py ../.scratch/dc/dc.osm.pbf ../.scratch/places --city dc
 ```
 
 The output directory is the data release's `places.tar.gz`, served as `data/places/`.
@@ -38,6 +39,7 @@ Each file has `kinds`, and `places` as rows of:
 `<city>/manifest.json` lists the files, so the app never asks for one that isn't there, and its hash is the `?v=` of their URLs.
 
 In Philadelphia (2026-12-26): 13,385 places in 534 files, 1.9 MB in all, the largest 76 KB before compression.
+In Washington (2026-12-27): 11,752 places in 485 files, 1.5 MB in all, the largest 50 KB.
 
 ## Addresses
 
@@ -45,26 +47,29 @@ In Philadelphia (2026-12-26): 13,385 places in 534 files, 1.9 MB in all, the lar
 cd pipeline
 uv run python address_download.py nyc ../.scratch/addresses/nyc
 uv run python address_download.py philly ../.scratch/addresses/philly
+uv run python address_download.py dc ../.scratch/addresses/dc
 uv run python address_build.py nyc ../.scratch/addresses/nyc ../.scratch/places
 uv run python address_build.py philly ../.scratch/addresses/philly ../.scratch/places
+uv run python address_build.py dc ../.scratch/addresses/dc ../.scratch/places
 ```
 
 New York's are its [AddressPoint](https://data.cityofnewyork.us/d/uf93-f8nk) points,
-and Philadelphia's are its [AIS_Address_Points](https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/AIS_Address_Points/FeatureServer).
+Philadelphia's are its [AIS_Address_Points](https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/AIS_Address_Points/FeatureServer),
+and Washington's are its [Address Points](https://opendata.dc.gov/datasets/aa514416aaf74fdc94748f1e56e7cc8a).
 They go beside the places, in `<city>-addresses/`, and in the same `places.tar.gz`.
 
 - A building with a range of numbers, such as 750 to 754, is listed under each number on its side of the street,
   unless that number has a point of its own.
 - Halves, rears, and garages are left out, as are Philadelphia's apartments, which are at their building's address.
 - Street words are spelled out before they're compared, by the table that the app has too, `src/streetWords.json`:
-  "E 5TH ST" is east, 5, and street. `street_words` in `address_build.py` and `streetWords` in `src/addressSearch.ts` must agree.
+  "E 5TH ST" is east, 5, and street, and Washington's "NW" is one word, "northwest". `street_words` in `address_build.py` and `streetWords` in `src/addressSearch.ts` must agree.
 
 `<key>.json` has every street with a word that starts with those three letters, or that is that whole number:
 "5th Ave" is in `5.json`. Words that many streets have, such as "west" and "avenue", have files only for streets with no others, such as Avenue N.
 Each file has `streets`, one for each zip code that a street is in, as rows of:
 
 1. its name, as it's shown,
-2. its borough, or nothing in Philadelphia,
+2. its borough, or nothing in Philadelphia and Washington,
 3. its zip code,
 4. its house numbers, in order, with spaces between,
 5. their longitudes and latitudes in turn, in hundred-thousandths of a degree, each from the number before's, and

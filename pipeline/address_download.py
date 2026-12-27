@@ -1,6 +1,7 @@
 """Download a city's address points, for `address_build.py`, as CSV pages with the columns of `COLUMNS`.
 
-New York's are "AddressPoint" (`uf93-f8nk`) on NYC Open Data, and Philadelphia's are `AIS_Address_Points`, one of the city's ArcGIS layers.
+New York's are "AddressPoint" (`uf93-f8nk`) on NYC Open Data, Philadelphia's are `AIS_Address_Points`, one of the city's ArcGIS layers,
+and DC's are "Address Points", one of its.
 Pages are ordered by `objectid` and paged by keyset, so a page already downloaded is skipped on a rerun.
 See `PLACES.md`.
 """
@@ -16,8 +17,13 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import cast
 
+import shapely
+
+import arcgis
+
 NYC_URL = "https://data.cityofnewyork.us/resource/uf93-f8nk.csv"
 PHILLY_URL = "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/AIS_Address_Points/FeatureServer/0/query"
+DC_LAYER = "https://maps2.dcgis.dc.gov/dcgis/rest/services/DCGIS_DATA/Location_WebMercator/MapServer/0"
 # The most rows that each server gives at once.
 NYC_PAGE = 50_000
 PHILLY_PAGE = 2000
@@ -81,12 +87,31 @@ def philly_page(after: int) -> list[Row]:
     return rows
 
 
+def dc_page(after: int) -> list[Row]:
+    rows = []
+    fields = "OBJECTID,ADDRESS_NUMBER,ADDRESS_NUMBER_SUFFIX,STREET_NAME,STREET_TYPE,QUADRANT,ZIPCODE"
+    for feature in arcgis.fetch(DC_LAYER, f"OBJECTID > {after} AND STATUS = 'ACTIVE'", fields):
+        p = {key: arcgis.text(value) for key, value in feature["properties"].items()}
+        point = shapely.from_geojson(json.dumps(feature["geometry"])) if feature["geometry"] else None
+        # The quadrant is part of the name: there are four of many corners.
+        street = " ".join(p[key] for key in ("STREET_NAME", "STREET_TYPE", "QUADRANT") if p[key])
+        rows.append({
+            "objectid": p["OBJECTID"], "number": p["ADDRESS_NUMBER"], "suffix": p["ADDRESS_NUMBER_SUFFIX"], "high": "",
+            "street": street, "zip": p["ZIPCODE"], "area": "",
+            "lng": "" if point is None else str(point.x), "lat": "" if point is None else str(point.y),
+        })
+    return rows
+
+
+PAGES: dict[str, Callable[[int], list[Row]]] = {"nyc": nyc_page, "philly": philly_page, "dc": dc_page}
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("city", choices=["nyc", "philly"])
+    parser.add_argument("city", choices=sorted(PAGES))
     parser.add_argument("out_dir", type=Path)
     args = parser.parse_args()
-    page: Callable[[int], list[Row]] = nyc_page if args.city == "nyc" else philly_page
+    page = PAGES[args.city]
     args.out_dir.mkdir(parents=True, exist_ok=True)
     after = total = 0
     while True:

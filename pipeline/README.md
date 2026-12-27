@@ -14,7 +14,7 @@ the places to search for, in [`PLACES.md`](PLACES.md),
 the sidewalk sheds, rebuilt daily from building permits, in [`SHEDS.md`](SHEDS.md),
 and the subway map, in [`SUBWAY.md`](SUBWAY.md).
 
-These describe New York's data. Philadelphia's sources, and joining the two cities, are in [`PHILLY.md`](PHILLY.md).
+These describe New York's data. Philadelphia's sources, and joining the cities, are in [`PHILLY.md`](PHILLY.md), and DC's sources are in [`DC.md`](DC.md).
 
 ## Running it
 
@@ -285,7 +285,7 @@ so content that ends within its tile is never read as reaching into the next one
 
 There's no size in bytes: the app checks each tile against the counts, content bounds, or heights here instead
 (`checkedDecoder` in `src/tileSource.ts`), to catch one of another data release.
-Both cities' four manifests are 35 KB gzipped, from 118 KB as objects with sizes and exact bounds.
+The three cities' four manifests are 41 KB gzipped. For the first two, this took them from 118 KB, as objects with sizes and exact bounds, to 35 KB.
 
 ## Size
 

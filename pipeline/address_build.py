@@ -27,6 +27,7 @@ SOURCES = {
         "City of Philadelphia AIS_Address_Points",
         "https://services.arcgis.com/fLeGjb7u4uXqeF9q/arcgis/rest/services/AIS_Address_Points/FeatureServer",
     ),
+    "dc": ("DC Address Points", "https://opendata.dc.gov/datasets/aa514416aaf74fdc94748f1e56e7cc8a"),
 }
 # Other names that people know a street by, by its area and name.
 ALSO = {
@@ -88,6 +89,8 @@ def shown(street: str) -> str:
             parts.append(ordinal(word))
         elif re.match(r"\d", word):
             parts.append(word.lower())
+        elif word in ("NE", "NW", "SE", "SW"):
+            parts.append(word)
         elif word in ("OF", "THE") and parts:
             parts.append(word.lower())
         else:

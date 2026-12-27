@@ -6,7 +6,7 @@
     "prom": "promenade", "rd": "road", "sq": "square", "st": "street", "sts": "street", "streets": "street", "ter": "terrace", "terr": "terrace", "tpke": "turnpike",
     "trl": "trail", "vlg": "village", "wy": "way"
   },
-  "directions": { "n": "north", "s": "south", "e": "east", "w": "west" },
+  "directions": { "n": "north", "s": "south", "e": "east", "w": "west", "ne": "northeast", "nw": "northwest", "se": "southeast", "sw": "southwest" },
   "others": {
     "bch": "beach", "conc": "concourse", "ctr": "center", "ft": "fort", "mt": "mount",
     "first": "1", "second": "2", "third": "3", "fourth": "4", "fifth": "5", "sixth": "6",
