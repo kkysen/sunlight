@@ -6,7 +6,7 @@ import { CITIES, COVERAGE, isCovered, savedView, saveView } from "./cities";
 import { mapRequest } from "./firstView";
 import subwayUrl from "./subway.geojson?url";
 import { element, icon, notify } from "./ui";
-import { allowPedometer, startPedometer, stopPedometer } from "./pedometer";
+import { allowPedometer, asksForMotion, startPedometer, stopPedometer } from "./pedometer";
 import { learnFromPosition } from "./walkingSpeed";
 
 // MapLibre loads its worker from `maplibre-gl-worker.mjs` next to its own module,
@@ -129,7 +129,8 @@ export function createMap(container: HTMLElement): maplibregl.Map {
 
 /**
  * One watch supplies both the start pin and the camera. A manual pan stops centering,
- * while walking still updates the route. A new visit only starts the watch if access is already granted.
+ * while walking still updates the route. A new visit starts the watch if access is already granted, or on an iPhone, if it isn't refused:
+ * those often forget it between visits, above all for an app on the Home Screen.
  */
 export function addLocation(
   map: maplibregl.Map,
@@ -184,7 +185,8 @@ export function addLocation(
     onFix(null, false, false);
   }
 
-  function track(): void {
+  /** `again` is for the second try, after no first fix came: a rougher one comes sooner, as indoors. */
+  function track(again = false): void {
     if (!navigator.geolocation) {
       notify("Location is unavailable. Pick a start on the map.");
       return;
@@ -227,11 +229,19 @@ export function addLocation(
         }
         return;
       }
+      if (error.code !== error.PERMISSION_DENIED && !again) {
+        navigator.geolocation.clearWatch(id);
+        watch = undefined;
+        if (following) {
+          track(true);
+          return;
+        }
+      }
       stop();
       notify(error.code === error.PERMISSION_DENIED
         ? "Location is off. Pick a start on the map or allow location in your browser."
         : "Couldn't get your location. Tap the location button to try again.");
-    }, { enableHighAccuracy: true, maximumAge: 20_000, timeout: 15_000 });
+    }, { enableHighAccuracy: !again, maximumAge: 20_000, timeout: again ? 30_000 : 15_000 });
     watch = id;
     startPedometer();
   }
@@ -258,7 +268,8 @@ export function addLocation(
     if (following) {
       stop();
     } else {
-      allowPedometer();
+      // Not while the location may be asking too: an iPhone can lose one of two questions at once.
+      if (latest !== null) allowPedometer();
       track();
     }
   });
@@ -272,13 +283,13 @@ export function addLocation(
     touched = true;
   });
   map.once("remove", stop);
-  void navigator.permissions?.query({ name: "geolocation" }).then((permission) => {
-    if (!touched && permission.state === "granted") {
+  const open = (state: PermissionState): void => {
+    if (!touched && (state === "granted" || (state === "prompt" && asksForMotion()))) {
       track();
     }
-  }).catch(() => {
-    // Location is still available on demand in browsers without the permissions query.
-  });
+  };
+  // Without the query, as on older iPhones, asking is the only way to know.
+  Promise.resolve(navigator.permissions?.query({ name: "geolocation" })).then((permission) => open(permission?.state ?? "prompt"), () => open("prompt"));
   return {
     stop() {
       touched = true;

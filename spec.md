@@ -25,6 +25,8 @@ using MapLibre GL JS.
   Map controls stay clear of the notch and home indicator (safe-area insets).
 - **Location** uses one high-accuracy watch for the camera and start pin.
   It starts on a tap of the location arrow, or on opening the map if permission was already granted.
+  iPhones and iPads ask on opening too, unless it's refused, since they often forget the answer between visits.
+  If no first fix comes in 15 seconds, it tries once more for a rougher one.
   Panning releases the camera while the start pin keeps following you.
   The arrow recenters, and the stop button or dropping a manual start ends the watch.
   Temporary signal loss keeps the last position until the next fix.
@@ -110,7 +112,7 @@ The minutes, and when a walk reaches each street's shade, use the visitor's own 
 which starts at 1.3 m/s and is learned from their location while the app is open and following it.
 Stretches of 30 seconds count when they're at a walking pace (0.8 to 2.2 m/s) without a stop, such as at a light,
 and the accelerometer feels steady steps all through (`src/pedometer.ts`, since browsers have no pedometer to ask).
-iPhones ask permission for that when the location arrow is tapped; without it, or without an accelerometer, the location alone decides.
+iPhones ask permission for that when the location arrow is tapped once the location is known, so that the two questions never come together; without it, or without an accelerometer, the location alone decides.
 Only the totals are kept, in the browser's own storage on the device.
 The choice survives a clock refresh.
 "Sun & Shade" (on by default) colors each edge of the selected route blue if at least half shaded, orange otherwise,
