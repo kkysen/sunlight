@@ -89,7 +89,7 @@ The Macombs Dam and Brooklyn Bridges still have about half of their shade or les
 
 ## City format
 
-Each city's `decks.json`, from `deck_build.py` or `philly_decks.py`, is one object. It isn't served:
+Each city's `decks.json`, from `deck_build.py` or `city_decks.py`, is one object. It isn't served:
 
 - `format`: `"decks1"`.
 - `source`: the `datasets`, when they were `fetched`, and the `datum` of the elevations (NAVD88, as the terrain's).

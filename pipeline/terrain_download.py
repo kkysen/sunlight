@@ -1,7 +1,11 @@
-"""Download NYC's 2017 bare-earth DEM, resampled to each zoom-15 tile, from New York State's ImageServer.
+"""Download a city's bare-earth DEM, resampled to each zoom-15 tile, from an ImageServer.
 
-Source: `NYC_TopoBathymetric_2017_1_meter` on `elevation.its.ny.gov`,
-the 2017 topobathymetric LiDAR's bare-earth DEM (1 ft pixels, meters above NAVD88).
+Sources, both in meters above NAVD88:
+
+- New York: `NYC_TopoBathymetric_2017_1_meter` on `elevation.its.ny.gov`,
+  the 2017 topobathymetric LiDAR's (1 ft pixels).
+- Washington, DC: `Hydro_Enforced_DTM_2024` on `imagery.dcgis.dc.gov`, the 2024 LiDAR's (1 m pixels).
+
 `exportImage` returns each tile's raster in EPSG:3857,
 `OVERSAMPLE` times finer than the tile's cells and grown by half a cell on each side,
 so `terrain_build.py` can average it into cell-sized boxes centered on the samples (`TERRAIN.md`).
@@ -24,9 +28,12 @@ from pathlib import Path
 import terrainformat as tef
 import tileformat as tf
 
-URL = "https://elevation.its.ny.gov/arcgis/rest/services/NYC_TopoBathymetric_2017_1_meter/ImageServer/exportImage"
+URLS = {
+    "nyc": "https://elevation.its.ny.gov/arcgis/rest/services/NYC_TopoBathymetric_2017_1_meter/ImageServer/exportImage",
+    "dc": "https://imagery.dcgis.dc.gov/dcgis/rest/services/Lidar/Hydro_Enforced_DTM_2024/ImageServer/exportImage",
+}
 OVERSAMPLE = 4
-# At most this many requests at once, to be polite to the state's server.
+# At most this many requests at once, to be polite to the servers.
 WORKERS = 4
 TIMEOUT_S = 120
 ATTEMPTS = 5
@@ -46,7 +53,7 @@ def raster_path(out_dir: Path, tx: int, ty: int) -> Path:
     return out_dir / str(tf.TILE_ZOOM) / str(tx) / f"{ty}.bsq"
 
 
-def fetch_raster(tx: int, ty: int, oversample: int, interpolation: str = "RSP_BilinearInterpolation") -> bytes:
+def fetch_raster(tx: int, ty: int, oversample: int, interpolation: str = "RSP_BilinearInterpolation", city: str = "nyc") -> bytes:
     """Fetch one tile's raster, retrying on network errors and malformed responses."""
     side = raster_side(oversample)
     # Grown by half a cell, so the first and last boxes are centered on the tile's edges.
@@ -61,11 +68,12 @@ def fetch_raster(tx: int, ty: int, oversample: int, interpolation: str = "RSP_Bi
         "interpolation": interpolation,
         "f": "image",
     }
-    url = URL + "?" + urllib.parse.urlencode(params)
+    # DC's server refuses Python's default name.
+    request = urllib.request.Request(URLS[city] + "?" + urllib.parse.urlencode(params), headers={"User-Agent": "terrain-map-build/1.0"})
     expected = response_bytes(side)
     for attempt in range(ATTEMPTS):
         try:
-            with urllib.request.urlopen(url, timeout=TIMEOUT_S) as response:
+            with urllib.request.urlopen(request, timeout=TIMEOUT_S) as response:
                 data: bytes = response.read()
             if len(data) == expected:
                 return data
@@ -91,6 +99,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out_dir", type=Path, help="directory for `15/<x>/<y>.bsq` rasters")
     parser.add_argument("manifests", type=Path, nargs="+", help="`manifest.json` files whose tiles to fetch")
+    parser.add_argument("--city", choices=sorted(URLS), default="nyc", help="default nyc")
     args = parser.parse_args()
 
     tiles = tiles_in(args.manifests)
@@ -100,7 +109,7 @@ def main() -> None:
 
     def download(tile: tuple[int, int]) -> None:
         path = raster_path(args.out_dir, *tile)
-        data = fetch_raster(*tile, OVERSAMPLE)
+        data = fetch_raster(*tile, OVERSAMPLE, city=args.city)
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp = path.with_suffix(".part")
         tmp.write_bytes(data)

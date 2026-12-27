@@ -1,17 +1,19 @@
-"""Tests of Philadelphia's LiDAR and decks: `uv run python -m unittest philly_lidar_test`."""
+"""Tests of the LiDAR from NOAA, and the decks made from it: `uv run python -m unittest copc_lidar_test`."""
 
+import io
 import tempfile
 import unittest
 from pathlib import Path
 
 import numpy as np
 import shapely
+from laspy.copc import Bounds, OctreeNode
 
 from deck_build import BRIDGE_DECK, FloatArray, Terrain, deck_heights, points_in, surface
-from philly_decks import osm_width
+from city_decks import osm_width
 from pyproj import Transformer
 
-from philly_lidar import EPSG, LIDAR_EPSG, build, done_path, is_split, joined, parse_row, to_feet
+from copc_lidar import BATCH, LAYERS, LIDAR_EPSG, batches, blank, build, done_path, has_all, is_split, is_there, outside_woods, parse_row, shape_path, to_feet
 
 
 class Level(Terrain):
@@ -34,11 +36,46 @@ class PointsTest(unittest.TestCase):
     def test_the_quick_conversion_to_feet_is_the_exact_one(self) -> None:
         rng = np.random.default_rng(1)
         x, y = 486_000 + rng.uniform(0, 1000, 5000), 4_423_000 + rng.uniform(0, 1000, 5000)
-        exact = Transformer.from_crs(LIDAR_EPSG, EPSG, always_xy=True).transform(x, y)
-        np.testing.assert_allclose(to_feet(x, y), exact, atol=0.01, rtol=0)
+        exact = Transformer.from_crs(LIDAR_EPSG, 2272, always_xy=True).transform(x, y)
+        np.testing.assert_allclose(to_feet(x, y, 2272), exact, atol=0.01, rtol=0)
 
-    def test_ranges_that_touch_are_joined(self) -> None:
-        self.assertEqual(joined([(0, 5), (5, 9), (12, 20)]), [(0, 9), (12, 20)])
+
+class WoodsTest(unittest.TestCase):
+    def test_only_closed_woods_are_left_out(self) -> None:
+        def node(west: float) -> OctreeNode:
+            result = OctreeNode()
+            result.bounds = Bounds(np.array([west, 0.0, 0.0]), np.array([west + 40.0, 40.0, 40.0]))
+            return result
+
+        woods, street = node(0.0), node(40.0)
+        x, y = (axis.reshape(-1) for axis in np.meshgrid(np.arange(1.0, 40, 2), np.arange(1.0, 40, 2)))
+        x, y = np.concatenate([x, 41 + x[x < 20]]), np.concatenate([y, y[x < 20]])
+        self.assertEqual(outside_woods([woods, street], x, y), [street])
+
+
+class BatchTest(unittest.TestCase):
+    def test_every_part_is_in_one_batch(self) -> None:
+        nodes = [OctreeNode() for _ in range(5)]
+        for node, count in zip(nodes, (BATCH // 2, BATCH // 2, 3 * BATCH, 1, BATCH), strict=True):
+            node.point_count = count
+        found = list(batches(nodes))
+        self.assertEqual([node for batch in found for node in batch], nodes)
+        self.assertEqual([len(batch) for batch in found], [2, 1, 2])
+        self.assertEqual(list(batches([])), [])
+
+
+class HoleTest(unittest.TestCase):
+    def test_a_part_that_came_with_the_header_is_not_taken_for_a_whole_one(self) -> None:
+        near, far = OctreeNode(), OctreeNode()
+        near.offset, far.offset = 10, 100
+        file = io.BytesIO(bytes(200))
+        for node in (near, far):
+            file.seek(node.offset + 30)
+            file.write(LAYERS.pack(5, *[1] * 9))
+        self.assertTrue(is_there(file, near, 30))
+        blank(file, [near], 30)
+        self.assertFalse(is_there(file, near, 30))
+        self.assertTrue(is_there(file, far, 30))
 
 
 class ResumeTest(unittest.TestCase):
@@ -50,13 +87,25 @@ class ResumeTest(unittest.TestCase):
             self.assertTrue(is_split(parts, "a", {(1, 2): []}))
             self.assertFalse(is_split(parts, "a", {(1, 2): [], (2, 2): []}))
 
+    def test_a_file_downloaded_for_less_is_downloaded_again(self) -> None:
+        with tempfile.TemporaryDirectory() as folder:
+            copy = Path(folder) / "a.laz"
+            here, around = shapely.box(0, 0, 10, 10), shapely.box(0, 0, 20, 10)
+            shape_path(copy).write_bytes(shapely.to_wkb(here))
+            self.assertFalse(has_all(copy, here))
+            copy.touch()
+            self.assertTrue(has_all(copy, here))
+            self.assertFalse(has_all(copy, around))
+            shape_path(copy).unlink()
+            self.assertFalse(has_all(copy, here))
+
     def test_only_the_decks_of_a_tile_can_be_built(self) -> None:
         with tempfile.TemporaryDirectory() as folder:
             out = Path(folder)
             (out / "decks").mkdir()
             (out / "parts" / "2_3").mkdir(parents=True)
             np.savez(out / "parts" / "2_3" / "a.npz", x=[1.0, 2.0], y=[5.0, 6.0], z=[7.0, 8.0], kind=[2, 17], deck=[True, True])
-            self.assertEqual(build(Path("unused"), 2, 3, out, True), 2)
+            self.assertEqual(build(None, 2272, 2, 3, out, True), 2)
             rows = np.load(out / "decks" / "2_3.npy")
             self.assertEqual(rows.tolist(), [[5001, 7505, 7, 2], [5002, 7506, 8, 17]])
 

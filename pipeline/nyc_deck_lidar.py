@@ -5,7 +5,7 @@ A LAZ file is made of chunks of 50,000 returns, in the order they were flown, so
 The first return of a chunk isn't compressed, so those are read alone, and their times and places give each plane's path.
 Several flights pass each footbridge, and agree on its height, so only the one that saw it best is read, and another if that one labeled too little of it.
 Of each, only the chunks from when it passed are, and the last of those only as far as is needed.
-Writes `<out_dir>/<x>_<y>.npy` for each tile, as `philly_lidar.py` does:
+Writes `<out_dir>/<x>_<y>.npy` for each tile, as `copc_lidar.py` does:
 x and y in feet (EPSG:2263), z in meters, and the class of every return within the outlines.
 It's in Python like the rest of the pipeline, for `shapely` and `laspy`, with the unpacking in Rust (`lazrs`):
 nearly all of the time is the download, so another language would save little.

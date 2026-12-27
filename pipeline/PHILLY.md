@@ -1,8 +1,8 @@
 # Philadelphia pipeline
 
 Builds Philadelphia's data in the same formats as New York's,
-then joins the two into the one map that's served.
-Both cities' tiles are on the same worldwide grid, so joining them is putting them side by side:
+then joins all the cities into the one map that's served.
+The cities' tiles are on the same worldwide grid, so joining them is putting them side by side:
 the app loads the tiles around what's on screen and never asks which city it's in.
 
 `cities.py` has what differs between the cities.
@@ -28,15 +28,15 @@ uv run python philly_terrain.py $S/dem $S/terrain-raw \
   $S/data/buildings/manifest.json $S/data/walk/manifest.json $S/street-trees/manifest.json
 uv run python terrain_build.py $S/terrain-raw $S/data/terrain $S/debug/terrain --city philly
 
-# LiDAR: canopy, and the returns off bridges. Downloads 17 GB first, then takes minutes, at 750 MB of memory a worker
-uv run python philly_lidar.py $S/raw $S/lc/cover.tif $S/lidar --download-only
-uv run python philly_lidar.py $S/raw $S/lc/cover.tif $S/lidar --workers 6
+# LiDAR: canopy, and the returns off bridges. Reads about 10 GB, at 750 MB of memory a worker
+uv run python copc_lidar.py $S/raw $S/lidar --city philly --cover $S/lc/cover.tif --download-only
+uv run python copc_lidar.py $S/raw $S/lidar --city philly --cover $S/lc/cover.tif --workers 6
 uv run python canopy_crowns.py $S/lidar/canopy $S/lidar/cover $S/lidar/crowns --city philly
 uv run python canopy_merge.py $S/street-trees $S/lidar/crowns $S/data/buildings $S/data/trees $S/debug/trees --city philly
-uv run python philly_decks.py $S/raw $S/lidar $S/data/terrain $S/data/decks
+uv run python city_decks.py $S/raw $S/lidar $S/data/terrain $S/data/decks --city philly
 
-# Both cities; $S/nyc has New York's `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`
-uv run python merge_cities.py $S/merged $S/nyc $S/data
+# All the cities; $S/nyc has New York's `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`, and `DC.md` builds Washington's
+uv run python merge_cities.py $S/merged $S/nyc $S/data ../.scratch/dc/data
 ```
 
 Each directory in `$S/merged` is one tarball of the data release (`README.md`).
@@ -94,4 +94,4 @@ then the middle one of the squares within 14 m, so that a train doesn't make a s
 An outline on the ground is left out.
 Where bridges cross, both take the height of what the LiDAR sees, the upper one.
 
-To read just the bridges' returns again, 3.5 GB of the point cloud, run `philly_lidar.py --decks-only` into a directory of its own.
+To read just the bridges' returns again, 3.5 GB of the point cloud, run `copc_lidar.py --decks-only` into a directory of its own.

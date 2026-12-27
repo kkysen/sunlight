@@ -22,9 +22,6 @@ from build_tiles import morton, tile_center_lat
 from cities import CITIES, add_city_argument
 from tree_build import KeyedTree, write_tiles
 
-# The city's tallest known tree, the Queens Giant, is about 41 m; what's taller is by a tower or on a roof.
-MAX_TOP_M = 41.0
-
 Floats = npt.NDArray[np.float64]
 Bools = npt.NDArray[np.bool_]
 Tile = tuple[int, int]
@@ -91,7 +88,7 @@ def main() -> None:
 
     found = np.concatenate([np.load(path) for path in sorted(args.crowns_dir.glob("*.npy"))])
     crowns = len(found)
-    found = found[found[:, 4] <= MAX_TOP_M]
+    found = found[found[:, 4] <= city.max_tree_m]
     x, y = tf.lonlat_to_units(found[:, 0], found[:, 1])
     X, Y = np.rint(x).astype(np.int64), np.rint(y).astype(np.int64)
     tile_of = np.column_stack([X, Y]) // tf.TILE_UNITS

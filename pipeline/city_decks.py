@@ -1,8 +1,8 @@
-"""Build the decks of Philadelphia's bridges and elevated tracks, as `deck_build.py` does New York's.
+"""Build the decks of a city's bridges and elevated tracks, as `deck_build.py` does New York's.
 
-The outlines are the city's 2015 planimetric survey's, and OpenStreetMap's for what has been built or rebuilt since.
-Neither has heights, so they come from the 2022 LiDAR's returns within each outline (`philly_lidar.py`).
-Writes `<out_dir>/decks.json`. See `DECKS.md` and `PHILLY.md`.
+The outlines are the city's planimetric survey's, and OpenStreetMap's for what has been built or rebuilt since, or was left out.
+Neither has heights, so they come from the LiDAR's returns within each outline (`copc_lidar.py`).
+Writes `<out_dir>/decks.json`. See `DECKS.md`, `PHILLY.md`, and `DC.md`.
 """
 
 import argparse
@@ -10,6 +10,7 @@ import json
 import urllib.parse
 import urllib.request
 from collections import Counter
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -18,20 +19,39 @@ import numpy.typing as npt
 import shapely
 from pyproj import Transformer
 
+from cities import CITIES
 from deck_build import KINDS, Outline, Terrain, cut, deck_heights, points_in, polygons_of, rounded, to_lonlat, to_m
 
 FloatArray = npt.NDArray[np.float64]
 
-# The planimetric survey's codes.
-KIND_OF = {1200: "road", 1210: "rail", 1220: "foot"}
 OSM_FILE = "osm_bridges.json"
-OSM_BOX = "39.86,-75.29,40.14,-74.95"
-OSM_QUERY = (
-    "[out:json][timeout:180];("
-    f'way[railway~"^(rail|subway|light_rail)$"][bridge][bridge!=no]({OSM_BOX});'
-    f'way[highway][highway!~"^(construction|proposed|abandoned)$"][bridge][bridge!=no]({OSM_BOX});'
-    ");out tags geom;"
-)
+
+
+@dataclass(frozen=True)
+class Surveyed:
+    # The planimetric survey's codes, as `FCODE` in `decks.geojson`.
+    kind_of: dict[int, str]
+    # The outlines' and heights' sources, for the output.
+    datasets: list[str]
+
+
+SURVEYED = {
+    "philly": Surveyed({1200: "road", 1210: "rail", 1220: "foot"}, ["PLANIMETRIC_2015", "OpenStreetMap", "NOAA 9848"]),
+    # It has one code for roads and railways.
+    "dc": Surveyed({1500: "road", 1530: "foot"}, ["Bridge and Tunnel Entrances 2023", "OpenStreetMap", "NOAA 9492"]),
+}
+
+
+def osm_query(city: str) -> str:
+    west, south, east, north = CITIES[city].bbox
+    box = f"{south},{west},{north},{east}"
+    return (
+        "[out:json][timeout:180];("
+        f'way[railway~"^(rail|subway|light_rail)$"][bridge][bridge!=no]({box});'
+        f'way[highway][highway!~"^(construction|proposed|abandoned)$"][bridge][bridge!=no]({box});'
+        ");out tags geom;"
+    )
+
 FOOT = {"footway", "path", "steps", "cycleway", "pedestrian"}
 RAIL = {"rail", "subway", "light_rail"}
 LANE_M = 3.7
@@ -43,12 +63,13 @@ FOOT_HALF_M = 2.0
 MIN_NEW_M2 = 60.0
 SLIVER_M = 1.0
 
-def fetch_osm(raw_dir: Path) -> list[dict[str, object]]:
+
+def fetch_osm(raw_dir: Path, city: str) -> list[dict[str, object]]:
     path = raw_dir / OSM_FILE
     if not path.exists():
         request = urllib.request.Request(
             "https://overpass-api.de/api/interpreter",
-            data=urllib.parse.urlencode({"data": OSM_QUERY}).encode(),
+            data=urllib.parse.urlencode({"data": osm_query(city)}).encode(),
             headers={"User-Agent": "deck-map-build/1.0"},
         )
         with urllib.request.urlopen(request, timeout=300) as response:
@@ -73,17 +94,17 @@ def osm_width(tags: dict[str, str]) -> tuple[str, float]:
     return "road", count * LANE_M / 2 + SHOULDER_M
 
 
-def read_outlines(raw_dir: Path, meters: bool = True) -> list[Outline]:
+def read_outlines(raw_dir: Path, city: str, meters: bool = True) -> list[Outline]:
     """Every bridge's outline, in the local meters of `deck_build.py`, or in degrees."""
     outlines = []
     for feature in json.loads((raw_dir / "decks.geojson").read_text())["features"]:
         shape = shapely.transform(shapely.from_geojson(json.dumps(feature["geometry"])), to_m)
-        outlines.append(Outline(KIND_OF[feature["properties"]["FCODE"]], False, shapely.make_valid(shape)))
+        outlines.append(Outline(SURVEYED[city].kind_of[feature["properties"]["FCODE"]], False, shapely.make_valid(shape)))
     limits = shapely.transform(shapely.from_geojson((raw_dir / "limits.geojson").read_text()), to_m)
     shapely.prepare(limits)
     surveyed = shapely.union_all([outline.shape for outline in outlines]).buffer(SLIVER_M)
     new: dict[str, list[shapely.Geometry]] = {kind: [] for kind in KINDS}
-    for element in fetch_osm(raw_dir):
+    for element in fetch_osm(raw_dir, city):
         tags = element["tags"]
         points = element["geometry"]
         assert isinstance(tags, dict) and isinstance(points, list)
@@ -103,16 +124,17 @@ def read_outlines(raw_dir: Path, meters: bool = True) -> list[Outline]:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("raw_dir", type=Path, help="from `philly_download.py`")
-    parser.add_argument("lidar_dir", type=Path, help="from `philly_lidar.py`")
+    parser.add_argument("raw_dir", type=Path, help="from the city's download script")
+    parser.add_argument("lidar_dir", type=Path, help="from `copc_lidar.py`")
     parser.add_argument("terrain_tiles", type=Path)
     parser.add_argument("out_dir", type=Path)
+    parser.add_argument("--city", choices=sorted(SURVEYED), required=True)
     args = parser.parse_args()
 
-    outlines = read_outlines(args.raw_dir)
+    outlines = read_outlines(args.raw_dir, args.city)
     terrain = Terrain(args.terrain_tiles)
     points = np.concatenate([np.load(path) for path in sorted((args.lidar_dir / "decks").glob("*.npy"))])
-    to_degrees = Transformer.from_crs(2272, 4326, always_xy=True)
+    to_degrees = Transformer.from_crs(CITIES[args.city].epsg, 4326, always_xy=True)
     local = to_m(np.column_stack(to_degrees.transform(points[:, 0], points[:, 1])))
     # West to east, to find those in an outline without making a shape of each of the millions, which takes gigabytes.
     order = np.argsort(local[:, 0])
@@ -130,7 +152,7 @@ def main() -> None:
     document = {
         "format": "decks1",
         "source": {
-            "datasets": ["PLANIMETRIC_2015", "OpenStreetMap", "NOAA 9848"],
+            "datasets": SURVEYED[args.city].datasets,
             "fetched": datetime.fromtimestamp((args.raw_dir / OSM_FILE).stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "datum": "NAVD88",
         },

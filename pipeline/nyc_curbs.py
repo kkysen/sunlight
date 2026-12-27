@@ -78,26 +78,29 @@ def blocks(roads: npt.NDArray[np.object_]) -> list[shapely.Polygon]:
     return [part for part in shapely.get_parts(grown) if isinstance(part, shapely.Polygon)]
 
 
+def write_blocks(roads_dir: Path, curbs_dir: Path, lat: float) -> None:
+    """Make the land between the roads in some CSV pages, as one page, given the city's latitude."""
+    wkt = [text for page in sorted(roads_dir.glob("page-*.csv")) for text in rows(page) if text]
+    # As objects, since an array of text gives each the room of the longest.
+    degrees = shapely.force_2d(shapely.from_wkt(np.array(wkt, dtype=object)))
+    # Degrees of longitude are shorter than of latitude, by the cosine of the city's middle.
+    scale = np.array([M_PER_DEG * np.cos(np.radians(lat)), M_PER_DEG])
+    found = blocks(shapely.make_valid(shapely.transform(degrees, lambda c: c * scale)))
+    curbs_dir.mkdir(exist_ok=True)
+    with (curbs_dir / "page-0000.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.writer(f)
+        writer.writerow(["the_geom"])
+        writer.writerows([shapely.to_wkt(shape, rounding_precision=8)] for shape in shapely.transform(found, lambda c: c / scale))
+    print(f"{len(wkt)} roads, {len(found)} blocks")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("out_dir", type=Path)
     args = parser.parse_args()
     download(ROADS, ROAD, args.out_dir / "roads")
     download(SIDEWALKS, f"sub_code='{STREET_SIDEWALK}'", args.out_dir / "sidewalks")
-
-    wkt = [text for page in sorted((args.out_dir / "roads").glob("page-*.csv")) for text in rows(page) if text]
-    # As objects, since an array of text gives each the room of the longest.
-    degrees = shapely.force_2d(shapely.from_wkt(np.array(wkt, dtype=object)))
-    # Degrees of longitude are shorter than of latitude, by the cosine of the city's middle.
-    scale = np.array([M_PER_DEG * np.cos(np.radians(40.7)), M_PER_DEG])
-    found = blocks(shapely.make_valid(shapely.transform(degrees, lambda c: c * scale)))
-    curbs = args.out_dir / "curbs"
-    curbs.mkdir(exist_ok=True)
-    with (curbs / "page-0000.csv").open("w", newline="", encoding="utf-8") as f:
-        writer = csv.writer(f)
-        writer.writerow(["the_geom"])
-        writer.writerows([shapely.to_wkt(shape, rounding_precision=8)] for shape in shapely.transform(found, lambda c: c / scale))
-    print(f"{len(wkt)} roads, {len(found)} blocks")
+    write_blocks(args.out_dir / "roads", args.out_dir / "curbs", 40.7)
 
 
 if __name__ == "__main__":

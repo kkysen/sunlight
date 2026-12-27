@@ -23,6 +23,8 @@ class City:
     parts: dict[int, str]
     # A loose box around the city (west, south, east, north), to skip the rest of its state before the exact boundary test.
     bbox: tuple[float, float, float, float]
+    # What's taller in the LiDAR isn't taken for a tree.
+    max_tree_m: float
     # The state plane, in US survey feet, that the LiDAR is rasterized on.
     epsg: int
 
@@ -46,6 +48,8 @@ NYC = City(
         9691948: "Staten Island",
     },
     bbox=(-74.30, 40.45, -73.65, 40.95),
+    # The tallest known tree, the Queens Giant, is about 41 m; what's taller is by a tower or on a roof.
+    max_tree_m=41.0,
     epsg=2263,
 )
 
@@ -62,10 +66,26 @@ PHILADELPHIA = City(
     relation=188022,
     parts={188022: "Philadelphia"},
     bbox=(-75.30, 39.85, -74.94, 40.15),
+    max_tree_m=41.0,
     epsg=2272,
 )
 
-CITIES = {"nyc": NYC, "philly": PHILADELPHIA}
+DC = City(
+    name="Washington, DC",
+    lat=38.9,
+    buildings=("DC 3D Buildings 2024 Maximum Height", "https://opendata.dc.gov/datasets/65246daf2e12425bae77e12dab00336f"),
+    terrain=("DC 2024 Hydro-Enforced DTM", "https://imagery.dcgis.dc.gov/dcgis/rest/services/Lidar/Hydro_Enforced_DTM_2024/ImageServer"),
+    trees=("DC Urban Forestry Street Trees", "https://opendata.dc.gov/datasets/f6c3c04113944f23a7993f2e603abaf2"),
+    canopy="DC OCTO 2020 LiDAR (NOAA 9492)",
+    relation=162069,
+    parts={162069: "Washington, DC"},
+    bbox=(-77.13, 38.78, -76.90, 39.00),
+    # Trees over 41 m are common in Rock Creek Park, and labeled as such. `canopy_raster.py` reads up to this.
+    max_tree_m=45.0,
+    epsg=2248,
+)
+
+CITIES = {"nyc": NYC, "philly": PHILADELPHIA, "dc": DC}
 
 
 def add_city_argument(parser: argparse.ArgumentParser) -> None:
