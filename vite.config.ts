@@ -96,8 +96,8 @@ export default defineConfig({
       includeManifestIcons: false,
       manifest: {
         id: "/sunlight/",
-        name: "sunlight",
-        short_name: "sunlight",
+        name: "Sunlight",
+        short_name: "Sunlight",
         description: "Walk in the sun or the shade in New York City and Philadelphia.",
         display: "standalone",
         orientation: "any",
