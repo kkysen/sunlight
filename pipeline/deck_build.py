@@ -281,6 +281,10 @@ def cut(outline: Outline, heights: FloatArray | None, terrain: Terrain) -> list[
     cells = cells[shapely.area(cells) > 0]
     middles = shapely.get_coordinates(shapely.point_on_surface(cells))
     ground = terrain.at(middles)
+    known = ~np.isnan(ground)
+    if outline.kind == "foot" and known.any() and not known.all():
+        # Past the city's edge. Footbridges are short, so the ground there is much like the nearest that's known, not the sea.
+        ground[~known] = ground[known][KDTree(middles[known]).query(middles[~known])[1]]
     if heights is None:
         edge = terrain.at(shapely.get_coordinates(shapely.segmentize(outline.shape, CELL_M)))
         if np.isnan(ground).all() or np.isnan(edge).all():

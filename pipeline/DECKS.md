@@ -55,6 +55,9 @@ Most of the rest looks to be outside the city or at ground level.
 3. Squares less than 3 m over the ground are dropped: nobody walks under them.
 4. Squares of the same height, to 0.5 m, are joined again.
 
+Where the ground isn't known, past the city's edge, it's taken to be water, at 0 m,
+except under a footbridge, where it's the nearest that is known.
+
 An outline with no heights, from the survey or the LiDAR, is guessed to be 6 m over the lowest ground under it,
 or level with the highest ground at its edge, whichever is higher.
 On 2026-12-26 that was 72 of the 376 footbridges, where the LiDAR has none labeled as a bridge;

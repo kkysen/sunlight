@@ -81,5 +81,20 @@ class CutTest(unittest.TestCase):
         self.assertEqual((piece.top_m, piece.ground_m), (40.0, 0.0))
 
 
+class EdgeTest(unittest.TestCase):
+    def test_a_footbridge_past_the_known_ground_is_over_the_nearest(self) -> None:
+        class Edge(Terrain):
+            def __init__(self) -> None:
+                pass
+
+            def at(self, points_m: FloatArray) -> FloatArray:
+                return np.where(points_m[:, 0] < 40, 20.0, np.nan)
+
+        heights = np.array([[0.0, 4.0, 30.0], [80.0, 4.0, 30.0]])
+        for kind, grounds in (("foot", {20.0}), ("road", {10.0})):
+            pieces = cut(Outline(kind, False, shapely.box(0, 0, 80, 8)), heights, Edge())
+            self.assertLessEqual({piece.ground_m for piece in pieces}, grounds)
+
+
 if __name__ == "__main__":
     unittest.main()
