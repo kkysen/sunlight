@@ -95,7 +95,7 @@ export function stopPedometer(): void {
 const REFUSED_KEY = "sunlight-motion-refused";
 
 /** Whether the accelerometer takes permission, which is only on iPhones and iPads. */
-export const asksForMotion = (): boolean => typeof DeviceMotionEvent !== "undefined" && "requestPermission" in DeviceMotionEvent;
+const asksForMotion = (): boolean => typeof DeviceMotionEvent !== "undefined" && "requestPermission" in DeviceMotionEvent;
 
 /** Asks for the accelerometer where that takes permission (iPhones), which must be from a tap. Once refused, it doesn't ask again. */
 export function allowPedometer(): void {

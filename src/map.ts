@@ -6,7 +6,8 @@ import { CITIES, COVERAGE, isCovered, savedView, saveView } from "./cities";
 import { mapRequest } from "./firstView";
 import subwayUrl from "./subway.geojson?url";
 import { element, icon, notify } from "./ui";
-import { allowPedometer, asksForMotion, startPedometer, stopPedometer } from "./pedometer";
+import { isIos, isIphoneSafari } from "./platform";
+import { allowPedometer, startPedometer, stopPedometer } from "./pedometer";
 import { learnFromPosition } from "./walkingSpeed";
 
 // MapLibre loads its worker from `maplibre-gl-worker.mjs` next to its own module,
@@ -240,7 +241,7 @@ export function addLocation(
       stop();
       if (error.code !== error.PERMISSION_DENIED) {
         notify("Couldn't get your location. Tap the location button to try again.");
-      } else if (asksForMotion()) {
+      } else if (isIphoneSafari(navigator)) {
         // An iPhone set to never share it refuses without asking, and only its settings can change that.
         notify("This iPhone won't share your location. To fix it, open Settings > Privacy & Security > Location Services > Safari Websites, pick \"While Using the App\", then reopen this app.", 15_000);
       } else {
@@ -289,7 +290,7 @@ export function addLocation(
   });
   map.once("remove", stop);
   const open = (state: PermissionState): void => {
-    if (!touched && (state === "granted" || (state === "prompt" && asksForMotion()))) {
+    if (!touched && (state === "granted" || (state === "prompt" && isIos(navigator)))) {
       track();
     }
   };
