@@ -16,6 +16,7 @@ from pathlib import Path
 import numpy as np
 import numpy.typing as npt
 
+from build_record import build_record
 import terrain_download as td
 import terrainformat as tef
 import tileformat as tf
@@ -126,7 +127,7 @@ def main() -> None:
             "url": city.terrain[1],
             "datum": "NAVD88",
             "oversample": oversample,
-            "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            **build_record(),
         },
         "minM": all_min / 10,
         "maxM": all_max / 10,

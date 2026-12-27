@@ -19,6 +19,7 @@ import numpy.typing as npt
 import shapely
 from pyproj import Transformer
 
+from build_record import build_record
 from cities import CITIES
 from deck_build import KINDS, Outline, Terrain, cut, deck_heights, points_in, polygons_of, rounded, to_lonlat, to_m
 
@@ -155,6 +156,7 @@ def main() -> None:
             "datasets": SURVEYED[args.city].datasets,
             "fetched": datetime.fromtimestamp((args.raw_dir / OSM_FILE).stat().st_mtime, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "datum": "NAVD88",
+            **build_record(),
         },
         "kinds": KINDS,
         "decks": [[KINDS.index(piece.kind), piece.top_m, piece.ground_m, rounded(piece)] for piece in pieces],

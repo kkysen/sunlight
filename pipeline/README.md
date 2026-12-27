@@ -229,7 +229,8 @@ It's written without whitespace; laid out, with one of its 1,063 tiles:
   "source": {
     "dataset": "NYC Open Data BUILDING (5zhs-2jue)",
     "url": "https://data.cityofnewyork.us/d/5zhs-2jue",
-    "built": "2026-11-28T19:26:39Z"
+    "built": "2026-11-28T19:26:39Z",
+    "commit": "67f0f27…"
   },
   "simplifyM": 0.1,
   "buildings": 1082203,
@@ -244,6 +245,8 @@ It's written without whitespace; laid out, with one of its 1,063 tiles:
 
 - `format`, `tileZoom`, and `coordZoom`: always `SLB2`, 15, and 31 for this layout.
 - `simplifyM`: the simplification tolerance the tiles were built with.
+- `commit`, in every layer's `source`: the commit whose scripts built it, with `+changes` if they had any that weren't committed (`build_record.py`).
+  Layers built before 2026-12-28 don't have it.
 
 - `buildings`: the total number of buildings in all tiles.
 - `maxHeightM`: the tallest building, in meters,
@@ -323,6 +326,15 @@ At well under 1 MB of tiles per walk,
 Committing a rebuilt 24 MB of tiles to the repository on every data update
 would grow its history toward the 1 GB recommendation after a few dozen updates,
 so deploying them from a GitHub Actions build rather than committing them is worth considering.
+
+## Data releases
+
+The app is deployed with the GitHub release named in `data-release`, which is always all the layers of all the cities.
+
+- Each deploy that changes the data gets a new release, named by its date, such as `data-2026-12-27`, with what's new in its title.
+  The name is part of the deploy's cache key and matches the data to the commit, so files aren't replaced under an old name.
+- Once a release has been live and working for a day, all but it and the two before it are deleted, but not their git tags.
+  A layer can't always be built again as it was, since cities' data and OpenStreetMap change.
 
 ## Sanity check
 

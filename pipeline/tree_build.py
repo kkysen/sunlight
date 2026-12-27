@@ -17,6 +17,7 @@ from pathlib import Path
 
 import numpy as np
 
+from build_record import build_record
 import tileformat as tf
 import treeformat as trf
 from build_tiles import morton, tile_center_lat
@@ -76,7 +77,7 @@ def write_tiles(out_dir: Path, tiles: dict[tuple[int, int], list[KeyedTree]], so
         "format": "SLT2",
         "tileZoom": tf.TILE_ZOOM,
         "coordZoom": tf.COORD_ZOOM,
-        "source": {**source, "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())},
+        "source": {**source, **build_record()},
         "trees": len(radii),
         "maxTopM": max_top_dm / 10,
         "maxRadiusM": max_radius_dm / 10,

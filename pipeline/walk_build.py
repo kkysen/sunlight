@@ -35,6 +35,7 @@ import osmium
 import shapely
 import shapely.ops
 
+from build_record import build_record
 import tileformat as tf
 import walk_sidewalks as ws
 import walkformat as wf
@@ -1166,7 +1167,7 @@ def main() -> None:
             "license": "ODbL-1.0",
             "attribution": "© OpenStreetMap contributors",
             "copyright": "https://www.openstreetmap.org/copyright",
-            "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            **build_record(),
         },
         "kinds": wf.KINDS,
         "kindBits": wf.KIND_BITS,

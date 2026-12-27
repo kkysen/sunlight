@@ -11,10 +11,10 @@ import json
 import re
 import shutil
 from collections import defaultdict
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import TypedDict, cast
 
+from build_record import build_record
 from place_build import DEGREE_UNITS, words
 
 FORMAT = "addresses1"
@@ -175,7 +175,7 @@ def main() -> None:
     args = parser.parse_args()
     streets = {street: points for street, points in read(args.points).items() if points}
     data, url = SOURCES[args.city]
-    source = {"data": data, "url": url, "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")}
+    source = {"data": data, "url": url, **build_record()}
     sizes = write(streets, args.out_dir / f"{args.city}-addresses", source)
     largest = sorted(sizes, key=lambda key: -sizes[key])[:6]
     print(f"{sum(map(len, streets.values()))} addresses on {len(streets)} streets by zip code, in {len(sizes)} files, "

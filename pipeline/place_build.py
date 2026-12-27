@@ -12,12 +12,12 @@ import shutil
 import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 
 import osmium
 import shapely
 
+from build_record import build_record
 from cities import CITIES, City, add_city_argument
 
 FORMAT = "places1"
@@ -180,7 +180,7 @@ def main() -> None:
     places = distinct(read(args.pbf, CITIES[args.city]))
     source: dict[str, object] = {
         "data": "OpenStreetMap", "license": "ODbL-1.0", "attribution": "© OpenStreetMap contributors",
-        "built": datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        **build_record(),
     }
     sizes = write(places, args.out_dir / args.city, source)
     largest = sorted(sizes, key=lambda start: -sizes[start])[:5]

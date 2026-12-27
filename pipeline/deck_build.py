@@ -26,6 +26,7 @@ from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import KDTree
 
+from build_record import build_record
 import terrainformat as tef
 import tileformat as tf
 from bridge_structure import BESIDE_M, MIN_WALKWAY_M, REACH_M, Walkway, beams, direction, find_walkway, read_walkways
@@ -468,6 +469,7 @@ def main() -> None:
             "datasets": sorted({"7sc8-jtbz", *(dataset for dataset, _ in SOURCES.values())}),
             "fetched": datetime.fromtimestamp(fetched, UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "datum": "NAVD88",
+            **build_record(),
         },
         "kinds": KINDS,
         "decks": [

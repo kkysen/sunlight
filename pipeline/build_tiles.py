@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 import shapely
 
+from build_record import build_record
 import tileformat as tf
 from cities import CITIES, add_city_argument
 
@@ -236,7 +237,7 @@ def main() -> None:
         "source": {
             "dataset": city.buildings[0],
             "url": city.buildings[1],
-            "built": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            **build_record(),
         },
         "simplifyM": args.simplify_m,
         "buildings": counts.kept,
