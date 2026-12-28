@@ -4,6 +4,7 @@ Its LiDAR of 2020, 2022, and 2024 has only bare ground there, and so do the heig
 The federal survey of 2014 has them, so this reads just those places from NOAA's copy of it, and changes in place:
 
 - `<raw_dir>/buildings/`: the heights of the buildings there that have none, or one of about nothing,
+  and the Capitol's dome, as a page of its own,
 - `<lidar_dir>/canopy/` and `<lidar_dir>/cover/`: the trees, within `AREAS`.
 
 Run it after `dc_download.py` and `copc_lidar.py`, and before `build_tiles.py` and `canopy_crowns.py`.
@@ -14,6 +15,7 @@ import argparse
 import csv
 import tempfile
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -51,10 +53,22 @@ MIN_ROOF_FT = 6.0
 MIN_COVERED = 0.5
 # Trees' returns this near a building are its walls'.
 WALL_FT = 4.0
+# The middle of the Capitol's dome, and a circle around its drum, in meters.
+DOME = (-77.009065, 38.889815)
+DOME_RADIUS_M = 21.0
+# A building has one height, so the dome is a stack of them, each narrower and this much taller, from just over the roof.
+DOME_STEP_M = 4.0
+DOME_FROM_M = 29.0
+BUILDING_FIELDS = ["doitt_id", "bin", "feature_code", "height_roof", "ground_elevation", "the_geom"]
+# Over any of the city's own.
+DOME_ID = 900_000_001
 
 type Tile = tuple[int, int]
 # As `heights_above_ground` gives them, but the second for only the cells within `AREAS`, since whole tiles of it take gigabytes.
 type Rasters = tuple[npt.NDArray[np.float32], npt.NDArray[np.uint8]]
+
+# Each one's position, height, and label.
+type Returns = tuple[npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.float64], npt.NDArray[np.uint8]]
 
 
 def tiles_of(area: shapely.Geometry) -> list[Tile]:
@@ -78,16 +92,12 @@ def mask_of(shapes: list[shapely.Geometry], tile: Tile) -> npt.NDArray[np.bool_]
     return rasterio.features.rasterize(shapes, (CELLS, CELLS), transform=tile_transform(tile)).astype(bool)
 
 
-def read_survey(area: shapely.Geometry, laz_dir: Path) -> dict[Tile, Rasters]:
-    """The heights over the ground in 2014 in each tile that touches the area, downloading only the parts of files around it."""
-    to_lidar = Transformer.from_crs(DC.epsg, LIDAR_EPSG, always_xy=True)
-    within = shapely.transform(area, lambda c: np.column_stack(to_lidar.transform(c[:, 0], c[:, 1])))
-    shapely.prepare(within)
-    names = [name for name, box in file_index(SURVEY) if within.intersects(shapely.box(*box))]
-    with ThreadPoolExecutor(DOWNLOADS) as pool:
-        megabytes = sum(pool.map(lambda name: download(SURVEY, name, laz_dir, within), names))
-    print(f"{len(names)} files of 2014, {megabytes} MB", flush=True)
-    columns: list[tuple[npt.NDArray[np.float64], ...]] = []
+def files_of(within: shapely.Geometry) -> list[str]:
+    return [name for name, box in file_index(SURVEY) if within.intersects(shapely.box(*box))]
+
+
+def returns_of(names: list[str], laz_dir: Path, within: shapely.Geometry) -> Iterator[Returns]:
+    """The returns around an area in the downloaded files, a part at a time, with the usual labels."""
     for name in names:
         with (laz_dir / local_name(name)).open("rb") as source:
             reader = CopcReader(source, decompression_selection=FIELDS)
@@ -99,9 +109,22 @@ def read_survey(area: shapely.Geometry, laz_dir: Path) -> dict[Tile, Rasters]:
                 kind = np.asarray(points.classification).astype(np.uint8)
                 for label, meaning in OVERLAP.items():
                     kind[kind == label] = meaning
-                wanted = np.isin(kind, (GROUND, UNCLASSIFIED))
-                east, north = to_feet(np.asarray(points.x)[wanted], np.asarray(points.y)[wanted], DC.epsg)
-                columns.append((east, north, np.asarray(points.z)[wanted], kind[wanted]))
+                yield np.asarray(points.x), np.asarray(points.y), np.asarray(points.z), kind
+
+
+def read_survey(area: shapely.Geometry, laz_dir: Path) -> dict[Tile, Rasters]:
+    """The heights over the ground in 2014 in each tile that touches the area, downloading only the parts of files around it."""
+    to_lidar = Transformer.from_crs(DC.epsg, LIDAR_EPSG, always_xy=True)
+    within = shapely.transform(area, lambda c: np.column_stack(to_lidar.transform(c[:, 0], c[:, 1])))
+    shapely.prepare(within)
+    names = files_of(within)
+    with ThreadPoolExecutor(DOWNLOADS) as pool:
+        megabytes = sum(pool.map(lambda name: download(SURVEY, name, laz_dir, within), names))
+    print(f"{len(names)} files of 2014, {megabytes} MB", flush=True)
+    columns: list[Returns] = []
+    for x, y, z, kind in returns_of(names, laz_dir, within):
+        wanted = np.isin(kind, (GROUND, UNCLASSIFIED))
+        columns.append((*to_feet(x[wanted], y[wanted], DC.epsg), z[wanted], kind[wanted]))
     east, north, z, kind = (np.concatenate(column) for column in zip(*columns, strict=True))
     rasters: dict[Tile, Rasters] = {}
     for x, y in tiles_of(area):
@@ -162,6 +185,37 @@ def fill_buildings(buildings_dir: Path, rasters: dict[Tile, Rasters]) -> list[sh
     return found
 
 
+def dome_layers(points: npt.NDArray[np.float64]) -> list[tuple[shapely.Polygon, float]]:
+    """A dome's outline at each step up it, and the height that its layer stands to, from its returns: x, y, and height over the ground."""
+    layers: list[tuple[shapely.Polygon, float]] = []
+    for above in np.arange(DOME_FROM_M, points[:, 2].max(), DOME_STEP_M):
+        outline = shapely.convex_hull(shapely.multipoints(points[points[:, 2] >= above, :2]))
+        if isinstance(outline, shapely.Polygon):
+            # It narrows on the way up, so its outline here is right for half a step more, on average.
+            layers.append((outline, float(above) + DOME_STEP_M / 2))
+    return layers
+
+
+def add_dome(buildings_dir: Path, laz_dir: Path) -> None:
+    """Write the Capitol's dome as buildings, one inside another."""
+    to_lidar = Transformer.from_crs(4326, LIDAR_EPSG, always_xy=True)
+    middle = shapely.Point(*to_lidar.transform(*DOME))
+    # As far as the ground beside the building, on the uphill side too.
+    around = middle.buffer(100)
+    x, y, z, kind = (np.concatenate(column) for column in zip(*returns_of(files_of(around), laz_dir, around), strict=True))
+    away = np.hypot(x - middle.x, y - middle.y)
+    ground = np.median(z[(kind == GROUND) & (away < 100)])
+    dome = (kind == UNCLASSIFIED) & (away < DOME_RADIUS_M)
+    layers = dome_layers(np.column_stack([x[dome], y[dome], z[dome] - ground]))
+    with (buildings_dir / "page-dome.csv").open("w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, BUILDING_FIELDS)
+        writer.writeheader()
+        for i, (outline, height) in enumerate(layers):
+            lonlat = shapely.transform(outline, lambda c: np.column_stack(to_lidar.transform(c[:, 0], c[:, 1], direction="INVERSE")))
+            writer.writerow({"doitt_id": DOME_ID + i, "height_roof": f"{height / FT:.2f}", "the_geom": lonlat.wkt})
+    print(f"a dome of {len(layers)} layers, {layers[-1][1]:.0f} m high, over ground at {ground:.1f} m", flush=True)
+
+
 def fill_trees(lidar_dir: Path, rasters: dict[Tile, Rasters], buildings: list[shapely.Geometry]) -> None:
     """Replace the canopy within `AREAS` by what stood over the ground in 2014 outside the buildings, in place."""
     areas = shapely.union_all(list(AREAS.values()))
@@ -195,6 +249,7 @@ def main() -> None:
     started = time.monotonic()
     with tempfile.TemporaryDirectory(dir=args.lidar_dir) as laz_dir:
         rasters = read_survey(HEIGHTS, Path(laz_dir))
+        add_dome(args.raw_dir / "buildings", Path(laz_dir))
     print(f"read in {time.monotonic() - started:.0f} s", flush=True)
     fill_trees(args.lidar_dir, rasters, fill_buildings(args.raw_dir / "buildings", rasters))
     print(f"done in {time.monotonic() - started:.0f} s")

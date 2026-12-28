@@ -90,4 +90,6 @@ so its buildings there have heights of about 0, and there are no trees.
 - The canopy, from the returns that stand over the ground outside the buildings, since that survey doesn't label trees.
   So they're as they stood in 2014.
 
-As elsewhere, a dome isn't on its building: the Capitol is a flat 21 m.
+A building has one height, so elsewhere a dome isn't on its building, and the Capitol itself is a flat 21 m.
+Its dome is 87 m high, and shades the lawns and drives around it, so `dc_guarded.py` adds it from the same survey:
+a stack of 15 buildings, one inside another, each as wide as the dome is at its height (`page-dome.csv`).

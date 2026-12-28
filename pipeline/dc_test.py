@@ -11,7 +11,7 @@ import shapely
 
 from canopy_raster import CELL_FT, CELLS, FT
 from dc_download import fill_heights, roof_height
-from dc_guarded import needs_height, roof_ft
+from dc_guarded import DOME_FROM_M, DOME_STEP_M, dome_layers, needs_height, roof_ft
 
 
 class HeightTest(unittest.TestCase):
@@ -56,6 +56,17 @@ class GuardedTest(unittest.TestCase):
         for height, needed in (("", True), ("0.72", True), ("30.5", False)):
             self.assertEqual(needs_height({"height_roof": height, "the_geom": "POINT (0 0)"}), needed)
         self.assertFalse(needs_height({"height_roof": "", "the_geom": ""}))
+
+    def test_a_dome_is_layers_that_narrow(self) -> None:
+        # A cone 20 m in radius at the first step, and 0 at 40 m over it.
+        turn, up = np.meshgrid(np.linspace(0, 2 * np.pi, 60, endpoint=False), np.arange(0, 40.5, 0.5))
+        radius = 20 - up / 2
+        cone = np.column_stack([(radius * np.cos(turn)).ravel(), (radius * np.sin(turn)).ravel(), (DOME_FROM_M + up).ravel()])
+        layers = dome_layers(cone)
+        self.assertEqual(len(layers), 40 / DOME_STEP_M)
+        for i, (outline, height) in enumerate(layers):
+            self.assertAlmostEqual(outline.bounds[2], 20 - i * DOME_STEP_M / 2, places=1)
+            self.assertAlmostEqual(height, DOME_FROM_M + (i + 0.5) * DOME_STEP_M)
 
 
 if __name__ == "__main__":
