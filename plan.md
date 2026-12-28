@@ -135,6 +135,15 @@ which a phone handles in well under a second.
   and keeps today's 12-gon test on flat ground.
   Later, use the exact test everywhere.
 
+- **Lawns, closed areas, and hours:** walks follow only mapped paths, skip those closed to the public, and ignore opening hours.
+  - **Lawns:** let walks cross grass, starting with a checked list of big open lawns, such as the National Mall's,
+    but not over fences, walls, water, or closed areas. A lawn can be closed for reseeding, which no data says.
+  - **Closed areas:** keep closed paths in the walking tiles, flagged, with the outlines of closed areas, so that the app can open them.
+    Once the visitor's own location is inside one, it's likely open, so walks can go through it from then on.
+    Only an accurate location well inside should count, over a few readings, since one from the sidewalk outside the White House can land inside its fence.
+    What's been opened is kept on the device only, like the last view.
+  - **Hours:** OpenStreetMap has them for 11 of DC's 1,732 parks and gardens, so big parks need a checked list, and other cities may have rules to use.
+
 - **More cities:** after DC (`pipeline/DC.md`), Hudson County and Newark, then Boston.
   Before any LiDAR is downloaded in full, time it on a few tiles and read only what's needed:
   - **Hudson County and Newark:** there are two surveys, and which to use isn't decided.
