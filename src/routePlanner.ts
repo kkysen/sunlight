@@ -57,9 +57,17 @@ const MAX_SLICES = 24;
  */
 const LONGEST_DETOUR_M = 9000;
 
+/**
+ * The same two limits for a window of departures, which keeps more shadows at once:
+ * a 6 km walk's 3 hours take 1.1 GB with a 30% detour, and 1.6 GB with 50%.
+ */
+const SURE_WINDOW_DETOUR = 0.3;
+const LONGEST_WINDOW_DETOUR_M = 6500;
+
 /** The most of a detour that a walk can have, when its shortest route, or the least that can be, is this long. */
-export function allowedDetour(detour: number, shortestM: number): number {
-  return Math.min(detour, Math.max(SURE_DETOUR, LONGEST_DETOUR_M / Math.max(shortestM, 1) - 1));
+export function allowedDetour(detour: number, shortestM: number, hasWindow: boolean): number {
+  const [sure, longestM] = hasWindow ? [SURE_WINDOW_DETOUR, LONGEST_WINDOW_DETOUR_M] : [SURE_DETOUR, LONGEST_DETOUR_M];
+  return Math.min(detour, Math.max(sure, longestM / Math.max(shortestM, 1) - 1));
 }
 
 /**
@@ -323,7 +331,7 @@ export async function planRoute(
   }
   const startMs = performance.now();
   // The shortest route is at least as long as the straight line.
-  const mostDetour = allowedDetour(request.detour, straightDistanceM(from, to));
+  const mostDetour = allowedDetour(request.detour, straightDistanceM(from, to), windowMs > 0);
   const area = walkArea(from, to, mostDetour);
   const centerLat = (area.south + area.north) / 2;
   const centerLng = (area.west + area.east) / 2;
@@ -402,7 +410,7 @@ export async function planRoute(
   if (shortest === null) {
     return noRoute("No walking route found");
   }
-  const detour = allowedDetour(request.detour, shortest.lengthM);
+  const detour = allowedDetour(request.detour, shortest.lengthM, windowMs > 0);
   const resultFor = (
     route: Route,
     direct: Route,

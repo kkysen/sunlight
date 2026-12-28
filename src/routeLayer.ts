@@ -412,6 +412,18 @@ export function addRouting(map: maplibregl.Map) {
     showDetour();
   });
   detour.addEventListener("change", () => replan());
+  /** Goes back to the slider's own from a typed one, when it's used without moving: at its end, or beside where it was. */
+  function useSlider(): void {
+    if (maxDetour !== detour.valueAsNumber) {
+      maxDetour = detour.valueAsNumber;
+      showDetour();
+      replan();
+    }
+  }
+  detour.addEventListener("click", useSlider);
+  detour.addEventListener("keyup", (event) => {
+    if (/^(Arrow|Page|Home|End)/.test(event.key)) useSlider();
+  });
   detourBox.addEventListener("focus", () => detourBox.select());
   detourBox.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.isComposing) detourBox.blur();

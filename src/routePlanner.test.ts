@@ -19,10 +19,16 @@ const never = (): Promise<boolean> => Promise.resolve(false);
 
 describe("allowedDetour", () => {
   it("keeps the slider's whole range, and stops longer ones by the walk's length", () => {
-    expect(allowedDetour(0.5, 8000)).toBe(0.5);
-    expect(allowedDetour(3, 8000)).toBe(0.5);
-    expect(allowedDetour(3, 3000)).toBe(2);
-    expect(allowedDetour(3, 1000)).toBe(3);
+    expect(allowedDetour(0.5, 8000, false)).toBe(0.5);
+    expect(allowedDetour(3, 8000, false)).toBe(0.5);
+    expect(allowedDetour(3, 3000, false)).toBe(2);
+    expect(allowedDetour(3, 1000, false)).toBe(3);
+  });
+
+  it("stops sooner for a window of departures, but not a short walk's", () => {
+    expect(allowedDetour(0.5, 6000, true)).toBe(0.3);
+    expect(allowedDetour(0.5, 4000, true)).toBe(0.5);
+    expect(allowedDetour(3, 3250, true)).toBe(1);
   });
 });
 

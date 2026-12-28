@@ -28,7 +28,7 @@ export const SLICE_M = WALK_SPEED_MPS * SLICE_S;
 /** Largest shade weight tried; with it, a fully shaded meter costs 5 sunny ones in Sun mode. */
 const MAX_WEIGHT = 4;
 
-/** The detour slider's end. Every walk can have a detour up to this, and a longer one has to be typed. */
+/** The detour slider's end. Every walk at one time can have a detour up to this, and a longer one has to be typed. */
 export const SURE_DETOUR = 0.5;
 
 /** {@link MAX_WEIGHT} for a detour over {@link SURE_DETOUR}, which would hardly make a walk longer otherwise. */

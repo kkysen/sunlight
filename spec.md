@@ -164,6 +164,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   which finds routes right at the limit that the bisection stops short of.
   A detour over 50% has to be typed, and can make a walk of up to 9 km, or half again the shortest's length if that's more;
   the status says when that's less than was asked for.
+  With a flexible window, which keeps more shadows in memory, a detour over 30% can make a walk of only up to 6.5 km.
   It also tries a much larger `w`, 100 instead of 4, since few such walks are worth it to a smaller one.
   More of it doesn't always lengthen a walk: one that reaches more sun only through more shade isn't taken.
 - **Worker** (`src/routePlanner.ts`, `src/routeWorker.ts`): routing runs off the main thread,
