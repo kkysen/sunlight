@@ -1,3 +1,4 @@
+import { loadClosedAreas } from "./closedAreas";
 import { loadDeckSource, type DeckSource } from "./decks";
 import { dataFetch, recordFirstView } from "./firstView";
 import { emptyMemo, planRoute } from "./routePlanner";
@@ -33,6 +34,7 @@ const shedData = shedDataSource((nowMs) => loadShedData(SHEDS_URL, dataFetch, no
 const terrainData = releaseSource((onMismatch) =>
   loadTerrainData(TERRAIN_URL, dataFetch, ROUTE_TILE_CACHE_CAPACITY, onMismatch),
 );
+const closedData = releaseSource(() => loadClosedAreas(WALK_URL, dataFetch));
 const deckData = releaseSource((onMismatch) => loadDeckSource(DECKS_URL, dataFetch, onMismatch));
 
 /**
@@ -94,23 +96,26 @@ async function superseded(): Promise<boolean> {
 async function handle(request: RouteRequest): Promise<RouteResponse | null> {
   const { id } = request;
   const loading = startLoading();
+  // Without them, or for a visitor who has been in none, closed areas stay closed.
+  const loadingClosed = (request.opened ?? []).length > 0 ? closedData().catch(() => null) : null;
   let walk: WalkData;
   try {
     walk = await loading.walk;
   } catch (error) {
     return { type: "unavailable", id, reason: String(error) };
   }
-  const [buildings, trees, sheds, terrain, decks] = await Promise.all([
+  const [buildings, trees, sheds, terrain, decks, closed] = await Promise.all([
     loading.buildings,
     loading.trees,
     loading.sheds,
     loading.terrain,
     loading.decks,
+    loadingClosed,
   ]);
   if (await superseded()) {
     return null;
   }
-  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain, memo, decks);
+  const plan = await planRoute(walk, buildings, request, superseded, trees, sheds, null, terrain, memo, decks, closed);
   return plan === null ? null : { ...plan, id };
 }
 

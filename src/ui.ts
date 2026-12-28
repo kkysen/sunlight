@@ -50,13 +50,42 @@ export function addIcons(): void {
 
 let noticeTimeout: number | undefined;
 
-export function notify(message: string, milliseconds = 4500): () => void {
+interface NoticeAction {
+  label: string;
+  run: () => void;
+}
+
+/** The last notice with a button, which comes back after one that takes its place, as it may be the only chance to press it. */
+let actionable: { message: string; untilMs: number; action: NoticeAction } | null = null;
+
+/** Shows a message for a while, with a button if there's something to do about it. Returns what takes it away sooner. */
+export function notify(message: string, milliseconds = 4500, action?: NoticeAction): () => void {
   const notice = element("notice");
-  notice.textContent = message;
+  const text = document.createTextNode(message);
+  notice.replaceChildren(text);
   window.clearTimeout(noticeTimeout);
   const dismiss = (): void => {
-    if (notice.textContent === message) notice.textContent = "";
+    // Unless another message has taken its place.
+    if (text.parentNode !== notice) return;
+    notice.replaceChildren();
+    window.clearTimeout(noticeTimeout);
+    const before = actionable;
+    actionable = null;
+    if (action === undefined && before !== null && before.untilMs > performance.now()) {
+      notify(before.message, before.untilMs - performance.now(), before.action);
+    }
   };
+  if (action !== undefined) {
+    actionable = { message, untilMs: performance.now() + milliseconds, action };
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = action.label;
+    button.addEventListener("click", () => {
+      dismiss();
+      action.run();
+    });
+    notice.append(" ", button);
+  }
   noticeTimeout = window.setTimeout(dismiss, milliseconds);
   return dismiss;
 }

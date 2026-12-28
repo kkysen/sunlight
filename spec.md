@@ -31,6 +31,12 @@ using MapLibre GL JS.
   Panning releases the camera while the start pin keeps following you.
   The arrow recenters, and the stop button or dropping a manual start ends the watch.
   Temporary signal loss keeps the last position until the next fix.
+- **Closed areas** (`src/openedAreas.ts`, `src/closedAreas.ts`): walks skip what OpenStreetMap has as closed to the public,
+  until the visitor's own location has been inside, since then it's probably open.
+  That takes 3 fixes in a row over 20 seconds, each to within 10 m and not faster than a run, in the same area and at least 15 m from every open path.
+  The walk is planned again, and a notice says so for 30 seconds, with a button that keeps the area closed for good.
+  Only a point in each opened area is kept, in the browser's own storage on the device, so a new data release can change the areas.
+  The areas of every city are one file, downloaded only while using the location or once one has been opened.
 - **Sun** (`src/sun.ts`):
   `sunPosition(date, lat, lng)` gives the sun's azimuth
   (compass degrees, 0 = north, clockwise) and altitude (degrees above the horizon),
@@ -406,7 +412,7 @@ Tiles are published as `buildings-tiles.tar.gz` on a GitHub release
 into a walking graph in the same zoom-15 tiles; see [`pipeline/WALK.md`](pipeline/WALK.md).
 
 - **Walkable:** footways, paths, steps, plazas, and streets (walked along the centerline),
-  minus anything closed to pedestrians and motorways.
+  minus motorways and anything closed to pedestrians, which is in a file of its own for the app to open.
   A street is dropped where its sidewalks are mapped separately,
   so routes follow the sidewalks, on the side of the street that suits them,
   and where that leaves a corner without a mapped crossing, the sidewalks are linked across it.

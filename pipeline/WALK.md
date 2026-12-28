@@ -215,6 +215,37 @@ A lawn closed for a while, such as for reseeding, isn't known to be.
 
 In Washington (2026-12-28), that's 11,286 edges over 145 pieces of lawn, 5% more edges in all.
 
+### Closed areas
+
+Ways closed to the public aren't in the tiles, but some of them are open after all, so `closed_build.py` puts them in a file of their own, `closed.json`.
+The app walks through an area in it once the visitor's own location has been inside (`src/openedAreas.ts`).
+It's apart from the tiles so that a copy of the app from before it can't route through them.
+
+An area is closed ways that meet, but not across an open way or a gate:
+being on the sidewalk outside the White House, which was mapped as closed too, says nothing about its grounds.
+Its inside is within 15 m of its paths, or in a closed outline (`access=no` or `private`) that it has the most paths in, up to any open path through it.
+It's all at least 15 m from every open path and from other areas' paths,
+so that a location that's a little off can't open it from the sidewalk.
+Tunnels, indoor ways, and roads closed only to people on foot are left out, and so are areas with under 100 m of paths, or that nothing leads to.
+
+```sh
+uv run python closed_build.py $S/osm/new-york-latest.osm.pbf $S/tiles   # after `walk_build.py`, for each city
+```
+
+It takes about a minute and 1.3 GB of memory for New York. `merge_cities.py` joins the cities' files,
+and puts the start of its hash in the served manifest as `closed`, which the app asks for it by.
+Coordinates are longitude and latitude in steps of 0.00001 degrees, each point as its change from the one before in its list:
+
+```json
+{"format": "closed-1", "areas": [{"inside": [[[-7703720, 3889930, "..."]]], "paths": [[0, -7703812, 3889871, "..."]], "joins": [-7703812, 3889871], "through": null}]}
+```
+
+- `inside`: polygons, each an outer ring and then its holes, not closed.
+- `paths`: each its `kindFlags`, then its points. Paths meet only at their ends, at the very same point, and are at most about 50 m long.
+- `joins`: the paths' ends that an open path goes through, within 3 m.
+- `through`: for an area that only a gate leads out of, the number of the area past it, which opens with it, as a visitor inside came through somewhere.
+  That one can be too small to be found inside, and then its `inside` is empty.
+
 ### Corner links
 
 With a street gone, its sidewalks join only where a crossing is mapped,

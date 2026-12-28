@@ -57,6 +57,16 @@ describe("isRouteRequest", () => {
   });
 });
 
+describe("a request's opened areas", () => {
+  it("are points, if there are any", () => {
+    expect(isRouteRequest({ ...request, opened: [] })).toBe(true);
+    expect(isRouteRequest({ ...request, opened: [[-77.03, 38.89]] })).toBe(true);
+    for (const opened of [null, "", [[-77.03]], [[NaN, 38.89]]]) {
+      expect(isRouteRequest({ ...request, opened })).toBe(false);
+    }
+  });
+});
+
 describe("isRouteResponse", () => {
   it("requires a valid shade fraction for each segment of both lines when provided", () => {
     const exposure = { chosen: [0], shortest: [1] };

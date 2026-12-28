@@ -7,6 +7,7 @@ import { addPlacePicker } from "./placePicker";
 import { nearbyName, type Pin } from "./places";
 import { MAX_WALK_M, SLICE_S, type RouteMode } from "./route";
 import { addRouteMap, fitWalk, showPlace, type Point } from "./routeMap";
+import { openedAreas } from "./openedAreas";
 import { isRouteResponse, type RouteCancel, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { routeResults } from "./routeResults";
 import { element, icon } from "./ui";
@@ -243,6 +244,7 @@ export function addRouting(map: maplibregl.Map) {
       departureMs,
       speedMps: walkingSpeedMps(),
       ...(windowMs > 0 ? { windowMs } : {}),
+      ...(opened.points().length > 0 ? { opened: opened.points() } : {}),
       ...(overcast ? { leastGain: OVERCAST_GAIN } : {}),
     };
     results.reset(!moved, resetChoice);
@@ -265,6 +267,7 @@ export function addRouting(map: maplibregl.Map) {
     }
   }
 
+  const opened = openedAreas(() => replan());
   const tracking = addLocation(map, (point, follow, stale) => {
     const previous = location;
     location = point;
@@ -284,7 +287,7 @@ export function addRouting(map: maplibregl.Map) {
       || new maplibregl.LngLat(...request.from).distanceTo(new maplibregl.LngLat(...point)) > REPLAN_MOVE_M)) {
       replan();
     }
-  });
+  }, opened.visit);
 
   function setPin(stop: Stop, point: Point, name?: string): void {
     options.setAttribute("aria-expanded", "false");

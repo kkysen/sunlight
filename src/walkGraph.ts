@@ -290,6 +290,28 @@ function subGeometry(geometry: readonly number[], from: number, to: number): num
   return out;
 }
 
+/** The node at a snapped point: an end of its edge, or a new one that the edge is cut in two at. */
+export function nodeOnEdge(graph: WalkGraph, { edge, position, X, Y }: Snap): number {
+  const geometry = graph.edgeGeometry[edge] ?? [];
+  const last = geometry.length / 2 - 1;
+  const b = graph.edgeB[edge] ?? 0;
+  if (position <= 0 || position >= last) {
+    return position <= 0 ? graph.edgeA[edge] ?? 0 : b;
+  }
+  const node = addNode(graph, X, Y);
+  addEdge(graph, node, b, graph.edgeFlags[edge] ?? 0, subGeometry(geometry, position, last));
+  // What's left of it keeps its number.
+  graph.edgeLengthM[edge] = (graph.edgeLengthM[edge] ?? 0) - (graph.edgeLengthM[graph.edgeLengthM.length - 1] ?? 0);
+  graph.edgeGeometry[edge] = subGeometry(geometry, 0, position);
+  graph.edgeB[edge] = node;
+  graph.adjacency[node]?.push(edge);
+  // A loop still starts from there.
+  if (graph.edgeA[edge] !== b) {
+    graph.adjacency[b] = (graph.adjacency[b] ?? []).filter((id) => id !== edge);
+  }
+  return node;
+}
+
 /**
  * Add the walk's start and end to the graph as nodes on their snapped edges,
  * each joined to both ends of its edge (and to each other, when on the same edge)

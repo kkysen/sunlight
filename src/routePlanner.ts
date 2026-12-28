@@ -38,6 +38,7 @@ import {
   type TileExtent,
 } from "./tileSource";
 import { gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS } from "./tiles";
+import { addClosedPaths, areasWith, type ClosedData } from "./closedAreas";
 import { decksForArea, type DeckData, type DeckSource } from "./decks";
 import { shedsForArea, type ShedData } from "./sheds";
 import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
@@ -95,6 +96,8 @@ export interface RoutePlanRequest {
   leastGain?: number;
   /** The visitor's walking speed, in meters per second: the usual one when absent. */
   speedMps?: number;
+  /** Where the visitor has been inside a closed area, which the walk can then go through. */
+  opened?: Array<[lng: number, lat: number]>;
 }
 
 /** One departure tried in a window, and the share of its route in the mode's target (sun or shade). */
@@ -320,6 +323,7 @@ export async function planRoute(
   terrain: TerrainData | null = null,
   memo: PlanMemo = emptyMemo(),
   deckSource: DeckSource | null = null,
+  closed: ClosedData | null = null,
 ): Promise<RoutePlan | null> {
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
@@ -353,7 +357,10 @@ export async function planRoute(
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
-  const placeKey = [walk, buildings, trees, terrain, strayShare(mostDetour), ...from, ...to];
+  const opened = closed === null ? [] : areasWith(closed, request.opened ?? [], area);
+  // As one part, since the key is compared by its length.
+  const openedKey = opened.map((it) => closed?.areas.indexOf(it)).join();
+  const placeKey = [walk, buildings, trees, terrain, strayShare(mostDetour), ...from, ...to, openedKey === "" ? null : closed, openedKey];
   if (memo.walk !== null && !sameKey(memo.walk.key.slice(0, placeKey.length), placeKey)) {
     // Freed before this walk's own is made, rather than after.
     memo.walk = null;
@@ -377,6 +384,7 @@ export async function planRoute(
   if (kept === null) {
     const loaded = startedGraph ?? await walkGraphForArea(walk, area);
     failedTiles = loaded.failedTiles;
+    addClosedPaths(loaded.graph, opened, area);
     const [start, end] = snapEnds(loaded.graph, from, to, MAX_SNAP_M);
     if (start === null || end === null || start.distanceM > MAX_SNAP_M || end.distanceM > MAX_SNAP_M) {
       return noRoute("No walkable way nearby");

@@ -22,6 +22,7 @@ uv run python tree_build.py $S/raw/trees $S/street-trees $S/debug/trees --city d
 # Walking graph, from Geofabrik's extract
 curl -L -o $S/dc.osm.pbf https://download.geofabrik.de/north-america/us/district-of-columbia-latest.osm.pbf
 uv run python walk_build.py $S/dc.osm.pbf $S/data/walk $S/debug/walk --city dc --curbs $S/raw/curbs --sidewalks $S/raw/sidewalks
+uv run python closed_build.py $S/dc.osm.pbf $S/data/walk --city dc
 
 # Terrain, about 1 GB
 uv run python terrain_download.py $S/terrain-raw \

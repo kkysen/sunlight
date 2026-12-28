@@ -138,10 +138,8 @@ which a phone handles in well under a second.
 - **Lawns, closed areas, and hours:** walks follow only mapped paths, skip those closed to the public, and ignore opening hours.
   - **Lawns:** built for the National Mall and the Washington Monument's grounds (`pipeline/WALK.md`, "Lawns").
     Next, a checked list of others: more of DC's, such as the Ellipse and beside the Lincoln Memorial, then the other cities' big parks.
-  - **Closed areas:** keep closed paths in the walking tiles, flagged, with the outlines of closed areas, so that the app can open them.
-    Once the visitor's own location is inside one, it's likely open, so walks can go through it from then on.
-    Only an accurate location well inside should count, over a few readings, since one from the sidewalk outside the White House can land inside its fence.
-    What's been opened is kept on the device only, like the last view.
+  - **Closed areas:** built: walks go through one once the visitor's own location has been inside (`pipeline/WALK.md`, "Closed areas").
+    Next, a list of the opened ones to close again later, as the notice's button is only there for 30 seconds.
   - **Hours:** OpenStreetMap has them for 11 of DC's 1,732 parks and gardens, so big parks need a checked list, and other cities may have rules to use.
 
 - **More cities:** after DC (`pipeline/DC.md`), Hudson County and Newark, then Boston.

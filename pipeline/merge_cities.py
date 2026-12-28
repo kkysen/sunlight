@@ -5,16 +5,19 @@ the app loads the tiles around what it shows, wherever that is, and never asks w
 Takes one data directory per city, each with `buildings/`, `trees/`, `walk/`, `terrain/`, and `decks/`.
 The decks, one file for each city, are cut into tiles here (`deckformat.py`).
 Building and tree tiles of the formats before the current ones are re-encoded (`upgrade_tiles.py`),
+the areas closed to the public that `closed_build.py` finds go in one file beside the walking tiles,
 and each layer's manifest is written the compact way the app reads (`served_manifest.py`). See `PHILLY.md`.
 """
 
 import argparse
+import hashlib
 import json
 import os
 import shutil
 from pathlib import Path
 from typing import cast
 
+import closed_build
 from deckformat import DeckDocument, read_city, write_tiles
 from served_manifest import Manifest, served_manifest
 from upgrade_tiles import upgrade_layer
@@ -72,6 +75,10 @@ def read(path: Path) -> Manifest:
     return cast(Manifest, json.loads(path.read_text(encoding="utf-8")))
 
 
+def read_closed(city: Path) -> closed_build.ClosedFile:
+    return cast(closed_build.ClosedFile, json.loads((city / "walk" / closed_build.FILE).read_text(encoding="utf-8")))
+
+
 def write(path: Path, document: Manifest) -> None:
     path.write_text(json.dumps(document, separators=(",", ":"), ensure_ascii=False) + "\n", encoding="utf-8")
 
@@ -87,6 +94,9 @@ def main() -> None:
     }
     manifests = {layer: merge_manifests([manifest for manifest, _ in cities]) for layer, cities in layers.items()}
     merged = merge_decks([read_city(city / "decks" / "decks.json") for city in args.cities])
+    closed = json.dumps(closed_build.join_files(read_closed(city) for city in args.cities), separators=(",", ":")) + "\n"
+    # The app asks for them by this, and one from before them never does.
+    manifests["walk"]["closed"] = hashlib.sha256(closed.encode()).hexdigest()[:16]
     for layer, manifest in manifests.items():
         out = args.out_dir / layer
         shutil.rmtree(out, ignore_errors=True)
@@ -101,6 +111,7 @@ def main() -> None:
                     os.link((city / layer / name).resolve(), out / name)
         write(out / "manifest.json", served_manifest(layer, manifest))
         print(f"{layer}: {len(cast(list[object], manifest['tiles']))} tiles")
+    (args.out_dir / "walk" / closed_build.FILE).write_text(closed, encoding="utf-8")
     decks = args.out_dir / "decks"
     shutil.rmtree(decks, ignore_errors=True)
     print(f"decks: {len(merged['decks'])} in {write_tiles(decks, merged)} tiles")

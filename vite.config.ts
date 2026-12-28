@@ -189,6 +189,16 @@ export default defineConfig({
             },
           },
           {
+            // The closed areas, versioned like the building tiles: two releases' worth.
+            urlPattern: /\/data\/walk\/closed\.json\?v=/,
+            handler: "CacheFirst",
+            options: {
+              cacheName: "sunlight-closed-areas",
+              expiration: { maxEntries: 2, maxAgeSeconds: 90 * 24 * 60 * 60, purgeOnQuotaError: true },
+              cacheableResponse: { statuses: [200] },
+            },
+          },
+          {
             // Street-tree tiles, versioned like the building tiles.
             // 300 tiles is about 5 MB at the median tile.
             urlPattern: /\/data\/trees\/15\/\d+\/\d+\.bin(\?|$)/,

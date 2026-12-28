@@ -1179,6 +1179,8 @@ def main() -> None:
     # Start from an empty tile tree, so no tile from an earlier build is left behind.
     shutil.rmtree(args.out_dir / str(tf.TILE_ZOOM), ignore_errors=True)
     args.out_dir.mkdir(parents=True, exist_ok=True)
+    # `closed_build.py` makes it from these tiles, so an older one is wrong, and merging without one fails.
+    (args.out_dir / "closed.json").unlink(missing_ok=True)
     manifest_tiles: list[dict[str, int]] = []
     edge_ways: dict[str, list[int]] = {}
     max_overhang_m = 0.0

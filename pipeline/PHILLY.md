@@ -22,6 +22,7 @@ uv run python tree_build.py $S/raw/trees $S/street-trees $S/debug/trees --city p
 # Walking graph, from Geofabrik's Pennsylvania extract
 curl -L -o $S/osm/pennsylvania-latest.osm.pbf https://download.geofabrik.de/north-america/us/pennsylvania-latest.osm.pbf
 uv run python walk_build.py $S/osm/pennsylvania-latest.osm.pbf $S/data/walk $S/debug/walk --city philly --curbs $S/raw/curbs
+uv run python closed_build.py $S/osm/pennsylvania-latest.osm.pbf $S/data/walk --city philly
 
 # Terrain, from the elevation model's 963 squares (1.1 GB), downloaded into $S/dem
 uv run python philly_terrain.py $S/dem $S/terrain-raw \

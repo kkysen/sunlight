@@ -622,7 +622,7 @@ input[type="range"] {
   flex: 1;
 }
 
-#use-time, .update button, #done {
+#use-time, .update button, #notice button, #done {
   background: var(--ink);
   color: white;
   padding: 9px 14px;
@@ -1024,10 +1024,15 @@ input[type="range"] {
   padding: 6px 6px 6px 14px;
 }
 
-.update button {
+.update button, #notice button {
   background: var(--sun);
   color: var(--ink);
   margin-left: 4px;
+}
+
+/* The panels around it let taps through to the map. */
+#notice button {
+  pointer-events: auto;
 }
 
 .update:empty, #notice:empty {

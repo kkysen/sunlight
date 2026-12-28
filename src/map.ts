@@ -136,6 +136,7 @@ export function createMap(container: HTMLElement): maplibregl.Map {
 export function addLocation(
   map: maplibregl.Map,
   onFix: (point: [number, number] | null, follow: boolean, stale: boolean) => void,
+  onPosition: (position: GeolocationPosition) => void,
 ) {
   const container = document.createElement("div");
   container.className = "maplibregl-ctrl maplibregl-ctrl-group";
@@ -217,6 +218,7 @@ export function addLocation(
       dismissSignalLoss?.();
       dismissSignalLoss = undefined;
       update(point);
+      onPosition(position);
     }, (error) => {
       if (watch !== id) {
         return;

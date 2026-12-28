@@ -47,7 +47,7 @@ export function speedOf({ meters, seconds }: Walked): number {
   return (meters + PRIOR_S * WALK_SPEED_MPS) / (seconds + PRIOR_S);
 }
 
-function distanceM(p: Fix, q: Fix): number {
+export function distanceM(p: Fix, q: Fix): number {
   const metersPerDegree = 111_195;
   return Math.hypot((q.lng - p.lng) * metersPerDegree * Math.cos((p.lat * Math.PI) / 180), (q.lat - p.lat) * metersPerDegree);
 }
