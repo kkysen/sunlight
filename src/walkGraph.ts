@@ -166,13 +166,16 @@ export interface Snap {
   distanceM: number;
 }
 
-/** The nearest point of any edge to `[lng, lat]`, or null for an empty graph. */
-export function snapToGraph(graph: WalkGraph, lng: number, lat: number): Snap | null {
+/** The nearest point of any edge that `among` allows to `[lng, lat]`, or null if there's none. */
+export function snapToGraph(graph: WalkGraph, lng: number, lat: number, among?: (edge: number) => boolean): Snap | null {
   const px = lngToGrid(lng);
   const py = latToGrid(lat);
   let best: Snap | null = null;
   let bestSq = Infinity;
   for (let edge = 0; edge < graph.edgeGeometry.length; edge++) {
+    if (among !== undefined && !among(edge)) {
+      continue;
+    }
     const geometry = graph.edgeGeometry[edge] ?? [];
     for (let i = 0; i + 3 < geometry.length; i += 2) {
       const x0 = geometry[i] ?? 0;
@@ -188,6 +191,74 @@ export function snapToGraph(graph: WalkGraph, lng: number, lat: number): Snap | 
         bestSq = distanceSq;
         best = { edge, position: i / 2 + t, X, Y, distanceM: Math.sqrt(distanceSq) * graph.metersPerUnit };
       }
+    }
+  }
+  return best;
+}
+
+/** Which network of joined paths each node is in, by number, and the number of the one with the most nodes. */
+function networks(graph: WalkGraph): { of: Int32Array; largest: number } {
+  const of = new Int32Array(graph.nodeX.length).fill(-1);
+  let largest = 0;
+  let most = 0;
+  let count = 0;
+  for (let first = 0; first < of.length; first++) {
+    if (of[first] !== -1) {
+      continue;
+    }
+    of[first] = count;
+    const nodes = [first];
+    // Grows as it's read.
+    for (const node of nodes) {
+      for (const edge of graph.adjacency[node] ?? []) {
+        for (const next of [graph.edgeA[edge] ?? 0, graph.edgeB[edge] ?? 0]) {
+          if (of[next] === -1) {
+            of[next] = count;
+            nodes.push(next);
+          }
+        }
+      }
+    }
+    if (nodes.length > most) {
+      most = nodes.length;
+      largest = count;
+    }
+    count++;
+  }
+  return { of, largest };
+}
+
+/**
+ * Where a walk starts and ends: the nearest points to both places on paths that join up.
+ * The very nearest path can be cut off from the rest, such as one inside a station or a guarded garden,
+ * so if theirs don't join, both are on the one network that's nearest to them in all, out of theirs and the largest.
+ * If none is within `maxM` of both, it's each one's nearest.
+ */
+export function snapEnds(
+  graph: WalkGraph,
+  from: readonly [lng: number, lat: number],
+  to: readonly [lng: number, lat: number],
+  maxM: number,
+): [Snap | null, Snap | null] {
+  const nearest: [Snap | null, Snap | null] = [snapToGraph(graph, ...from), snapToGraph(graph, ...to)];
+  const [start, end] = nearest;
+  if (start === null || end === null) {
+    return nearest;
+  }
+  const { of, largest } = networks(graph);
+  const networkOf = (edge: number): number => of[graph.edgeA[edge] ?? 0] ?? -1;
+  if (networkOf(start.edge) === networkOf(end.edge)) {
+    return nearest;
+  }
+  let best = nearest;
+  let bestM = Infinity;
+  for (const network of new Set([networkOf(start.edge), networkOf(end.edge), largest])) {
+    const inIt = (edge: number): boolean => networkOf(edge) === network;
+    const a = snapToGraph(graph, ...from, inIt);
+    const b = snapToGraph(graph, ...to, inIt);
+    if (a !== null && b !== null && a.distanceM <= maxM && b.distanceM <= maxM && a.distanceM + b.distanceM < bestM) {
+      best = [a, b];
+      bestM = a.distanceM + b.distanceM;
     }
   }
   return best;

@@ -125,7 +125,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
 - **Graph** (`src/walkTiles.ts`, `src/walkGraph.ts`):
   decodes `SLW1` walking tiles and stitches those covering both ends plus a margin
   (the larger of 300 m and 0.4 times the distance; walks over 6 km straight-line are refused).
-  Start and end snap to the nearest edge within 250 m.
+  Start and end snap to the nearest edges within 250 m that join up, as the very nearest path can be cut off from the rest.
 - **Cost** (`src/route.ts`): `length * (1 + w * shade)` in Sun mode,
   `length * (1 + w * (1 - shade))` in Shade mode.
   The walk starts at the chosen "Leave" time (now by default;

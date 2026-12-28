@@ -39,7 +39,7 @@ import { gridToLat, gridToLng, latToTileY, lngToTileX, TILE_UNITS } from "./tile
 import { decksForArea, type DeckData, type DeckSource } from "./decks";
 import { shedsForArea, type ShedData } from "./sheds";
 import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
-import { addEndpoints, latToGrid, lngToGrid, snapToGraph, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
+import { addEndpoints, latToGrid, lngToGrid, snapEnds, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
 
@@ -349,8 +349,7 @@ export async function planRoute(
   if (kept === null) {
     const loaded = startedGraph ?? await walkGraphForArea(walk, area);
     failedTiles = loaded.failedTiles;
-    const start = snapToGraph(loaded.graph, ...from);
-    const end = snapToGraph(loaded.graph, ...to);
+    const [start, end] = snapEnds(loaded.graph, from, to, MAX_SNAP_M);
     if (start === null || end === null || start.distanceM > MAX_SNAP_M || end.distanceM > MAX_SNAP_M) {
       return noRoute("No walkable way nearby");
     }

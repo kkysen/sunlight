@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { encodeWalk } from "./testWalkTiles";
 import { gridToLat, gridToLng, TILE_UNITS } from "./tiles";
-import { addEndpoints, buildWalkGraph, snapToGraph } from "./walkGraph";
+import { addEndpoints, buildWalkGraph, snapEnds, snapToGraph } from "./walkGraph";
 import { decodeWalkTile } from "./walkTiles";
 
 const TX = 9650;
@@ -51,5 +51,27 @@ describe("buildWalkGraph", () => {
     const [toA, toB, , endToB, direct] = graph.edgeLengthM.slice(2);
     expect((toA ?? 0) + (toB ?? 0)).toBeCloseTo(original, 6);
     expect((toA ?? 0) + (direct ?? 0) + (endToB ?? 0)).toBeCloseTo(original, 6);
+  });
+
+  it("starts and ends a walk on paths that join up", () => {
+    // A street of two edges, and a path by its east end that nothing joins, about 45 m to the south.
+    const tile = decodeWalkTile(encodeWalk(
+      TX, TY,
+      [[10000, 0], [30000, 0], [50000, 0], [45000, 4000], [50000, 4000]],
+      [[0, 1, 0, []], [1, 2, 0, []], [3, 4, 0, []]],
+    ));
+    const [north, south] = [lngLat(0, -5000), lngLat(TILE_UNITS, 9000)];
+    const graph = buildWalkGraph([tile], { west: north[0], north: north[1], east: south[0], south: south[1] });
+    const street = lngLat(12000, 100);
+    const cutOff = lngLat(48000, 3900);
+    const edges = (from: [number, number], to: [number, number], maxM: number): (number | undefined)[] =>
+      snapEnds(graph, from, to, maxM).map((snap) => snap?.edge);
+    expect(snapToGraph(graph, ...cutOff)?.edge).toBe(2);
+    expect(edges(street, cutOff, 250)).toEqual([0, 1]);
+    expect(edges(cutOff, street, 250)).toEqual([1, 0]);
+    // A walk within it stays there.
+    expect(edges(cutOff, lngLat(46000, 3900), 250)).toEqual([2, 2]);
+    // Too far from the street.
+    expect(edges(street, cutOff, 20)).toEqual([0, 2]);
   });
 });
