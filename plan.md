@@ -139,7 +139,17 @@ which a phone handles in well under a second.
   - **Lawns:** built for the National Mall and the Washington Monument's grounds (`pipeline/WALK.md`, "Lawns").
     Next, a checked list of others: more of DC's, such as the Ellipse and beside the Lincoln Memorial, then the other cities' big parks.
   - **Closed areas:** built: walks go through one once the visitor's own location has been inside (`pipeline/WALK.md`, "Closed areas").
-    Next, a list of the opened ones to close again later, as the notice's button is only there for 30 seconds.
+    Next:
+    - **A list of the opened areas**, and of the ones kept closed, to change either later: the notice's button is only there for 30 seconds.
+      Each needs a name to show, such as the nearest named place, since only a point in it is kept.
+    - **Weak signal:** a fix has to be accurate to 10 m, which is rare between tall buildings, so an area there may never open.
+      Take less accurate fixes too, but ask for more of them, over longer, and farther inside the area the less accurate they are.
+      A phone's errors there last for minutes, so many fixes in one spot aren't many separate ones: count them only as the visitor moves along the area's own paths.
+    - **Elevation:** use the phone's altitude, where it gives one that's accurate enough, to tell the ground from what's over or under it,
+      so that being on a bridge, a raised walkway, or an upper floor doesn't open the area below, nor the other way around.
+      The terrain tiles have the ground's height, and the decks have the bridges'.
+      First check on real phones how accurate it is, and what it's measured from: sea level and the ellipsoid that GPS uses are about 30 m apart here.
+      Without a good altitude, it decides as it does now.
   - **Hours:** OpenStreetMap has them for 11 of DC's 1,732 parks and gardens, so big parks need a checked list, and other cities may have rules to use.
 
 - **More cities:** after DC (`pipeline/DC.md`), Hudson County and Newark, then Boston.
