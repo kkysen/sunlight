@@ -55,6 +55,9 @@ export function routeResults(
     } else if (!explained && clouds !== null && isOvercast(clouds)) {
       parts.push("Overcast skies may soften the difference.");
     }
+    if (walk.detourLimit !== undefined && !comparingShortest) {
+      parts.push(`Used a ${Math.floor(100 * walk.detourLimit)}% max detour, since long detours only suit short walks.`);
+    }
     if (walk.failedTiles > 0) {
       parts.push("Some map data is missing.");
     }

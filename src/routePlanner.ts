@@ -6,6 +6,7 @@ import {
   routeExposure,
   routeLine,
   MAX_WALK_M,
+  SURE_DETOUR,
   SLICE_M,
   sliceAt,
   SLICE_S,
@@ -47,8 +48,19 @@ import { addEndpoints, latToGrid, lngToGrid, snapEnds, walkGraphForArea, type Wa
 /** Farthest a start or end can be from the nearest walkable way, in meters. */
 const MAX_SNAP_M = 250;
 
-/** Most time slices (shadow indexes) computed; later ones reuse the last. */
-const MAX_SLICES = 12;
+/** Most time slices (shadow indexes) computed, 4 hours; later ones reuse the last. */
+const MAX_SLICES = 24;
+
+/**
+ * Longest walk that a detour over {@link SURE_DETOUR} can make, in meters: about the longest there can be without one.
+ * Planning it takes about 2 s and 800 MB on a desktop, where 12 km takes 3 s and 1.3 GB.
+ */
+const LONGEST_DETOUR_M = 9000;
+
+/** The most of a detour that a walk can have, when its shortest route, or the least that can be, is this long. */
+export function allowedDetour(detour: number, shortestM: number): number {
+  return Math.min(detour, Math.max(SURE_DETOUR, LONGEST_DETOUR_M / Math.max(shortestM, 1) - 1));
+}
 
 /**
  * Longest departure window, in milliseconds (3 hours).
@@ -114,6 +126,8 @@ export type RoutePlan =
     failedTiles: number;
     loadMs: number;
     routeMs: number;
+    /** The detour planned for, when it's less than was asked for: see {@link allowedDetour}. */
+    detourLimit?: number;
   }
   | { type: "none"; reason: string };
 
@@ -159,16 +173,19 @@ export function emptyTimings(): PlanTimings {
   };
 }
 
-/** Whether a detour needs more of the map than most do. */
-const isWide = (detour: number): boolean => detour > 0.3;
-
 /**
- * The area to load: the box around both ends plus a margin on each side,
- * enough for a detour of 30%, which can stray about 0.4 times the distance sideways, or for a longer one, up to 50%.
+ * How far a walk can stray to each side, as a share of the straight line between its ends: as far as an ellipse around them.
+ * The few steps keep the same map loaded while the detour's slider moves.
  */
+function strayShare(detour: number): number {
+  const longest = [0.3, 0.5].find((step) => detour <= step) ?? Math.ceil(detour);
+  return Math.sqrt((1 + longest) ** 2 - 1) / 2;
+}
+
+/** The area to load: the box around both ends plus a margin on each side, enough for the detour. */
 export function walkArea(from: [number, number], to: [number, number], detour = 0): Bounds {
   const distanceM = straightDistanceM(from, to);
-  const marginM = Math.max(300, (isWide(detour) ? 0.56 : 0.4) * distanceM);
+  const marginM = Math.max(300, strayShare(detour) * distanceM);
   const lat = (from[1] + to[1]) / 2;
   const dLat = marginM / 111_320;
   const dLng = dLat / Math.cos((lat * Math.PI) / 180);
@@ -298,14 +315,16 @@ export async function planRoute(
 ): Promise<RoutePlan | null> {
   const t = timings ?? emptyTimings();
   const stats = timings === null ? null : t.shade;
-  const { from, to, mode, detour, departureMs } = request;
+  const { from, to, mode, departureMs } = request;
   const sliceM = (request.speedMps ?? WALK_SPEED_MPS) * SLICE_S;
   const windowMs = Math.min(Math.max(request.windowMs ?? 0, 0), MAX_WINDOW_MS);
   if (straightDistanceM(from, to) > MAX_WALK_M) {
     return { type: "none", reason: `Too far: routes go up to ${MAX_WALK_M / 1000} km` };
   }
   const startMs = performance.now();
-  const area = walkArea(from, to, detour);
+  // The shortest route is at least as long as the straight line.
+  const mostDetour = allowedDetour(request.detour, straightDistanceM(from, to));
+  const area = walkArea(from, to, mostDetour);
   const centerLat = (area.south + area.north) / 2;
   const centerLng = (area.west + area.east) / 2;
   const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
@@ -322,11 +341,11 @@ export async function planRoute(
       ? []
       : Array.from({ length: slices + Math.floor(windowMs / (SLICE_S * 1000)) }, (_, slice) => sunAt(slice));
   // The walk is at least as long as the straight line, so this many slices are needed at least.
-  const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + detour) * 1.1) / sliceM));
+  const fewestSlices = Math.min(MAX_SLICES, Math.ceil((straightDistanceM(from, to) * (1 + mostDetour) * 1.1) / sliceM));
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
-  const placeKey = [walk, buildings, trees, terrain, isWide(detour), ...from, ...to];
+  const placeKey = [walk, buildings, trees, terrain, strayShare(mostDetour), ...from, ...to];
   if (memo.walk !== null && !sameKey(memo.walk.key.slice(0, placeKey.length), placeKey)) {
     // Freed before this walk's own is made, rather than after.
     memo.walk = null;
@@ -383,6 +402,7 @@ export async function planRoute(
   if (shortest === null) {
     return noRoute("No walking route found");
   }
+  const detour = allowedDetour(request.detour, shortest.lengthM);
   const resultFor = (
     route: Route,
     direct: Route,
@@ -408,6 +428,7 @@ export async function planRoute(
       failedTiles,
       loadMs,
       routeMs: performance.now() - startMs - loadMs,
+      ...(detour < request.detour && lengthOnly === null ? { detourLimit: detour } : {}),
       ...(window === undefined ? {} : { window }),
     };
   };

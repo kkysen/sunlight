@@ -50,11 +50,12 @@
           <button id="options" class="icon-button" aria-controls="preferences" aria-expanded="false"
             aria-label="Detour and departure options" title="Detour and departure options"><i data-icon="settings"></i></button>
           <div id="preferences">
-            <label class="route-detour">
-              Max detour
+            <div class="route-detour">
+              <label for="detour">Max detour</label>
               <input id="detour" type="range" min="0" max="50" step="5" value="15" />
-              <output id="detour-value" for="detour">15%</output>
-            </label>
+              <span class="detour-box"><input id="detour-value" type="text" inputmode="numeric" maxlength="4" autocomplete="off" value="15"
+                title="Longest detour you'll accept, as a % over the shortest walk" aria-label="Longest detour you'll accept, as a % over the shortest walk" />%</span>
+            </div>
             <div class="schedule">
               <button id="leave" title="Change the departure time">
                 <i data-icon="clock"></i>Leave <b id="leave-time">now</b>

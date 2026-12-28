@@ -386,11 +386,39 @@ h1 {
   min-height: 40px;
 }
 
-.route-detour output {
+.detour-box {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  height: 30px;
+  padding: 0 7px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
   font-weight: 750;
-  width: 36px;
+  cursor: text;
+}
+
+.detour-box:focus-within {
+  border-color: var(--accent);
+}
+
+.detour-box input {
+  width: 4ch;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: inherit;
+  font: inherit;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+/* An iPhone zooms in on a smaller input. */
+@media (pointer: coarse) {
+  .detour-box {
+    font-size: 16px;
+  }
 }
 
 input[type="range"] {

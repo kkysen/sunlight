@@ -79,6 +79,7 @@ export function isRouteResponse(value: unknown): value is RouteResponse {
           && validExposure(record["exposure"]["shortest"], record["shortestLine"].length)))
         && ["lengthM", "targetM", "shortestLengthM", "shortestTargetM", "failedTiles", "loadMs", "routeMs"]
           .every((key) => isFiniteNumber(record[key]))
+        && (record["detourLimit"] === undefined || isFiniteNumber(record["detourLimit"]))
         && isOptionalWindow(record["window"]);
     case "none":
     case "unavailable":

@@ -110,7 +110,7 @@ Tapping that walk switches to the other one, whose time it also shows.
 Zoom buttons are hidden on small touchscreens, where pinching does the same.
 
 The planner offers "More sun" (the default from October to April) and "More shade",
-a detour slider (0% to 50%, default 15%), and a flexible departure window.
+a detour slider (0% to 50%, default 15%) with a box to type a larger one, and a flexible departure window.
 On a phone, the sliders button reveals the detour, the window, "Fit route", and "Sun & Shade".
 When the preferred walk differs from the shortest, tap either result or the dashed alternative to switch instantly.
 Each shows distance, minutes, and the share in sun or shade.
@@ -136,7 +136,7 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   The walk starts at the chosen "Leave" time (now by default;
   changing it replans the route, and re-times the sun and shadows too).
   Shade comes from `shadedFraction` at the time you'd reach each edge, walking at 1.3 m/s,
-  with one shadow index per 10 minutes of walking (at most 12).
+  with one shadow index per 10 minutes of walking (at most 24).
   Each index has every building whose shadow (up to 1000 m) may reach an edge that a route within the detour can have got to by then
   (`StreetCover` and `usableEdges` in `src/streetCover.ts`, by strips 16 m wide along the shadows, from edges projected once per plan),
   and likewise every tree (from `data/trees/`, when it loads).
@@ -162,6 +162,10 @@ Dots connect off-path pins to the walking graph without counting those gaps in t
   that no route within the detour can take, and the distance to the end is the A* heuristic.
   When the large `w`'s route is too long, it also tries that `w` dropping each path as soon as it's too long to finish within the detour (`strict`),
   which finds routes right at the limit that the bisection stops short of.
+  A detour over 50% has to be typed, and can make a walk of up to 9 km, or half again the shortest's length if that's more;
+  the status says when that's less than was asked for.
+  It also tries a much larger `w`, 100 instead of 4, since few such walks are worth it to a smaller one.
+  More of it doesn't always lengthen a walk: one that reaches more sun only through more shade isn't taken.
 - **Worker** (`src/routePlanner.ts`, `src/routeWorker.ts`): routing runs off the main thread,
   keeping only the newest request.
   With the sun down or no building data, it routes by length and says so.

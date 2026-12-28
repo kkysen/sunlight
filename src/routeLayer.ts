@@ -32,6 +32,12 @@ export function defaultMode(date: Date): RouteMode {
   return month >= 5 && month <= 9 ? "shade" : "sun";
 }
 
+/** A whole percentage as it's typed, with or without its sign, else null. */
+export function parsePercent(text: string): number | null {
+  const digits = /^\s*(\d+)\s*%?\s*$/.exec(text)?.[1];
+  return digits === undefined ? null : Number(digits);
+}
+
 function marker(stop: Stop): maplibregl.Marker {
   const node = document.createElement("div");
   node.className = stop === "from" ? "route-start" : "route-pin";
@@ -50,6 +56,7 @@ export function addRouting(map: maplibregl.Map) {
   const fromButton = element("from");
   const toButton = element("to");
   const detour = element<HTMLInputElement>("detour");
+  const detourBox = element<HTMLInputElement>("detour-value");
   const options = element("options");
   const flex = element<HTMLSelectElement>("flex");
   const radios = planner.querySelectorAll<HTMLInputElement>("input[name=mode]");
@@ -77,6 +84,8 @@ export function addRouting(map: maplibregl.Map) {
   let choosing: Stop | null = null;
   let message = "";
   let mode = defaultMode(new Date());
+  /** In percent: the slider's, or a larger one that was typed. */
+  let maxDetour = detour.valueAsNumber;
   let nextId = 1;
   let request: RouteRequest | null = null;
   let shouldFit = false;
@@ -230,7 +239,7 @@ export function addRouting(map: maplibregl.Map) {
       from: origin(),
       to: end.point,
       mode,
-      detour: detour.valueAsNumber / 100,
+      detour: maxDetour / 100,
       departureMs,
       speedMps: walkingSpeedMps(),
       ...(windowMs > 0 ? { windowMs } : {}),
@@ -390,16 +399,33 @@ export function addRouting(map: maplibregl.Map) {
     });
   }
   function showDetour(): void {
-    element("detour-value").textContent = `${detour.value}%`;
+    detourBox.value = String(maxDetour);
     detour.style.setProperty("--fill", `${detour.valueAsNumber / Number(detour.max) * 100}%`);
-    detour.setAttribute("aria-valuetext", `${detour.value}% farther`);
+    detour.setAttribute("aria-valuetext", `${maxDetour}% farther`);
   }
   function showLeave(): void {
     const fixed = getDepartureMs();
     element("leave-time").textContent = fixed === null ? "now" : formatClock(fixed);
   }
-  detour.addEventListener("input", showDetour);
+  detour.addEventListener("input", () => {
+    maxDetour = detour.valueAsNumber;
+    showDetour();
+  });
   detour.addEventListener("change", () => replan());
+  detourBox.addEventListener("focus", () => detourBox.select());
+  detourBox.addEventListener("keydown", (event) => {
+    if (event.key === "Enter" && !event.isComposing) detourBox.blur();
+  });
+  detourBox.addEventListener("change", () => {
+    const typed = parsePercent(detourBox.value);
+    if (typed !== null && typed !== maxDetour) {
+      maxDetour = typed;
+      // The slider stays at its end for a larger one.
+      detour.value = String(typed);
+      replan();
+    }
+    showDetour();
+  });
   flex.addEventListener("change", () => replan());
   onDepartureChange(() => {
     showLeave();

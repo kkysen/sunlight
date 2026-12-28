@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DeckSource } from "./decks";
 import { edgeShadeFromIndexes, findRoute, SLICE_M } from "./route";
-import { chooseDeparture, edgeArea, emptyMemo, planRoute, prefetchShadeTiles, type RoutePlanRequest } from "./routePlanner";
+import { allowedDetour, chooseDeparture, edgeArea, emptyMemo, planRoute, prefetchShadeTiles, type RoutePlanRequest } from "./routePlanner";
 import { createShadowIndex, type ShadowIndex } from "./shadowIndex";
 import { decodeTerrainTile, type TerrainData } from "./terrainTiles";
 import { encodeWalk } from "./testWalkTiles";
@@ -16,6 +16,15 @@ const SUNNY = createShadowIndex([], { azimuthDeg: 180, altitudeDeg: 30 });
 const DARK = createShadowIndex([], { azimuthDeg: 0, altitudeDeg: -10 }, { reference: { lng: 0, lat: 0 } });
 
 const never = (): Promise<boolean> => Promise.resolve(false);
+
+describe("allowedDetour", () => {
+  it("keeps the slider's whole range, and stops longer ones by the walk's length", () => {
+    expect(allowedDetour(0.5, 8000)).toBe(0.5);
+    expect(allowedDetour(3, 8000)).toBe(0.5);
+    expect(allowedDetour(3, 3000)).toBe(2);
+    expect(allowedDetour(3, 1000)).toBe(3);
+  });
+});
 
 describe("planRoute with missing tiles", () => {
   // A short eastbound walk across one tile in Midtown.

@@ -59,6 +59,18 @@ describe("chooseRoute", () => {
     expect(narrow?.route.lengthM).toBeCloseTo(100, 6);
   });
 
+  it("walks much farther for sun only for a detour past the slider's", async () => {
+    const { graph: far, s: from, e: to } = twoWays(10);
+    // 12 times the direct way's length, over a corner far to the side.
+    const corner = addNode(far, 50, 600);
+    addEdge(far, from, corner, 0, [0, 0, 50, 600]);
+    addEdge(far, corner, to, 0, [50, 600, 100, 0]);
+    const sunny = new Set(far.adjacency[corner]);
+    const onlyFar: EdgeShade = (edge) => (sunny.has(edge) ? 0 : 1);
+    expect((await chooseRoute(far, from, to, "sun", 0.5, onlyFar))?.route.targetM).toBe(0);
+    expect((await chooseRoute(far, from, to, "sun", 20, onlyFar))?.route.lengthM).toBeCloseTo(2 * Math.hypot(50, 600), 6);
+  });
+
   it("prefers shade in Shade mode", async () => {
     const shady = await chooseRoute(graph, s, e, "shade", 0.3, (edge) => (edge === direct ? 0 : 1));
     expect(shady?.route.lengthM).toBeCloseTo(2 * Math.hypot(50, 33), 6);

@@ -28,6 +28,12 @@ export const SLICE_M = WALK_SPEED_MPS * SLICE_S;
 /** Largest shade weight tried; with it, a fully shaded meter costs 5 sunny ones in Sun mode. */
 const MAX_WEIGHT = 4;
 
+/** The detour slider's end. Every walk can have a detour up to this, and a longer one has to be typed. */
+export const SURE_DETOUR = 0.5;
+
+/** {@link MAX_WEIGHT} for a detour over {@link SURE_DETOUR}, which would hardly make a walk longer otherwise. */
+const FAR_MAX_WEIGHT = 100;
+
 /**
  * How far to each side of a sidewalk's line people walk, in meters: enough to find a strip of sun or shade,
  * and still off the curb and the buildings on Philadelphia's narrowest usual sidewalks (8 ft).
@@ -583,9 +589,10 @@ export async function chooseRoute(
   const bounds = knownBounds ?? routeBounds(graph, start, end, maxLengthM);
   const share = (route: Route): number => (route.lengthM === 0 ? 0 : route.targetM / route.lengthM);
   let low = 0;
-  let high = MAX_WEIGHT;
+  const most = detour > SURE_DETOUR ? FAR_MAX_WEIGHT : MAX_WEIGHT;
+  let high = most;
   for (let step = 0; step <= WEIGHT_STEPS; step++) {
-    const weight = step === 0 ? MAX_WEIGHT : (low + high) / 2;
+    const weight = step === 0 ? most : (low + high) / 2;
     if (await checkpoint()) {
       return null;
     }
