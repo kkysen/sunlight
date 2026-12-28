@@ -34,6 +34,8 @@ MIN_AREA_M2 = 7.0
 # mostly a wall seen past the edge of a tree beside it.
 STRIP_CELLS = 5
 MAX_STEP_M = 5.0
+# A crown whose radius is over this many times its height isn't a tree, but a marsh's reeds, or shrubs, around their highest point.
+MAX_SPREAD = 1.5
 # A crown's base is where this share of its returns lies below.
 BASE_SHARE = 0.1
 
@@ -111,7 +113,7 @@ def split(top: npt.NDArray[np.float32], hist: npt.NDArray[np.uint8]) -> Floats:
     top_m = highest[1:]
     area = cells * CELL_M**2
     found = np.column_stack([middle_row, middle_col, np.sqrt(area / np.pi), np.clip(base, 0, top_m - 1), top_m])
-    return found[area >= MIN_AREA_M2]
+    return found[(area >= MIN_AREA_M2) & (found[:, 2] <= MAX_SPREAD * top_m)]
 
 
 def build(canopy_dir: Path, cover_dir: Path, x: int, y: int, out: Path, epsg: int) -> int:

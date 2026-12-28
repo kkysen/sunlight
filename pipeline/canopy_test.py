@@ -56,6 +56,10 @@ class SplitTest(unittest.TestCase):
         self.assertEqual(len(cc.split(*domes(60, [(30, 30, 1.5, 10)]))), 0)
         self.assertEqual(len(cc.split(*domes(60, []))), 0)
 
+    def test_a_marsh_is_not_a_tree(self) -> None:
+        self.assertEqual(len(cc.split(*domes(100, [(50, 50, 6 / CELL_M, 3.5)]))), 0)
+        self.assertEqual(len(cc.split(*domes(100, [(50, 50, 6 / CELL_M, 8)]))), 1)
+
 
 class TileEdgeTest(unittest.TestCase):
     def test_a_crown_on_an_edge_is_found_once(self) -> None:
