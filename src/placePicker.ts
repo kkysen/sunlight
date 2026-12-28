@@ -44,6 +44,16 @@ function lineSymbol({ name, color }: Line): HTMLElement {
   return symbol;
 }
 
+/** Longest to hold back this city's results for the others', in milliseconds. */
+const OTHERS_WAIT_MS = 3000;
+
+/** What a load gives, or `fallback` if it fails or takes too long. */
+async function inTime<T>(load: Promise<T>, fallback: T): Promise<T> {
+  let timer: number | undefined;
+  const late = new Promise<T>((resolve) => { timer = window.setTimeout(() => resolve(fallback), OTHERS_WAIT_MS); });
+  return Promise.race([load.catch(() => fallback), late]).finally(() => window.clearTimeout(timer));
+}
+
 /** Searches the labels on screen at once, then the whole city around them, and the other cities. Panning refreshes an open search after tiles arrive. */
 export function addPlacePicker(
   map: MapLibreMap,
@@ -74,7 +84,8 @@ export function addPlacePicker(
     // "Union station, dc" is in DC, but "fort washington" can be here too.
     const city = named?.sure ? named.city : around;
     const typed = named?.sure ? named.rest : query;
-    const others = CITIES.filter((other) => other !== city);
+    const others = named?.sure ? [] : CITIES.filter((other) => other !== city);
+    const where = named?.sure ? city.name : ANY_CITY;
     const typedIn = (other: City): string => named?.city === other ? named.rest : typed;
     const address = parseAddress(typed);
     note.textContent = "Searching…";
@@ -82,22 +93,23 @@ export function addPlacePicker(
     if (id !== latest) return;
     const stationsIn = (place: City, words: string): Place[] =>
       searchStations(all, place.id, words, from, address !== null && address.street[0] !== "saint");
-    const farther = (place: City, found: readonly Place[]): Place[] => found.map((each) => ({ ...each, elsewhere: place.name }));
+    const farther = (place: City, found: readonly Place[]): Place[] =>
+      found.map((each) => ({ ...each, elsewhere: place.name, asked: typedIn(place) }));
     let subway = stationsIn(city, typed);
     const onScreen = [...subway, ...city === around ? withoutCopies(searchPlaces(map, typed, from), subway) : []];
     showPlaces(rankPlaces([...onScreen], typed));
     note.textContent = onScreen.length === 0 ? "Searching…" : "";
+    // Each has its own limit, and without a connection, or its list, there's still this city's.
+    const elsewhere = Promise.all(others.map(async (other) => {
+      const words = typedIn(other);
+      const itsStations = stationsIn(other, words);
+      const its = placesFrom(from, await inTime(searchCity(other.id, words), []));
+      return farther(other, [...withoutCopies(its, itsStations), ...itsStations]);
+    }));
     try {
-      const [inCity, addresses, elsewhere] = await Promise.allSettled([
+      const [inCity, addresses] = await Promise.allSettled([
         searchCity(city.id, typed),
         address === null ? [] : searchAddresses(city.id, address),
-        // Without a connection, or their lists, there's still this city's.
-        Promise.all(others.map(async (other) => {
-          const words = typedIn(other);
-          const itsStations = stationsIn(other, words);
-          const its = placesFrom(from, await searchCity(other.id, words).catch(() => []));
-          return farther(other, [...withoutCopies(its, itsStations), ...itsStations]);
-        })),
       ]);
       if (id !== latest) return;
       const located = addresses.status === "fulfilled" ? [...addresses.value] : [];
@@ -114,11 +126,17 @@ export function addPlacePicker(
         const within = stationsIn(city, named.rest);
         found.push(...within, ...withoutCopies(placesFrom(from, await searchCity(city.id, named.rest).catch(() => [])), within));
       }
-      if (elsewhere.status === "fulfilled") found.push(...elsewhere.value.flat());
-      // An address that isn't here can be in another city.
-      const far = address === null || located.length > 0 ? [] : (await Promise.all(others.map(async (other) => {
+      if (id !== latest) return;
+      if (found.length + located.length > 0) {
+        showPlaces(withAddresses(rankPlaces([...found, ...onScreen], ranked), located, typed, from));
+        note.textContent = "";
+      }
+      found.push(...(await elsewhere).flat());
+      // An address that isn't here can be in another city, or it's in the one that's named too.
+      const toAsk = address === null ? [] : others.filter((other) => located.length === 0 || other === named?.city);
+      const far = (await Promise.all(toAsk.map(async (other) => {
         const its = parseAddress(typedIn(other));
-        const at = its === null ? [] : await searchAddresses(other.id, its).catch(() => []);
+        const at = its === null ? [] : await inTime(searchAddresses(other.id, its), []);
         return at.map((each) => ({ ...each, area: [other.name, each.area].filter((part) => part !== "").join(" ") }));
       }))).flat();
       if (id !== latest) return;
@@ -131,8 +149,8 @@ export function addPlacePicker(
       const matches = withAddresses(rankPlaces([...found, ...onScreen], ranked), located, typed, from);
       showPlaces(matches);
       note.textContent = matches.length > 0 ? "" : waitingForMap ? "Loading places…"
-        : address !== null ? `We couldn't find that address in ${ANY_CITY}. Check the spelling, or tap the map.`
-          : `No places found in ${ANY_CITY}. Check the spelling, or tap the map.`;
+        : address !== null ? `We couldn't find that address in ${where}. Check the spelling, or tap the map.`
+          : `No places found in ${where}. Check the spelling, or tap the map.`;
     } catch {
       if (id !== latest) return;
       note.textContent = onScreen.length > 0 ? "" : "Couldn't search the city. Check your connection, or tap the map.";

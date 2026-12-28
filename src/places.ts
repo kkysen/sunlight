@@ -34,6 +34,8 @@ export interface Place extends Pin {
   subway?: boolean;
   /** The city it's in, if that isn't the one searched around. */
   elsewhere?: string;
+  /** What was searched for there, if not the whole query: without that city's name. */
+  asked?: string;
 }
 
 /** How many times as far away a notable place can be and still come first. */
@@ -110,9 +112,9 @@ const spelled = (name: string): string => streetWords(queryWords(name).join(" ")
 const CITY_WORDS: Record<string, string> = { nyc: "new york", philly: "philadelphia", dc: "washington" };
 
 /** What people call a place, spelled out: the Capitol, for the United States Capitol, and Union Station, for Washington Union Station. */
-function shortName(name: string, city?: string): string {
+function shortName(name: string, city = ""): string {
   const short = spelled(name).replace(/^(?:united states|us) (?=.)/, "").replace(/(?<=.) building$/, "");
-  const start = `${CITY_WORDS[city ?? ""]} `;
+  const start = `${CITY_WORDS[city]} `;
   return short.startsWith(start) ? short.slice(start.length) : short;
 }
 
@@ -122,12 +124,15 @@ function shortName(name: string, city?: string): string {
  */
 export function rankPlaces(places: Place[], query: string): Place[] {
   const typed = spelled(query);
-  const short = shortName(query);
   const station = stationWords(query).join(" ");
-  const isCalled = (place: Place): boolean =>
-    spelled(place.name) === typed || shortName(place.name, nearestCity(place.point).id) === short;
+  const isCalled = ({ name, point, elsewhere, asked = query }: Place): boolean => {
+    const short = shortName(name, nearestCity(point).id);
+    return spelled(name) === spelled(asked) || short === shortName(asked)
+      // Washington Square is this city's park, before another's square.
+      || (elsewhere === undefined && short === `${shortName(asked)} park`);
+  };
   const isKnown = (place: Place): boolean => isStation(place.kind)
-    ? stationWords(place.name).join(" ") === station : place.notable === true && isCalled(place);
+    ? stationWords(place.name).join(" ") === stationWords(place.asked ?? query).join(" ") : place.notable === true && isCalled(place);
   const knownHere = places.some((place) => place.elsewhere === undefined && isKnown(place));
   const rank = (place: Place): number => {
     if (place.elsewhere !== undefined) return isKnown(place) ? (knownHere ? 1.5 : -1) : 5;

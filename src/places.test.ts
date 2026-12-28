@@ -69,6 +69,24 @@ describe("local place results", () => {
     expect(rankPlaces([copy, here], "white house")).toEqual([here, copy]);
   });
 
+  it("puts this city's park before another city's place of its short name", () => {
+    const at = (name: string, lng: number, lat: number, more = {}) =>
+      ({ name, kind: "park", notable: true, distanceM: 1000, point: [lng, lat] as [number, number], ...more });
+    const here = at("Washington Square Park", -73.997, 40.731);
+    const far = at("Washington Square", -75.152, 39.947, { elsewhere: "Philadelphia" });
+    expect(rankPlaces([far, here], "washington square")).toEqual([here, far]);
+  });
+
+  it("ranks another city's places by what was asked for there", () => {
+    const at = (name: string, distanceM: number, more = {}) => ({
+      name, kind: "attraction", notable: true, distanceM, point: [-73.985, 40.758 + distanceM / 1e7] as [number, number],
+      elsewhere: "NYC", asked: "times square", ...more,
+    });
+    const tower = at("11 Times Square", 100);
+    const square = at("Times Square", 900);
+    expect(rankPlaces([tower, square], "times square new york")).toEqual([square, tower]);
+  });
+
   it("knows a landmark by what people call it", () => {
     const at = (name: string, notable: boolean) => ({ name, notable, kind: "attraction", distanceM: 900, point: [-77.009, 38.89] as [number, number] });
     const capitol = at("United States Capitol", true);
