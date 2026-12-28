@@ -136,8 +136,8 @@ which a phone handles in well under a second.
   Later, use the exact test everywhere.
 
 - **Lawns, closed areas, and hours:** walks follow only mapped paths, skip those closed to the public, and ignore opening hours.
-  - **Lawns:** let walks cross grass, starting with a checked list of big open lawns, such as the National Mall's,
-    but not over fences, walls, water, or closed areas. A lawn can be closed for reseeding, which no data says.
+  - **Lawns:** built for the National Mall and the Washington Monument's grounds (`pipeline/WALK.md`, "Lawns").
+    Next, a checked list of others: more of DC's, such as the Ellipse and beside the Lincoln Memorial, then the other cities' big parks.
   - **Closed areas:** keep closed paths in the walking tiles, flagged, with the outlines of closed areas, so that the app can open them.
     Once the visitor's own location is inside one, it's likely open, so walks can go through it from then on.
     Only an accurate location well inside should count, over a few readings, since one from the sidewalk outside the White House can land inside its fence.

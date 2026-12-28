@@ -6,10 +6,13 @@ import unittest
 import numpy as np
 
 import shapely
+from scipy.sparse import csr_array
+from scipy.sparse.csgraph import dijkstra
 
 import nyc_curbs
 import tileformat as tf
 import walk_build as wb
+import walk_lawns as wl
 import walk_sidewalks as ws
 import walkformat as wf
 
@@ -308,6 +311,50 @@ class CurbSidewalkTest(unittest.TestCase):
         met = [n for n in range(len(g.nodes)) if (np.array(g.a + g.b) == n).sum() == 4]
         self.assertEqual(len(met), 1)
         np.testing.assert_allclose((g.nodes[met[0]] - [X0, Y0]) * UNIT_M, [50.0, -(5 + ws.INSET_M)], atol=0.3)
+
+
+class LawnTest(unittest.TestCase):
+    """A lawn 100 m by 60 m, with a path 5 m outside each side."""
+
+    LAWN = shapely.box(X0, Y0, X0 + 100 / UNIT_M, Y0 + 60 / UNIT_M)
+
+    def build(self, *blocks: shapely.Geometry) -> tuple[wb.Graph, list[tuple[int, int]]]:
+        g = wb.build_graph([way({"highway": "footway"}, (-5, 5), (105, 5), (105, -65), (-5, -65), (-5, 5))], 50.0)
+        # `way` counts north, and world units go south.
+        clear = wl.CLEAR_M / UNIT_M
+        wb.add_lawns(g, list(wl.walkable([self.LAWN], list(blocks), clear)), list(blocks))
+        return g, [(a, b) for a, b, w in zip(g.a, g.b, g.way_ids) if w == wl.LAWN_WAY]
+
+    def shortest_m(self, g: wb.Graph, start: tuple[float, float], end: tuple[float, float]) -> float:
+        def nearest(x: float, y: float) -> int:
+            return int(np.argmin(np.hypot(*(g.nodes - [X0 + x / UNIT_M, Y0 + y / UNIT_M]).T)))
+
+        size = len(g.nodes)
+        _, _, lengths = wb.edge_geometry(g)
+        links = csr_array((lengths, (g.a, g.b)), shape=(size, size))
+        return float(dijkstra(links, directed=False, indices=nearest(*start))[nearest(*end)])
+
+    def test_a_walk_goes_nearly_straight_across(self) -> None:
+        g, lawn = self.build()
+        self.assertGreater(len(lawn), 50)
+        # Around it is 38% longer than straight. Stepping onto the lawn and off it is at right angles to the path.
+        self.assertLess(self.shortest_m(g, (-5, -5), (105, 65)), 1.15 * np.hypot(110, 70))
+
+    def test_every_side_joins_the_path(self) -> None:
+        g, _ = self.build()
+        for start, end in (((50, -5), (50, 65)), ((-5, 30), (105, 30))):
+            self.assertLess(self.shortest_m(g, start, end), 1.25 * np.hypot(end[0] - start[0], end[1] - start[1]))
+
+    def test_nothing_goes_through_a_fence(self) -> None:
+        fence = shapely.LineString([(X0 + 50 / UNIT_M, Y0 - 1 / UNIT_M), (X0 + 50 / UNIT_M, Y0 + 61 / UNIT_M)])
+        g, lawn = self.build(fence)
+        self.assertGreater(len(lawn), 20)
+        self.assertFalse(any(shapely.LineString(g.nodes[[a, b]]).intersects(fence) for a, b in lawn))
+
+    def test_only_checked_lawns(self) -> None:
+        west, south, east, north = -77.0379, 38.8953, -77.0350, 38.8990
+        white_house = shapely.box(west, south, east, north)
+        self.assertFalse(any(shapely.box(*box).intersects(white_house) for box in wl.LAWNS["dc"].values()))
 
 
 class ClassifyTest(unittest.TestCase):

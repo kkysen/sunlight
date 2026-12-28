@@ -37,6 +37,7 @@ import shapely.ops
 
 from build_record import build_record
 import tileformat as tf
+import walk_lawns as wl
 import walk_sidewalks as ws
 import walkformat as wf
 from cities import CITIES, City, add_city_argument
@@ -956,6 +957,72 @@ def add_corner_links(g: Graph, centers: np.ndarray, max_edge_m: float = math.inf
     return stats
 
 
+def add_lawns(g: Graph, lawns: list[shapely.Polygon], blocks: list[shapely.Geometry]) -> int:
+    """Add walks over open lawns, joined to the paths around them, all in world units, and return how many links join them."""
+    if not lawns:
+        return 0
+    kinds = np.array(g.kind_flags, dtype=np.int64)
+    ground = kinds & (wf.FLAG_BIT["bridge"] | wf.FLAG_BIT["tunnel"] | wf.FLAG_BIT["indoor"] | wf.FLAG_BIT["street"]) == 0
+    paths = np.flatnonzero(ground & np.isin(kinds & ws.KIND_MASK, [KIND_INDEX[k] for k in ("footway", "path", "pedestrian", "cycleway")]))
+    geoms, scale, _ = edge_geometry(g)
+    near = shapely.STRtree(geoms[paths])
+    walls = shapely.STRtree(blocks)
+    path = KIND_INDEX["path"]
+    cuts_of: dict[int, list[tuple[float, int]]] = collections.defaultdict(list)
+    # Those to points partway along edges are added together at the end: `add_nodes` reads every node.
+    links: list[tuple[int, int]] = []
+    spots: list[tuple[int, int, float, np.ndarray]] = []
+
+    def join(a: int, b: int) -> None:
+        g.a.append(a)
+        g.b.append(b)
+        g.kind_flags.append(path)
+        g.way_ids.append(wl.LAWN_WAY)
+        g.interior.append(np.zeros((0, 2), dtype=np.float64))
+
+    scales = [float(meters_per_unit_at(np.array([lawn.centroid.y]))[0]) for lawn in lawns]
+    grids = [wl.grid(lawn, wl.GRID_M / m) for lawn, m in zip(lawns, scales)]
+    fresh = iter(add_nodes(g, np.array([point for points, _ in grids for point in points]).reshape(-1, 2)))
+    for lawn, m, (points, pairs) in zip(lawns, scales, grids):
+        nodes = [next(fresh) for _ in points]
+        for a, b in pairs:
+            join(nodes[a], nodes[b])
+        reach = (wl.GRID_M + wl.TO_PATH_M) / m
+        for node in nodes:
+            point = shapely.Point(g.nodes[node])
+            around = paths[near.query(point, predicate="dwithin", distance=reach)]
+            order = around[np.argsort(shapely.distance(geoms[around], point), kind="stable")].tolist()
+            taken: list[np.ndarray] = []
+            for e in order:
+                t = float(shapely.line_locate_point(geoms[e], point))
+                spot = shapely.get_coordinates(shapely.line_interpolate_point(geoms[e], t))[0]
+                step = spot - g.nodes[node]
+                length = float(np.hypot(*step))
+                # Only out of the lawn, by its nearest side, or by another that's well away from it.
+                if length == 0 or any(step @ other > 0.5 * length * np.hypot(*other) for other in taken):
+                    continue
+                link = shapely.LineString([g.nodes[node], spot])
+                short = shapely.LineString([g.nodes[node], g.nodes[node] + step * (1 - 0.2 / (length * m))])
+                if shapely.length(shapely.difference(link, lawn)) * m > wl.TO_PATH_M or shapely.intersects(geoms[around], short).any():
+                    continue
+                if len(walls.query(link, predicate="intersects")):
+                    continue
+                taken.append(step)
+                rest = float(shapely.length(geoms[e])) - t
+                if min(t, rest) * scale[e] > ws.SNAP_M:
+                    spots.append((node, e, t, spot))
+                else:
+                    links.append((node, g.a[e] if t < rest else g.b[e]))
+    ends = add_nodes(g, np.array([spot for *_, spot in spots]).reshape(-1, 2))
+    for (node, e, t, _), end in zip(spots, ends):
+        cuts_of[e].append((t, end))
+        links.append((node, end))
+    for node, end in links:
+        join(node, end)
+    split_edges(g, cuts_of, geoms)
+    return len(links)
+
+
 def morton(x: int, y: int) -> int:
     key = 0
     for bit in range(17):
@@ -1019,7 +1086,7 @@ def main() -> None:
     source = json.loads(source_file.read_text()) if source_file.exists() else {}
     stamp = {
         "inputMd5": input_md5(args.pbf),
-        "scriptsSha256": file_hash([here / "walk_build.py", here / "walk_sidewalks.py", here / "walkformat.py", here / "tileformat.py", here / "cities.py"]),
+        "scriptsSha256": file_hash([here / "walk_build.py", here / "walk_sidewalks.py", here / "walk_lawns.py", here / "walkformat.py", here / "tileformat.py", here / "cities.py"]),
         "maxEdgeM": args.max_edge_m,
         "city": args.city,
         "curbs": None if args.curbs is None else file_hash(sorted(args.curbs.glob("page-*.csv"))),
@@ -1090,6 +1157,14 @@ def main() -> None:
         f"{corners.rejected_crossing} rejected for crossing a path",
         flush=True,
     )
+    found, blocks = (
+        [shapely.transform(shape, lambda c: np.column_stack(tf.lonlat_to_units(c[:, 0], c[:, 1]))) for shape in shapes]
+        for shapes in wl.read_lawns(args.pbf, args.city)
+    )
+    lawns = list(wl.walkable(found, blocks, wl.CLEAR_M / tf.meters_per_unit(city.lat)))
+    lawn_links = add_lawns(g, lawns, blocks)
+    lawn_edges = g.way_ids.count(wl.LAWN_WAY)
+    print(f"added {lawn_edges} edges over {len(lawns)} lawns, {lawn_links} of them to the paths around", flush=True)
     node_count = len(set(g.a) | set(g.b))
 
     # Tile of each edge: the tile holding the midpoint of its end nodes.
@@ -1184,6 +1259,7 @@ def main() -> None:
     (args.debug_dir / "edge_ways.json").write_text(json.dumps(edge_ways))
     names = {str(w.id): ext.names[w.id] for w in kept}
     names[str(CORNER_LINK_WAY)] = ("", "corner link")
+    names[str(wl.LAWN_WAY)] = ("", "over a lawn")
     names[str(ws.SIDEWALK_WAY)] = ("", "sidewalk from the curbs")
     (args.debug_dir / "ways.json").write_text(json.dumps(names, ensure_ascii=False))
     dropped = {str(k): v for k, v in ext.dropped_named.items()}
@@ -1210,6 +1286,8 @@ def main() -> None:
         "cornerLinkKm": round(corners.links_m / 1000, 1),
         "cornerLinkSplitEdges": corners.split_edges,
         "cornerLinksRejectedForCrossing": corners.rejected_crossing,
+        "lawns": len(lawns),
+        "lawnEdges": lawn_edges,
         "tileNodeEntries": tile_nodes_total,
         # Node entries (counting a node once per tile it's in) plus interior vertices.
         "storedPoints": total_vertices,

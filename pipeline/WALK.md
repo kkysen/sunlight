@@ -203,6 +203,18 @@ In a sample of what's left, about 5% has a surveyed sidewalk that the graph lack
 most of the rest has none on one side or both.
 The numbers in the rest of this document are from the 2026-11-28 build, before these sidewalks.
 
+### Lawns
+
+People walk straight over an open lawn, so `walk_lawns.py` lays a grid of walks over some of them, 15 m apart, to the 16 nearest directions.
+It's joined to the paths beside each lawn, and goes around buildings, water, gardens, fences, walls, and areas closed to the public.
+
+OpenStreetMap maps the White House's lawns as it does the National Mall's, as `landuse=grass` in a park, with nothing to say which is open.
+So only the lawns within the boxes in `LAWNS`, checked by hand, get a grid. So far they're all in Washington:
+the Mall from 3rd St to 14th St, and the Washington Monument's grounds.
+A lawn closed for a while, such as for reseeding, isn't known to be.
+
+In Washington (2026-12-28), that's 11,286 edges over 145 pieces of lawn, 5% more edges in all.
+
 ### Corner links
 
 With a street gone, its sidewalks join only where a crossing is mapped,
