@@ -5,8 +5,8 @@ import { includeFirstView } from "./firstView";
 import { addLocation, isResizing } from "./map";
 import { addPlacePicker } from "./placePicker";
 import { nearbyName, type Pin } from "./places";
-import { SLICE_S, type RouteMode } from "./route";
-import { addRouteMap, fitWalk, type Point } from "./routeMap";
+import { MAX_WALK_M, SLICE_S, type RouteMode } from "./route";
+import { addRouteMap, fitWalk, showPlace, type Point } from "./routeMap";
 import { isRouteResponse, type RouteCancel, type RouteRequest, type RouteResponse } from "./routeProtocol";
 import { routeResults } from "./routeResults";
 import { element, icon } from "./ui";
@@ -62,6 +62,10 @@ export function addRouting(map: maplibregl.Map) {
     (pin) => {
       if (choosing !== null) {
         setPin(choosing, pin.point, pin.name);
+        // With both ends, the map fits the walk once it's planned, if there can be one.
+        if (end === null || new maplibregl.LngLat(...origin()).distanceTo(new maplibregl.LngLat(...end.point)) > MAX_WALK_M) {
+          showPlace(map, pin.point);
+        }
       }
     }, cancelPick);
 
@@ -160,6 +164,13 @@ export function addRouting(map: maplibregl.Map) {
       }
     } else {
       results.reset(false);
+      if (shouldFit) {
+        shouldFit = false;
+        // Still show both ends, unless they're too far apart to be on one map.
+        if (end !== null && new maplibregl.LngLat(...origin()).distanceTo(new maplibregl.LngLat(...end.point)) <= MAX_WALK_M) {
+          fit(true);
+        }
+      }
       switch (response.type) {
         case "route":
           setStatus("Start and destination meet on the same path. Move a pin to walk farther.");

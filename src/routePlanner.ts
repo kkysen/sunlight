@@ -5,6 +5,7 @@ import {
   routeBounds,
   routeExposure,
   routeLine,
+  MAX_WALK_M,
   SLICE_M,
   sliceAt,
   SLICE_S,
@@ -42,9 +43,6 @@ import { treeReachManifest, treesForArea, type TreeData } from "./treeTiles";
 import { addEndpoints, latToGrid, lngToGrid, snapEnds, walkGraphForArea, type WalkData, type WalkGraph } from "./walkGraph";
 
 /** Plans one walk: loads the graph and shadows around it and picks the route (in the route worker). */
-
-/** Longest straight-line walk planned, in meters (the area stays within about 8 by 8 tiles). */
-export const MAX_WALK_M = 6000;
 
 /** Farthest a start or end can be from the nearest walkable way, in meters. */
 const MAX_SNAP_M = 250;

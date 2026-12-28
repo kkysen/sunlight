@@ -97,6 +97,7 @@ The query and pin coordinates stay on the device; searching downloads each city'
 and for an address, the streets with one word's first three letters, or with one number, from the other cities only if it isn't in this one.
 Suggestions show straight-line distances from the start for destinations, or from the map center for starts.
 The start follows the map center until the first destination is chosen, or your location when tracking.
+Picking a place by name moves the map to it, or to the whole walk once there are both ends, if they're near enough for one.
 A move over 50 m replans the walk.
 The location arrow replaces a dropped start while keeping the destination.
 "Fit route" frames both walks in the visible space.

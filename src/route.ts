@@ -5,6 +5,9 @@ import { gridToLat, gridToLng } from "./tiles";
 import type { WalkGraph } from "./walkGraph";
 import { ALWAYS_SHADED, WALK_FLAGS } from "./walkTiles";
 
+/** Longest straight-line walk planned, in meters (the area stays within about 8 by 8 tiles). */
+export const MAX_WALK_M = 6000;
+
 /**
  * Sun and shade walking routes: A* over the walking graph,
  * with each edge's shade taken at the time the walk reaches it.

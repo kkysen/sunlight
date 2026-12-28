@@ -1,6 +1,7 @@
 import * as maplibregl from "maplibre-gl";
 import type { FeatureCollection, LineString } from "geojson";
-import { routePadding } from "./map";
+import { routePadding, WALK_ZOOM } from "./map";
+import { MAX_WALK_M } from "./route";
 import type { RouteRequest, RouteResponse } from "./routeProtocol";
 
 const SOURCE = "sunlight-route";
@@ -77,6 +78,19 @@ export function fitWalk(map: maplibregl.Map, points: Point[], onlyIfNeeded: bool
   if (!onlyIfNeeded || !visible) {
     map.fitBounds(bounds, { padding, maxZoom: 17.5, duration: 430, linear: true, bearing: map.getBearing() });
   }
+}
+
+/** Goes to a place that was picked by name, in the middle of the space around the panels. */
+export function showPlace(map: maplibregl.Map, point: Point): void {
+  const { left, right, top, bottom } = routePadding();
+  const far = map.getCenter().distanceTo(new maplibregl.LngLat(...point)) > MAX_WALK_M;
+  map.easeTo({
+    center: point,
+    zoom: Math.max(map.getZoom(), WALK_ZOOM),
+    offset: [(left - right) / 2, (top - bottom) / 2],
+    // Farther than a walk, it would only load tiles of what's between.
+    duration: far ? 0 : 550,
+  });
 }
 
 export function addRouteMap(map: maplibregl.Map) {
