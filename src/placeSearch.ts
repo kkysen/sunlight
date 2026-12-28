@@ -154,16 +154,19 @@ export function placeIndex(dataUrl: string, fetchFn: Fetch = dataFetch): (city: 
     // Few stations have "station" in their names.
     const place = typed.filter((part) => part !== "station");
     const named = place.length > 0 ? place : typed;
+    // People say "the Capitol building", but it's named the United States Capitol.
+    const landmark = named.filter((part) => part !== "building");
+    const telltale = landmark.length > 0 ? landmark : named;
     // The longest is likely the least common, and an abbreviation can be spelled out in the name.
-    const word = named.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part))
+    const word = telltale.filter((part) => part.length >= 2 && !SKIPPED_WORDS.has(part))
       .sort((a, b) => Number(LONG.has(a)) - Number(LONG.has(b)) || b.length - a.length)[0];
     if (word === undefined) {
       return [];
     }
     const places = await load(city, [word.slice(0, 2)]);
     const matching = (forgiving: boolean): IndexedPlace[] =>
-      places.filter(({ name, also, kind }) =>
-        matchesWords(isStation(kind) ? named : typed, [...searchWords(name), ...also.split(" ")], forgiving)
+      places.filter(({ name, also, kind, notable }) =>
+        matchesWords(isStation(kind) ? named : notable && landmark.length > 0 ? typed.filter((part) => part !== "building") : typed, [...searchWords(name), ...also.split(" ")], forgiving)
         && (asked.length === 0 || !isStation(kind) || isAskedFor(kind)));
     const exact = matching(false);
     return exact.length > 0 ? exact : matching(true);

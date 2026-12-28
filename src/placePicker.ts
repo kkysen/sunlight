@@ -1,6 +1,7 @@
 import type { Map as MapLibreMap } from "maplibre-gl";
 import { addressIndex, parseAddress } from "./addressSearch";
-import { nearestCity } from "./cities";
+import { ANY_CITY, CITIES, nearestCity, type City } from "./cities";
+import { cityInQuery } from "./citySearch";
 import { placesFrom, rankPlaces, searchPlaces, withAddresses, type Line, type Pin, type Place } from "./places";
 import { isStation, placeIndex, railwayOf } from "./placeSearch";
 import type { Point } from "./routeMap";
@@ -43,7 +44,7 @@ function lineSymbol({ name, color }: Line): HTMLElement {
   return symbol;
 }
 
-/** Searches the labels on screen at once, then the whole city around them. Panning refreshes an open search after tiles arrive. */
+/** Searches the labels on screen at once, then the whole city around them, and the other cities. Panning refreshes an open search after tiles arrive. */
 export function addPlacePicker(
   map: MapLibreMap,
   origin: () => Point,
@@ -68,38 +69,70 @@ export function addPlacePicker(
     const id = latest;
     searching = true;
     const from = origin();
-    const city = nearestCity(from);
-    const address = parseAddress(query);
+    const around = nearestCity(from);
+    const named = cityInQuery(query);
+    // "Union station, dc" is in DC, but "fort washington" can be here too.
+    const city = named?.sure ? named.city : around;
+    const typed = named?.sure ? named.rest : query;
+    const others = CITIES.filter((other) => other !== city);
+    const typedIn = (other: City): string => named?.city === other ? named.rest : typed;
+    const address = parseAddress(typed);
     note.textContent = "Searching…";
     const all = await loadStations();
     if (id !== latest) return;
-    let subway = searchStations(all, city.id, query, from, address !== null && address.street[0] !== "saint");
-    const onScreen = [...subway, ...withoutCopies(searchPlaces(map, query, from), subway)];
-    showPlaces(rankPlaces([...onScreen], query));
+    const stationsIn = (place: City, words: string): Place[] =>
+      searchStations(all, place.id, words, from, address !== null && address.street[0] !== "saint");
+    const farther = (place: City, found: readonly Place[]): Place[] => found.map((each) => ({ ...each, elsewhere: place.name }));
+    let subway = stationsIn(city, typed);
+    const onScreen = [...subway, ...city === around ? withoutCopies(searchPlaces(map, typed, from), subway) : []];
+    showPlaces(rankPlaces([...onScreen], typed));
     note.textContent = onScreen.length === 0 ? "Searching…" : "";
     try {
-      const [inCity, addresses] = await Promise.allSettled([
-        searchCity(city.id, query),
+      const [inCity, addresses, elsewhere] = await Promise.allSettled([
+        searchCity(city.id, typed),
         address === null ? [] : searchAddresses(city.id, address),
+        // Without a connection, or their lists, there's still this city's.
+        Promise.all(others.map(async (other) => {
+          const words = typedIn(other);
+          const itsStations = stationsIn(other, words);
+          const its = placesFrom(from, await searchCity(other.id, words).catch(() => []));
+          return farther(other, [...withoutCopies(its, itsStations), ...itsStations]);
+        })),
       ]);
       if (id !== latest) return;
-      const located = addresses.status === "fulfilled" ? addresses.value : [];
+      const located = addresses.status === "fulfilled" ? [...addresses.value] : [];
       if (address !== null && addresses.status === "fulfilled" && located.length + subway.length === 0) {
         // "7 av q" isn't an address, so it's a station and its line.
-        subway = searchStations(all, city.id, query, from, false);
+        subway = searchStations(all, city.id, typed, from, false);
         onScreen.push(...subway);
       }
       const found = withoutCopies(placesFrom(from, inCity.status === "fulfilled" ? inCity.value : []), subway);
+      let ranked = typed;
+      // "Little italy new york", from New York.
+      if (named?.city === city && !named.sure && found.length + onScreen.length + located.length === 0) {
+        ranked = named.rest;
+        const within = stationsIn(city, named.rest);
+        found.push(...within, ...withoutCopies(placesFrom(from, await searchCity(city.id, named.rest).catch(() => [])), within));
+      }
+      if (elsewhere.status === "fulfilled") found.push(...elsewhere.value.flat());
+      // An address that isn't here can be in another city.
+      const far = address === null || located.length > 0 ? [] : (await Promise.all(others.map(async (other) => {
+        const its = parseAddress(typedIn(other));
+        const at = its === null ? [] : await searchAddresses(other.id, its).catch(() => []);
+        return at.map((each) => ({ ...each, area: [other.name, each.area].filter((part) => part !== "").join(" ") }));
+      }))).flat();
+      if (id !== latest) return;
+      located.push(...far);
       // Either is worth showing without the other.
       if (found.length + located.length === 0 && (inCity.status === "rejected" || addresses.status === "rejected")) {
         throw new Error("couldn't search the city");
       }
       // The city's first, since they know which are notable.
-      const matches = withAddresses(rankPlaces([...found, ...onScreen], query), located, query, from);
+      const matches = withAddresses(rankPlaces([...found, ...onScreen], ranked), located, typed, from);
       showPlaces(matches);
       note.textContent = matches.length > 0 ? "" : waitingForMap ? "Loading places…"
-        : address !== null ? `We couldn't find that address in ${city.name}. Check the spelling, or tap the map.`
-          : `No places found in ${city.name}. Check the spelling, or tap the map.`;
+        : address !== null ? `We couldn't find that address in ${ANY_CITY}. Check the spelling, or tap the map.`
+          : `No places found in ${ANY_CITY}. Check the spelling, or tap the map.`;
     } catch {
       if (id !== latest) return;
       note.textContent = onScreen.length > 0 ? "" : "Couldn't search the city. Check your connection, or tap the map.";
@@ -123,9 +156,10 @@ export function addPlacePicker(
       const hint = document.createElement("small");
       const lines = place.lines ?? [];
       const type = place.area ?? railwayOf(kind) ?? (lines.length > 0 ? null : TYPES[kind] ?? kind.replaceAll("_", " "));
-      const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(1)} km`;
+      const distance = distanceM < 1000 ? `${Math.round(distanceM)} m` : `${(distanceM / 1000).toFixed(distanceM < 100_000 ? 1 : 0)} km`;
+      const about = [type, place.elsewhere, distance].filter((part) => part !== null && part !== undefined).join(" · ");
       // The spaces are for screen readers.
-      hint.append(...lines.flatMap((line) => [lineSymbol(line), " "]), type === null ? distance : `${type} · ${distance}`);
+      hint.append(...lines.flatMap((line) => [lineSymbol(line), " "]), about);
       name.append(hint);
       button.append(icon(isStation(kind) ? "train" : "pin"), name);
       button.addEventListener("click", () => pick({ point: place.point, name: place.pickedName ?? place.name }));

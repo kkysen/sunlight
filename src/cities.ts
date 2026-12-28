@@ -33,6 +33,8 @@ export const CITIES: readonly City[] = [NEW_YORK, PHILADELPHIA, WASHINGTON];
 
 /** Every covered city, as in "NYC, Philadelphia, and DC". */
 export const COVERAGE = new Intl.ListFormat("en-US").format(CITIES.map((city) => city.name));
+/** The same, as in "NYC, Philadelphia, or DC". */
+export const ANY_CITY = new Intl.ListFormat("en-US", { type: "disjunction" }).format(CITIES.map((city) => city.name));
 
 const contains = (city: City, [lng, lat]: readonly [number, number]): boolean =>
   lng >= city.west && lng <= city.east && lat >= city.south && lat <= city.north;

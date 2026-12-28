@@ -76,6 +76,18 @@ describe("placeIndex", () => {
     }
   });
 
+  it("doesn't need a landmark's name to have \"building\"", async () => {
+    const { search } = served({
+      "/places/philly/manifest.json": { format: "places1", files: ["bu", "ca"] },
+      "/places/philly/ca.json": {
+        format: "places1", kinds: ["attraction", "shop"], places: [["United States Capitol", 0, 0, 0, 1], ["Capitol Books", 1, 0, 0, 0]],
+      },
+      "/places/philly/bu.json": { format: "places1", kinds: ["building"], places: [["Old Building", 0, 0, 0, 0]] },
+    });
+    expect(await search("capitol building")).toEqual(["United States Capitol"]);
+    expect(await search("building")).toEqual(["Old Building"]);
+  });
+
   it("downloads nothing for words no place has, or that say too little", async () => {
     const { asked, search } = served();
     expect(await search("the of a")).toEqual([]);

@@ -76,7 +76,7 @@ using MapLibre GL JS.
 Tap the map to set a destination, drag either marker, or pick an endpoint in the planner.
 With an endpoint selected, `Enter` places it at the map center and `Escape` cancels.
 Pin names come from nearby labels or a named street within 30 m.
-Selecting an endpoint also opens a search of the whole city's places by name, including transit stops (`src/placeSearch.ts`,
+Selecting an endpoint also opens a search of every city's places by name, including transit stops (`src/placeSearch.ts`,
 from [`pipeline/PLACES.md`](pipeline/PLACES.md)): the words in any order, partly typed, and with a mistake in a longer one if nothing matches as it's spelled.
 Subway stations come from the file that the map draws them from (`src/stationSearch.ts`), so they show at once, offline too, each with its lines in their colors, and in New York its neighborhood.
 Many share a name (six are 86 St), so the start or destination then says the lines too: "86 St (4 5 6)".
@@ -84,13 +84,17 @@ Their names match however they're abbreviated ("14th street union square" is 14 
 and a line finds its stations, the nearest first ("L train", or "72 st 2" for one on that line).
 Platforms of one name within 200 m are one result, and OpenStreetMap's copies are left out.
 Commuter and intercity rail stations come from the city's list, each with its railway, such as LIRR, even beside a subway station of the same name.
-The city is the one nearest the start or the map's center. What's on screen shows at once, and is all there is offline until the city's list is cached.
+The city nearest the start or the map's center comes first, and another's results say which city they're in, after its own.
+One well known by just what was typed goes ahead of any here that aren't: from New York, "the white house" is the one in DC, not a building named after it.
+A query can name the city, as in "union station, dc" (`src/citySearch.ts`), and landmarks are found by what people call them:
+"the capitol building" is the United States Capitol.
+What's on screen shows at once, and is all there is offline until the cities' lists are cached.
 A query that starts with a house number, such as "350 5th ave" or "25-07 93 st queens", is also looked up as a street address (`src/addressSearch.ts`),
 from the cities' own address points: the street's words spelled out or abbreviated, with or without a borough, zip code, or apartment.
 The same address in several boroughs is listed for each, the nearest first.
 Streets alone, without a number, aren't in it.
-The query and pin coordinates stay on the device; searching downloads the list for one word's first two letters,
-and for an address, the streets with one word's first three letters, or with one number.
+The query and pin coordinates stay on the device; searching downloads each city's list for one word's first two letters,
+and for an address, the streets with one word's first three letters, or with one number, from the other cities only if it isn't in this one.
 Suggestions show straight-line distances from the start for destinations, or from the map center for starts.
 The start follows the map center until the first destination is chosen, or your location when tracking.
 A move over 50 m replans the walk.

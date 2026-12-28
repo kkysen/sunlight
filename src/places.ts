@@ -4,6 +4,7 @@ import { STREET_NAMES, SUBWAY } from "./basemap";
 import { createProjection, type LocalProjection, type MetricPoint } from "./projection";
 import { isWholeAddress, streetWords, type Address } from "./addressSearch";
 import { isStation, matchesWords, queryWords, railwayOf, searchWords, type IndexedPlace } from "./placeSearch";
+import { nearestCity } from "./cities";
 import type { Point } from "./routeMap";
 import { stationWords } from "./stationSearch";
 
@@ -31,6 +32,8 @@ export interface Place extends Pin {
   pickedName?: string;
   /** From the map's own subway stations (`src/stationSearch.ts`). */
   subway?: boolean;
+  /** The city it's in, if that isn't the one searched around. */
+  elsewhere?: string;
 }
 
 /** How many times as far away a notable place can be and still come first. */
@@ -103,16 +106,35 @@ export function nearbyName(map: MapLibreMap, point: Point, fallback: string): st
 /** A name's telling words, spelled out: "Times Sq" is Times Square. */
 const spelled = (name: string): string => streetWords(queryWords(name).join(" ")).join(" ");
 
-/** Prefer exact or prefix matches and stations, then nearby or notable places. Combine duplicate labels at a stop. */
+/** Cities' names as they start the names of places in them. */
+const CITY_WORDS: Record<string, string> = { nyc: "new york", philly: "philadelphia", dc: "washington" };
+
+/** What people call a place, spelled out: the Capitol, for the United States Capitol, and Union Station, for Washington Union Station. */
+function shortName(name: string, city?: string): string {
+  const short = spelled(name).replace(/^(?:united states|us) (?=.)/, "").replace(/(?<=.) building$/, "");
+  const start = `${CITY_WORDS[city ?? ""]} `;
+  return short.startsWith(start) ? short.slice(start.length) : short;
+}
+
+/**
+ * Prefer exact or prefix matches and stations, then nearby or notable places. Combine duplicate labels at a stop.
+ * Another city's come last, unless they're well known by just what was typed: the White House comes before a building named after it.
+ */
 export function rankPlaces(places: Place[], query: string): Place[] {
   const typed = spelled(query);
+  const short = shortName(query);
   const station = stationWords(query).join(" ");
+  const isCalled = (place: Place): boolean =>
+    spelled(place.name) === typed || shortName(place.name, nearestCity(place.point).id) === short;
+  const isKnown = (place: Place): boolean => isStation(place.kind)
+    ? stationWords(place.name).join(" ") === station : place.notable === true && isCalled(place);
+  const knownHere = places.some((place) => place.elsewhere === undefined && isKnown(place));
   const rank = (place: Place): number => {
+    if (place.elsewhere !== undefined) return isKnown(place) ? (knownHere ? 1.5 : -1) : 5;
     // A trolley's corner, such as "Girard Avenue & 8th Street", after other stations, which are fewer and more often meant.
     if (isStation(place.kind)) return stationWords(place.name).join(" ") === station ? 0 : place.subway || !place.name.includes("&") ? 2 : 2.5;
-    const name = spelled(place.name);
-    if (name === typed) return 1;
-    if (name.startsWith(typed)) return 3;
+    if (isCalled(place)) return 1;
+    if (spelled(place.name).startsWith(typed)) return 3;
     return 4;
   };
   const reach = (place: Place): number => place.distanceM / (place.notable ? NOTABLE_REACH : 1);

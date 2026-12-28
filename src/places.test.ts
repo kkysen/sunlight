@@ -55,6 +55,31 @@ describe("local place results", () => {
     expect(first("59 lexington")).toBe("Lexington Av/59 St");
   });
 
+  it("puts another city's place first only when it's known by that name, and none here is", () => {
+    const at = (name: string, kind: string, lng: number, lat: number, more = {}) =>
+      ({ name, kind, distanceM: 1000, point: [lng, lat] as [number, number], ...more });
+    const here = at("The White House", "building", -73.97, 40.78);
+    const far = { notable: true, elsewhere: "DC" };
+    const house = at("White House", "government", -77.037, 38.898, far);
+    const helipad = at("White House Helipad", "helipad", -77.036, 38.897, far);
+    expect(rankPlaces([here, helipad, house], "the white house")).toEqual([house, here, helipad]);
+    const known = { ...here, notable: true };
+    expect(rankPlaces([house, known], "white house")).toEqual([known, house]);
+    const copy = { ...house, notable: false };
+    expect(rankPlaces([copy, here], "white house")).toEqual([here, copy]);
+  });
+
+  it("knows a landmark by what people call it", () => {
+    const at = (name: string, notable: boolean) => ({ name, notable, kind: "attraction", distanceM: 900, point: [-77.009, 38.89] as [number, number] });
+    const capitol = at("United States Capitol", true);
+    const shop = at("Capitol Books", true);
+    for (const query of ["the capitol", "us capitol", "U.S. Capitol building", "united states capitol"]) {
+      expect(rankPlaces([shop, capitol], query)[0], query).toBe(capitol);
+    }
+    const monument = at("Washington Monument", true);
+    expect(rankPlaces([shop, monument], "monument")[0]).toBe(monument);
+  });
+
   it("puts a notable place before nearer ones, within reason", () => {
     const market = { ...place("Reading Terminal Market", "marketplace", 1500), notable: true };
     const near = place("The Reading Market Deli", "deli", 200);
