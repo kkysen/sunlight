@@ -110,7 +110,7 @@ Tapping that walk switches to the other one, whose time it also shows.
 Zoom buttons are hidden on small touchscreens, where pinching does the same.
 
 The planner offers "More sun" (the default from October to April) and "More shade",
-a detour slider (0% to 30%, default 15%), and a flexible departure window.
+a detour slider (0% to 50%, default 15%), and a flexible departure window.
 On a phone, the sliders button reveals the detour, the window, "Fit route", and "Sun & Shade".
 When the preferred walk differs from the shortest, tap either result or the dashed alternative to switch instantly.
 Each shows distance, minutes, and the share in sun or shade.

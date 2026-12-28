@@ -159,13 +159,16 @@ export function emptyTimings(): PlanTimings {
   };
 }
 
+/** Whether a detour needs more of the map than most do. */
+const isWide = (detour: number): boolean => detour > 0.3;
+
 /**
  * The area to load: the box around both ends plus a margin on each side,
- * enough for a detour of 30% (which can stray about 0.4 times the distance sideways).
+ * enough for a detour of 30%, which can stray about 0.4 times the distance sideways, or for a longer one, up to 50%.
  */
-export function walkArea(from: [number, number], to: [number, number]): Bounds {
+export function walkArea(from: [number, number], to: [number, number], detour = 0): Bounds {
   const distanceM = straightDistanceM(from, to);
-  const marginM = Math.max(300, 0.4 * distanceM);
+  const marginM = Math.max(300, (isWide(detour) ? 0.56 : 0.4) * distanceM);
   const lat = (from[1] + to[1]) / 2;
   const dLat = marginM / 111_320;
   const dLng = dLat / Math.cos((lat * Math.PI) / 180);
@@ -302,7 +305,7 @@ export async function planRoute(
     return { type: "none", reason: `Too far: routes go up to ${MAX_WALK_M / 1000} km` };
   }
   const startMs = performance.now();
-  const area = walkArea(from, to);
+  const area = walkArea(from, to, detour);
   const centerLat = (area.south + area.north) / 2;
   const centerLng = (area.west + area.east) / 2;
   const sliceDate = (slice: number): Date => new Date(departureMs + (slice + 0.5) * SLICE_S * 1000);
@@ -323,7 +326,7 @@ export async function planRoute(
   // Fetch the shade tiles while the walking tiles load, rather than after.
   // A tap with no walkable way nearby still fetches them, accepted as the cost of overlapping the loads.
   const walkAreaTiles = prefetchShadeTiles(buildings, trees, area, sunsFor(fewestSlices));
-  const placeKey = [walk, buildings, trees, terrain, ...from, ...to];
+  const placeKey = [walk, buildings, trees, terrain, isWide(detour), ...from, ...to];
   if (memo.walk !== null && !sameKey(memo.walk.key.slice(0, placeKey.length), placeKey)) {
     // Freed before this walk's own is made, rather than after.
     memo.walk = null;
